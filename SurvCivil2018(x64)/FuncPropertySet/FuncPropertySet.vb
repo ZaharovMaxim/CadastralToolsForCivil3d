@@ -1,4 +1,4 @@
-﻿Imports Autodesk.AutoCAD.DatabaseServices
+Imports Autodesk.AutoCAD.DatabaseServices
 Imports Autodesk.AutoCAD.EditorInput
 Imports Autodesk.AutoCAD.ApplicationServices
 Imports System.Xml
@@ -453,6 +453,110 @@ Public Class FuncPropertySet
         End Using
         FuncWriteDataSetByStructureElement = True
     End Function
+    'перегрузка: записать данные StructureElement во ВНЕШНЕЙ транзакции (без блокировки и своей транзакции)
+    Public Shared Function FuncWriteDataSetByStructureElement(ByVal dbObj As Autodesk.AutoCAD.DatabaseServices.DBObject, ByVal dataElement As CadastralTools.StructureElement, ByVal tr As Transaction) As Boolean
+        FuncWriteDataSetByStructureElement = False
+        If IsNothing(dataElement) = True Then Exit Function
+        PerfReport.Sw.Reset()
+        PerfReport.Sw.Start()
+        Dim nameTablePs As String = dataElement.TablePS
+        Dim arrayData As String(,) = {}
+
+        ReDim Preserve arrayData(2, 2)
+        arrayData(0, 0) = nameTablePs
+        arrayData(1, 0) = "LABEL"
+        arrayData(2, 0) = dataElement.Label
+
+        arrayData(0, 1) = nameTablePs
+        arrayData(1, 1) = "LOCALID"
+        arrayData(2, 1) = dataElement.IdElement
+
+        arrayData(0, 2) = nameTablePs
+        arrayData(1, 2) = "GlobalID"
+        arrayData(2, 2) = dataElement.IdStructure
+
+        Dim keyParam As String = dataElement.KeyParameter
+        Dim dictParam As Dictionary(Of String, Object) = CadastralTools.JsonValidator.DeserializeJsonToDictionary(keyParam)
+        If dictParam.Count > 0 Then
+            Dim countArrayData As Integer = arrayData.GetUpperBound(1) + 1
+            For i As Integer = 0 To dictParam.Count - 1
+                Dim value As Object = dictParam.ElementAt(i).Value
+                If TypeOf value Is String Or TypeOf value Is Boolean Or TypeOf value Is Integer Or TypeOf value Is Double Then
+                    ReDim Preserve arrayData(2, countArrayData)
+                    arrayData(0, countArrayData) = nameTablePs
+                    arrayData(1, countArrayData) = dictParam.ElementAt(i).Key
+                    arrayData(2, countArrayData) = value
+                    countArrayData += 1
+                End If
+            Next i
+        End If
+
+        Try
+            If dbObj.IsWriteEnabled = False Then
+                dbObj.UpgradeOpen()
+            End If
+            Dim setIds As ObjectIdCollection = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(dbObj)
+            PerfReport.Add("ps_diag_sets", setIds.Count) 'диагностика: сколько наборов свойств прикреплено к объекту
+            If setIds.Count > 0 Then
+                For Each psId As ObjectId In setIds
+                    Try
+                        Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet = tr.GetObject(psId, OpenMode.ForWrite, False, False)
+                        Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
+                        Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData = Nothing
+                        If psetDataColl.Count > 0 Then
+                            For i As Integer = 0 To psetDataColl.Count - 1
+                                Try
+                                    pTempData = psetDataColl.Item(i)
+                                    Dim dataField As String = pset.PropertyIdToName(pTempData.Id) 'имя поля
+                                    Dim data As String = pTempData.GetData() 'значение
+                                    For j As Integer = 0 To arrayData.GetUpperBound(1)
+                                        Dim NameField As String = arrayData(1, j)
+                                        If dataField Like NameField Then
+                                            If pset.PropertySetDefinitionName Like arrayData(0, j) Then
+                                                PerfReport.Add("ps_diag_match", 1) 'диагностика: поле совпало
+                                                Dim tempData As String = arrayData(2, j)
+                                                If pTempData.DataType = Autodesk.AEC.PropertyData.DataType.Real Then
+                                                    Dim RealData As Double = 0
+                                                    If IsNothing(tempData) = True Then
+                                                        RealData = 0
+                                                    ElseIf tempData.Trim.Length = 0 Then
+                                                        RealData = 0
+                                                    Else
+                                                        If IsNumeric(tempData) = True Then
+                                                            RealData = Val(tempData)
+                                                        Else
+                                                            RealData = 0
+                                                        End If
+                                                    End If
+                                                    pTempData.SetData(RealData)
+                                                    Exit For
+                                                Else
+                                                    If IsNothing(tempData) = True Then
+                                                        tempData = ""
+                                                    End If
+                                                    pTempData.SetData(tempData)
+                                                    Exit For
+                                                End If
+                                            End If
+                                        End If
+                                    Next j
+                                Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                                    PerfReport.Add("ps_diag_ex", 1) 'диагностика: ошибка записи поля
+                                Catch ex As System.Exception
+                                    PerfReport.Add("ps_diag_ex", 1)
+                                End Try
+                            Next i
+                        End If
+                    Catch ex As System.Exception
+                    End Try
+                Next
+            End If
+        Catch ex As System.Exception
+        End Try
+        PerfReport.Sw.Stop()
+        PerfReport.Add("ps_write", PerfReport.Sw.ElapsedTicks)
+        FuncWriteDataSetByStructureElement = True
+    End Function
     'функция перезаписывает все данные объекта (входные данные - массив - имя поля, значение)
     Public Shared Function FuncWriteAllDataSetProperties2(ByVal dbObj As Autodesk.AutoCAD.DatabaseServices.DBObject, ByRef ArrayData As String(,), Optional indexField As Integer = 1, Optional indexValue As Integer = 2) As Boolean
         FuncWriteAllDataSetProperties2 = False
@@ -530,7 +634,7 @@ Public Class FuncPropertySet
         Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
         Dim db As Database = acDoc.Database
         Dim ed As Editor = acDoc.Editor
-        Dim propSetDef As New Autodesk.Aec.PropertyData.DatabaseServices.PropertySetDefinition
+        Dim propSetDef As New Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDefinition
         Dim loc As Autodesk.AutoCAD.ApplicationServices.DocumentLock = acDoc.LockDocument
         Using loc
             Dim tr As Transaction = HostApplicationServices.WorkingDatabase.TransactionManager.StartTransaction()
@@ -546,18 +650,18 @@ Public Class FuncPropertySet
                     For i As Integer = 0 To ArrayField.GetUpperBound(1)
                         Dim NameFieldStr As String = ArrayField(0, i)
                         Dim DeskFieldStr As String = ArrayField(1, i)
-                        Dim propDefManual = New Autodesk.Aec.PropertyData.DatabaseServices.PropertyDefinition()
+                        Dim propDefManual = New Autodesk.AEC.PropertyData.DatabaseServices.PropertyDefinition()
                         propDefManual.SetToStandard(db)
                         propDefManual.SubSetDatabaseDefaults(db)
                         propDefManual.Name = NameFieldStr
                         propDefManual.Description = DeskFieldStr
-                        propDefManual.DataType = Autodesk.Aec.PropertyData.DataType.Text
+                        propDefManual.DataType = Autodesk.AEC.PropertyData.DataType.Text
                         propDefManual.DefaultData = "-"
                         propSetDef.Definitions.Add(propDefManual)
                         propSetDef.SetDisplayOrder(propDefManual, i + 1)
                     Next i
                     'добавляем словарь в чертеж
-                    Dim dictPropSetDef = New Autodesk.Aec.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(db)
+                    Dim dictPropSetDef = New Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(db)
                     If dictPropSetDef.Has(propSetDefName, tr) Then
                         FuncCreatedSetProperties = dictPropSetDef.DictionaryId
                     Else
@@ -631,14 +735,14 @@ Public Class FuncPropertySet
         Dim loc As Autodesk.AutoCAD.ApplicationServices.DocumentLock = acDoc.LockDocument
         Using loc
             Dim tr As Transaction = HostApplicationServices.WorkingDatabase.TransactionManager.StartTransaction()
-            Dim dictPropSetDef = New Autodesk.Aec.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(db)
+            Dim dictPropSetDef = New Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(db)
             Using tr
                 Try
                     If IsDBNull(dbObj) = False Then
                         If dbObj.IsWriteEnabled = False Then
                             dbObj.UpgradeOpen()
                         End If
-                        Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.AddPropertySet(dbObj, propSetDef)
+                        Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.AddPropertySet(dbObj, propSetDef)
                         FuncAddDataSetProperties = True
                     End If
                 Catch ex As System.Exception
@@ -647,7 +751,27 @@ Public Class FuncPropertySet
             End Using
         End Using
     End Function
-    'функция возвращает id словаря по его имени Set Properties 
+    'перегрузка: добавить набор свойств объекту во ВНЕШНЕЙ транзакции (без блокировки и своей транзакции)
+    Public Shared Function FuncAddDataSetProperties(ByVal dbObj As Autodesk.AutoCAD.DatabaseServices.DBObject, ByVal propSetDef As ObjectId, ByVal tr As Transaction) As Boolean
+        FuncAddDataSetProperties = False
+        PerfReport.Sw.Reset()
+        PerfReport.Sw.Start()
+        Try
+            If IsDBNull(dbObj) = False Then
+                If dbObj.IsWriteEnabled = False Then
+                    dbObj.UpgradeOpen()
+                End If
+                Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.AddPropertySet(dbObj, propSetDef)
+                FuncAddDataSetProperties = True
+                PerfReport.Add("ps_add_ok", 1) 'диагностика: набор свойств прикреплен
+            End If
+        Catch ex As System.Exception
+            PerfReport.Add("ps_add_fail", 1) 'диагностика: не удалось прикрепить набор свойств
+        End Try
+        PerfReport.Sw.Stop()
+        PerfReport.Add("ps_add", PerfReport.Sw.ElapsedTicks)
+    End Function
+    'функция возвращает id словаря по его имени Set Properties
     Public Shared Function FuncReturnIDDictSetProperties(ByVal NameDict As String) As ObjectId
         FuncReturnIDDictSetProperties = Nothing
         If IsNothing(NameDict) = True Then

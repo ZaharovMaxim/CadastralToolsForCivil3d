@@ -91,7 +91,7 @@ Public Class FuncFeatureLine
             If acLyrTbl.Has(NameLayer) = False Then
                 'копируем слой
                 If IO.File.Exists(PutchTemplate) = True Then
-                    Dim boolInsLayer As Boolean = AcadFunction.FuncCreateLayerDestDraw(PutchTemplate, NameLayer)
+                    Dim boolInsLayer As Boolean = StyleCadastralObject.copyLayerDestDraw(PutchTemplate, NameLayer)
                     If boolInsLayer = False Then
                         NameLayer = "0"
                     End If
@@ -105,7 +105,7 @@ Public Class FuncFeatureLine
             If acLineTypTbl.Has(NameTypeLine) = False Then
                 'копируем тип линии
                 If IO.File.Exists(PutchTemplate) = True Then
-                    Dim boolInsTypeLine As Boolean = AcadFunction.FuncCreateTypeLineDestDraw(PutchTemplate, NameTypeLine)
+                    Dim boolInsTypeLine As Boolean = StyleCadastralObject.copyTypeLineDestDraw(PutchTemplate, NameTypeLine)
                     If boolInsTypeLine = False Then
                         NameTypeLine = "Continuous"
                     End If

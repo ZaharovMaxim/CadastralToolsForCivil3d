@@ -64,7 +64,7 @@ Public Class СalcMarksAndSlopesOnCuvettes
                 If ArrayPropertiesMleaderCoord(0, i) Like "Name" Then
                     Dim NameMleaderStyleCoord As String = ArrayPropertiesMleaderCoord(1, i)
                     If IsNothing(NameMleaderStyleCoord) = False Then
-                        Dim boolCopyMleaderStyle As Boolean = AcadFunction.FuncCreateMLeaderStyleDestDraw(PutshTemplate, NameMleaderStyleCoord)
+                        Dim boolCopyMleaderStyle As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(PutshTemplate, NameMleaderStyleCoord)
                         For Each item As DBDictionaryEntry In mlstyles
                             If NameMleaderStyleCoord Like item.Key Then
                                 IDMLeaderStyle = item.Value
@@ -75,7 +75,7 @@ Public Class СalcMarksAndSlopesOnCuvettes
                 ElseIf ArrayPropertiesMleaderCoord(0, i) Like "Layer" Then
                     Dim NameLayerTemp As String = ArrayPropertiesMleaderCoord(1, i)
                     If IsNothing(NameLayerTemp) = False Then
-                        Dim boolCopyLayer As Boolean = AcadFunction.FuncCreateLayerDestDraw(PutshTemplate, NameLayerTemp)
+                        Dim boolCopyLayer As Boolean = CadastralLeaderStyle.copyLayerDestDraw(PutshTemplate, NameLayerTemp)
                         If acLyrTbl.Has(NameLayerTemp) = True Then
                             NameLayerMLeader = NameLayerTemp
                             Exit For
@@ -97,7 +97,7 @@ Public Class СalcMarksAndSlopesOnCuvettes
                     NameBlk = ArrayPropBlk(1, i)
                     If IsNothing(NameBlk) = False Then
                         If NameBlk.Trim.Length > 0 Then
-                            Dim boolInsRefBlk As Boolean = AcadFunction.FuncCopyBlockDestDraw(PutshTemplate, NameBlk)
+                            Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PutshTemplate, NameBlk)
                             Exit For
                         End If
                     End If

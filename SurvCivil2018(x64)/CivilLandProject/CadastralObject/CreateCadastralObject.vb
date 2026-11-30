@@ -120,16 +120,16 @@ Public Class CreateCadastralObject
                                                             listSelectParcels.Add(polygon)
                                                         End If
                                                     End If
-                                                ElseIf typeGeometryObject = StructureElement.typeGeometryObject.polyline Then
-                                                    If plineParcels IsNot Nothing AndAlso plineParcels.NumberOfVertices > 1 Then
-                                                        Dim cadastralLine As NetTopologySuite.Geometries.LineString = localClassTopology.CreateLineString(plineParcels)
-                                                        If cadastralLine IsNot Nothing AndAlso Not cadastralLine.IsEmpty AndAlso cadastralLine.Length > 0 Then
-                                                            ' Создаем полилинию (если нужно)
-                                                            cadastralLine = CadastralTools.FuncNetTopologySuite.RemoveDuplicateVertices(cadastralLine, 0.01)
-                                                            If cadastralLine.Coordinates.Length > 1 Then
-                                                                cadastralLine.UserData = selectEntity.Handle.ToString
-                                                                listSelectParcels.Add(cadastralLine)
-                                                            End If
+                                                End If
+                                            ElseIf typeGeometryObject = StructureElement.typeGeometryObject.polyline Then
+                                                If plineParcels IsNot Nothing AndAlso plineParcels.NumberOfVertices > 1 Then
+                                                    Dim cadastralLine As NetTopologySuite.Geometries.LineString = localClassTopology.CreateLineString(plineParcels)
+                                                    If cadastralLine IsNot Nothing AndAlso Not cadastralLine.IsEmpty AndAlso cadastralLine.Length > 0 Then
+                                                        ' Создаем полилинию (если нужно)
+                                                        cadastralLine = CadastralTools.FuncNetTopologySuite.RemoveDuplicateVertices(cadastralLine, 0.01)
+                                                        If cadastralLine.Coordinates.Length > 1 Then
+                                                            cadastralLine.UserData = selectEntity.Handle.ToString
+                                                            listSelectParcels.Add(cadastralLine)
                                                         End If
                                                     End If
                                                 End If
@@ -252,7 +252,7 @@ Public Class CreateCadastralObject
                                         IDLabelPSTable = FuncPropertySet.FuncCreatedSetProperties("PROJECT_LABEL", arrayPropertiesLabelPS)
                                     End If
                                     '=======================================================================================================================
-                                    Dim boolCopyStyle As String = styleLeaderObject.copyStyle(fileTemplateDWG, nameStyleLeader)
+                                    Dim boolCopyStyle As String = CadastralLeaderStyle.copyStyleMLeaderDestDraw(fileTemplateDWG, nameStyleLeader)
                                     '=======================================================================================================================
                                     Dim leaderLayer As String = styleObject.NameLayer & "_текст"
                                     Dim idLayer As ObjectId = styleObject.createLayer(leaderLayer)

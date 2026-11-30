@@ -630,7 +630,7 @@ line1:
                     'копируем слой
                     Dim acLyrTbl As LayerTable = acTrans.GetObject(acCurDb.LayerTableId, OpenMode.ForRead)
                     If acLyrTbl.Has(NameLayerFeatLine) = False Then
-                        Dim boolCopyLayer As Boolean = AcadFunction.FuncCreateLayerDestDraw(PutchTemplate, NameLayerFeatLine)
+                        Dim boolCopyLayer As Boolean = StyleCadastralObject.copyLayerDestDraw(PutchTemplate, NameLayerFeatLine)
                         If boolCopyLayer = False Then
                             NameLayerFeatLine = "0"
                         End If

@@ -1,11 +1,12 @@
-﻿Imports Autodesk.AutoCAD.Runtime
+Imports Autodesk.AutoCAD.Runtime
 Imports Autodesk.AutoCAD.DatabaseServices
 Imports Autodesk.AutoCAD.EditorInput
 Imports Autodesk.AutoCAD.ApplicationServices
 Imports System.IO
 Imports System.Text.RegularExpressions
 Imports Autodesk.AutoCAD.Geometry
-
+'\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+'ОБЩИЙ КЛАСС
 Public Class StyleCadastralObject
     Private _color As Integer
     Private _layer As String
@@ -94,9 +95,12 @@ Public Class StyleCadastralObject
             _templateDwg = value
         End Set
     End Property
+    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+    'работа со слоями
+    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'функция для вставки нового слоя
     Public Function createLayer(ByVal LayerStr As String, Optional ByVal color1 As Short = Nothing, Optional ByVal idlinetype As ObjectId = Nothing, Optional ByVal wightline As Integer = Nothing) As ObjectId
-        createLayer = Nothing
+        Dim idLayer As ObjectId = Nothing
         If IsNothing(DBDrawing) = False Then
             Using acTrans As Transaction = DBDrawing.TransactionManager.StartTransaction()
                 Dim acLyrTbl As LayerTable
@@ -121,13 +125,13 @@ Public Class StyleCadastralObject
                         acLyrTbl.UpgradeOpen()
                         acLyrTbl.Add(acLyrTblRec)
                         acTrans.AddNewlyCreatedDBObject(acLyrTblRec, True)
+                        acTrans.Commit()
                         Return acLyrTblRec.Id
                     Else
                         Return acLyrTbl.Item(LayerStr)
                     End If
                 Catch ex As Autodesk.AutoCAD.Runtime.Exception
                 End Try
-                acTrans.Commit()
             End Using
         End If
     End Function
@@ -173,6 +177,27 @@ Public Class StyleCadastralObject
                                 Dim acLineTypeTbl As LinetypeTable = tr.GetObject(DBDrawing.LinetypeTableId, OpenMode.ForRead)
                                 If acLineTypeTbl.Has(lineTypeLayer) = True Then
                                     result.LinetypeObjectId = acLineTypeTbl.Item(lineTypeLayer)
+                                Else
+                                    'создаем тип линии из xml
+                                    Dim arrayPropertiesLine As String(,) = {}
+                                    Dim boolReadTypeLine As Boolean = CadastralTools.TemplateXML.FuncReadLineTypeInfoToXML(TemplateXML, lineTypeLayer, arrayPropertiesLine)
+                                    If arrayPropertiesLine.Length > 0 Then
+                                        Dim nameTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "NameLineType")
+                                        Dim deskTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "DeskLineType")
+                                        Dim codeTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "CodeLineType")
+                                        If IsNothing(nameTypeLine) = False And IsNothing(deskTypeLine) = False Then
+                                            If nameTypeLine.Trim.Length > 0 And codeTypeLine.Trim.Length > 0 Then
+                                                If IsNothing(deskTypeLine) = True Then deskTypeLine = nameTypeLine
+                                                If deskTypeLine.Trim.Length = 0 Then deskTypeLine = nameTypeLine
+                                                Dim recTypeline As LinetypeTableRecord = createTypeLineByCode(nameTypeLine, deskTypeLine, codeTypeLine)
+                                                If IsNothing(recTypeline) = False Then
+                                                    If recTypeline.Id.IsNull = False Then
+                                                        result.LinetypeObjectId = recTypeline.Id
+                                                    End If
+                                                End If
+                                            End If
+                                        End If
+                                    End If
                                 End If
                                 'вес линии
                                 result.LineWeight = lineWightLayer
@@ -199,9 +224,61 @@ Public Class StyleCadastralObject
         End If
         Return result
     End Function
-    'функция возвращает массив со всеми слоями активного чертежа
-    Public Shared Function getAllLayersDWG(ByRef db As Database) As List(Of String)
+    'вставка слоя из внешнего файла
+    Public Shared Function copyLayerDestDraw(ByVal templateDWG As String, ByVal NameLayer As String, Optional boolReplace As Boolean = False) As Boolean
+        copyLayerDestDraw = False
+        ' Используем Using для гарантированного освобождения ресурсов базы данных
+        Using sourceDb As New Database(False, True)
+            Try
+                ' Читаем файл. Если произойдет ошибка, она будет перехвачена ниже.
+                sourceDb.ReadDwgFile(templateDWG, FileShare.Read, True, String.Empty)
+            Catch ex As Exception
+                ' Здесь можно добавить логирование ошибки
+                Return False
+            End Try
+            Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+            If acDoc Is Nothing Then
+                Return False
+            End If
+            Dim destDb As Database = acDoc.Database
+            Using sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
+                Try
+                    Dim acLyrTbl As LayerTable = sourceTr.GetObject(sourceDb.LayerTableId, OpenMode.ForRead)
+                    If acLyrTbl.Has(NameLayer) Then
+                        Dim IDLayer As ObjectId = acLyrTbl.Item(NameLayer)
+                        Dim ObjColID As New ObjectIdCollection()
+                        ObjColID.Add(IDLayer)
+
+                        Dim destDictId1 As ObjectId = destDb.LayerTableId
+                        Dim iMap1 As New IdMapping()
+
+                        If boolReplace Then
+                            destDb.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
+                        Else
+                            destDb.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
+                        End If
+
+                        sourceTr.Commit()
+                        copyLayerDestDraw = True
+                    Else
+                        ' Слой не найден. Транзакция не коммитится, изменения не сохраняются.
+                        Return False
+                    End If
+                Catch ex As Exception
+                    ' При любой ошибке внутри транзакции она будет отменена (Abort) автоматически при выходе из Using.
+                    ' sourceTr.Abort() не требуется, так как Using это сделает.
+                    Return False
+                End Try
+            End Using
+            ' Здесь sourceDb будет автоматически освобожден (Dispose) благодаря Using.
+        End Using
+    End Function
+    'функция возвращает СПИСОК со всеми слоями активного чертежа
+    Public Shared Function getAllLayersDWG(ByRef db As Database, Optional firstNoneLayer As Boolean = False) As List(Of String)
         Dim result As New List(Of String)
+        If firstNoneLayer = True Then
+            result.Add("")
+        End If
         Try
             Using acTrans As Transaction = db.TransactionManager.StartTransaction()
                 Dim acLyrTbl As LayerTable = acTrans.GetObject(db.LayerTableId, OpenMode.ForRead)
@@ -211,11 +288,240 @@ Public Class StyleCadastralObject
                     result.Add(acLyrTblRec.Name)
                 Next
             End Using
-        Catch
-            Exit Function
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
         End Try
         Return result
     End Function
+    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+    'работа с типами линий
+    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+    'функция создает тип линии по коду
+    Public Function createTypeLineByCode(ByVal nameTypeLine As String, ByVal deskTypeLine As String, ByVal patternStr As String) As LinetypeTableRecord
+        Dim result As LinetypeTableRecord = Nothing
+        Dim patternLine As String() = patternStr.Split(",")
+        Dim supportPatchFolder As String() = Nothing
+        Dim boolFindSupport As Boolean = FuncFiles.FuncGetSupportFolderPath(supportPatchFolder)
+        If IsArray(patternLine) = True Then
+            If patternLine.Length > 1 Then
+                Dim lenghtPattern As Double = 0
+                Dim numDashes As Integer = 0
+                For i As Integer = 0 To patternLine.Length - 1
+                    Dim valZnStr As String = patternLine(i).Trim
+                    If IsNumeric(valZnStr) Then
+                        'точки (0) тоже занимают слот штриха — их необходимо считать
+                        Dim zn As Double = 0
+                        If Double.TryParse(valZnStr, Globalization.NumberStyles.Float, Globalization.CultureInfo.InvariantCulture, zn) = False Then
+                            Double.TryParse(valZnStr, Globalization.NumberStyles.Float, Globalization.CultureInfo.CurrentCulture, zn)
+                        End If
+                        lenghtPattern = lenghtPattern + Math.Abs(zn)
+                        numDashes += 1
+                    ElseIf Left(valZnStr, 1) Like "[[]" And numDashes = 0 Then
+                        'сложный элемент в начале шаблона (без предшествующего штриха) занимает отдельный слот
+                        numDashes += 1
+                    End If
+                Next i
+                If IsNothing(DBDrawing) = False Then
+                    Dim tr As Transaction = DBDrawing.TransactionManager.StartTransaction()
+                    Using tr
+                        Dim lt As LinetypeTable = CType(tr.GetObject(DBDrawing.LinetypeTableId, OpenMode.ForWrite), LinetypeTable)
+                        Dim acTextStyleTbl As TextStyleTable = tr.GetObject(DBDrawing.TextStyleTableId, OpenMode.ForRead)
+                        Dim idTextStyle As ObjectId = Nothing
+                        If lt.Has(nameTypeLine) = True Then
+                            Dim idTypeLine As ObjectId = lt.Item(nameTypeLine)
+                            result = idTypeLine.GetObject(OpenMode.ForRead)
+                        Else
+                            Dim ltr As LinetypeTableRecord = New LinetypeTableRecord()
+                            ltr.Name = nameTypeLine
+                            ltr.AsciiDescription = deskTypeLine
+                            ltr.NumDashes = numDashes
+                            ltr.PatternLength = lenghtPattern
+                            Dim index As Integer = 0
+
+                            For i As Integer = 1 To patternLine.Length - 1
+                                Dim tempstr As String = patternLine(i).Trim
+                                If IsNumeric(tempstr) = True Then
+                                    ltr.SetDashLengthAt(index, Val(tempstr))
+                                    index += 1
+                                Else
+                                    '==================================================================
+                                    'сложный тип линии
+                                    If Left(tempstr, 1) Like "[[]" Then
+                                        tempstr = Mid(tempstr, 2)
+                                        tempstr = tempstr.Replace("""", "")
+                                        Dim indexForm As Integer = 0
+                                        Dim namefile As String = ""
+                                        Dim S As Double = 1
+                                        Dim R As Double = 0
+                                        Dim X As Double = 0
+                                        Dim Y As Double = 0
+                                        If index > 0 Then
+                                            index -= 1
+                                        End If
+
+                                        For j As Integer = i + 1 To patternLine.Length - 1
+                                            Dim tempStr2 As String = patternLine(j).Trim
+                                            Dim boolEnd As Boolean = False
+                                            If Right(tempStr2, 1) Like "[]]" Then
+                                                boolEnd = True
+                                                tempStr2 = Mid(tempStr2, 1, tempStr2.Length - 1)
+                                            End If
+                                            If Left(tempStr2, 2) Like "S=" Or Left(tempStr2, 2) Like "s=" Then
+                                                S = Val(Mid(tempStr2, 3))
+                                            ElseIf Left(tempStr2, 2) Like "R=" Or Left(tempStr2, 2) Like "r=" Then
+                                                R = Val(Mid(tempStr2, 3))
+                                            ElseIf Left(tempStr2, 2) Like "U=" Or Left(tempStr2, 2) Like "u=" Then
+                                                R = Val(Mid(tempStr2, 3))
+                                            ElseIf Left(tempStr2, 2) Like "X=" Or Left(tempStr2, 2) Like "x=" Then
+                                                X = Val(Mid(tempStr2, 3))
+                                            ElseIf Left(tempStr2, 2) Like "Y=" Or Left(tempStr2, 2) Like "y=" Then
+                                                Y = Val(Mid(tempStr2, 3))
+                                            Else
+                                                namefile = tempStr2
+                                                If Right(namefile, 4) Like ".shx" Then
+                                                    For Each id As ObjectId In acTextStyleTbl
+                                                        Dim recTextStyle As TextStyleTableRecord = id.GetObject(OpenMode.ForRead)
+                                                        If recTextStyle.FileName Like namefile Then
+                                                            idTextStyle = id
+                                                            Exit For
+                                                        End If
+                                                    Next
+                                                    If IsNothing(idTextStyle) = True OrElse idTextStyle.IsNull = True Then
+                                                        idTextStyle = createTextStyle("", namefile, False)
+                                                    End If
+                                                    Dim FindFile As String = namefile.Replace("shx", "shp")
+                                                    If IsArray(supportPatchFolder) = True Then
+                                                        For k As Integer = 0 To supportPatchFolder.Length - 1
+                                                            Dim namefiletemp As String = supportPatchFolder(k) & "\" & FindFile
+                                                            If File.Exists(namefiletemp) = True Then
+                                                                'ищем индекс формы
+                                                                Dim inputshp As StreamReader = New StreamReader(namefiletemp, True)
+                                                                Dim line2 As String
+                                                                Dim regMatch As String = "\*"
+                                                                Do Until inputshp.EndOfStream
+                                                                    line2 = inputshp.ReadLine().Trim 'считываем строку
+                                                                    If line2.Length > 0 Then
+                                                                        Dim flagread As String = Left(line2, 1)
+                                                                        If Regex.IsMatch(flagread, regMatch) Then 'chr(*)
+                                                                            Dim arrayShp As String() = line2.Split(",")
+                                                                            If IsArray(arrayShp) = True Then
+                                                                                If arrayShp.GetUpperBound(0) > 1 Then
+                                                                                    If arrayShp(2).Trim Like tempstr Then
+                                                                                        Dim StrNumb As String = arrayShp(0).Trim
+                                                                                        If StrNumb.Length > 1 Then
+                                                                                            Dim Numbshp As Integer = Val(Mid(StrNumb, 2))
+                                                                                            If Numbshp > 0 Then
+                                                                                                indexForm = Numbshp
+                                                                                                Exit Do
+                                                                                            End If
+                                                                                        End If
+                                                                                    End If
+                                                                                End If
+                                                                            End If
+                                                                        End If
+                                                                    End If
+                                                                Loop
+                                                                inputshp.Close()
+                                                            End If
+                                                        Next k
+                                                    End If
+                                                Else
+                                                    'ищем текстовый стиль
+                                                    If acTextStyleTbl.Has(namefile) = True Then
+                                                        idTextStyle = acTextStyleTbl.Item(namefile)
+                                                    Else
+                                                        idTextStyle = createTextStyle(namefile, "", False)
+                                                    End If
+                                                End If
+                                            End If
+                                            If boolEnd = True Then
+                                                i = j
+                                                Exit For
+                                            End If
+                                        Next j
+                                        If indexForm > 0 Then
+                                            ltr.SetShapeNumberAt(index, indexForm)
+                                        Else
+                                            ltr.SetTextAt(index, tempstr)
+                                        End If
+                                        ltr.SetShapeStyleAt(index, idTextStyle)
+                                        ltr.SetShapeScaleAt(index, Val(S))
+                                        'API ожидает радианы, в шаблонах углы в градусах (R= и U=)
+                                        ltr.SetShapeRotationAt(index, Val(R) * Math.PI / 180)
+                                        ltr.SetShapeOffsetAt(index, New Vector2d(X, Y))
+                                        index += 1
+                                        idTextStyle = Nothing
+                                    End If
+                                End If
+                            Next i
+                            Dim ltId As ObjectId = lt.Add(ltr)
+                            tr.AddNewlyCreatedDBObject(ltr, True)
+                            result = ltr
+                        End If
+                        tr.Commit()
+                    End Using
+                End If
+            End If
+        End If
+        Return result
+    End Function
+    Public Shared Function copyTypeLineDestDraw(ByVal templateDWG As String, ByVal NameTypeLine As String, Optional boolReplase As Boolean = False) As Boolean
+        copyTypeLineDestDraw = False
+
+        If String.IsNullOrEmpty(templateDWG) OrElse String.IsNullOrEmpty(NameTypeLine) Then
+            Return False
+        End If
+
+        If Not System.IO.File.Exists(templateDWG) Then
+            Return False
+        End If
+
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return False
+        End If
+        Dim destDb As Database = acDoc.Database
+
+        Try
+            Using sourceDb As New Database(False, True)
+                sourceDb.ReadDwgFile(templateDWG, System.IO.FileShare.Read, True, String.Empty)
+
+                Using sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
+                    Dim acLineTypTbl As LinetypeTable =
+                    TryCast(sourceTr.GetObject(sourceDb.LinetypeTableId, OpenMode.ForRead), LinetypeTable)
+
+                    If acLineTypTbl Is Nothing OrElse Not acLineTypTbl.Has(NameTypeLine) Then
+                        sourceTr.Abort()
+                        Return False
+                    End If
+
+                    Dim IDTypeLine As ObjectId = acLineTypTbl.Item(NameTypeLine)
+                    Dim ObjColID As New ObjectIdCollection()
+                    ObjColID.Add(IDTypeLine)
+
+                    Dim iMap As New IdMapping()
+                    Dim cloneMode As DuplicateRecordCloning =
+                    If(boolReplase, DuplicateRecordCloning.Replace, DuplicateRecordCloning.Ignore)
+
+                    destDb.WblockCloneObjects(ObjColID, destDb.LinetypeTableId, iMap, cloneMode, False)
+
+                    sourceTr.Commit()
+                End Using
+            End Using
+
+            copyTypeLineDestDraw = True
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+            ' Логирование при необходимости
+            copyTypeLineDestDraw = False
+        Catch ex As System.Exception
+            ' Логирование при необходимости
+            copyTypeLineDestDraw = False
+        End Try
+
+        Return copyTypeLineDestDraw
+    End Function
+    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+    'стиль текста
+    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'создать текстовый стиль
     Public Function createTextStyle(ByVal NameTextStyle As String, ByVal NameFont As String, ByVal NameItalic As Boolean) As ObjectId
         Dim result As ObjectId = Nothing
@@ -390,9 +696,6 @@ Public Class StyleCadastralObject
         End Try
         Return result
     End Function
-
-
-
     'Функция позволяет найти текстовый стиль по строке пути к файлу форм (вспомогательная функция)
     Public Function GetObjectIdOfTextStyleWithFileName(ByVal tst As TextStyleTable, ByVal shxFileName As String) As ObjectId
         Dim result As ObjectId = Nothing
@@ -416,171 +719,6 @@ Public Class StyleCadastralObject
         End Try
         Return result
     End Function
-    'функция создает тип линии по коду
-    Public Function createTypeLineByCode(ByVal nameTypeLine As String, ByVal deskTypeLine As String, ByVal patternStr As String) As LinetypeTableRecord
-        Dim result As LinetypeTableRecord = Nothing
-        Dim patternLine As String() = patternStr.Split(",")
-        Dim supportPatchFolder As String() = Nothing
-        Dim boolFindSupport As Boolean = FuncFiles.FuncGetSupportFolderPath(supportPatchFolder)
-        If IsArray(patternLine) = True Then
-            If patternLine.Length > 1 Then
-                Dim lenghtPattern As Double = 0
-                Dim numDashes As Integer = 0
-                For i As Integer = 0 To patternLine.Length - 1
-                    Dim valZnStr As String = patternLine(i)
-                    If IsNumeric(valZnStr) Then
-                        Dim zn As Double = Math.Abs(CDbl(valZnStr))
-                        If zn > 0 Then
-                            lenghtPattern = lenghtPattern + zn
-                            numDashes += 1
-                        End If
-                    End If
-                Next i
-                If IsNothing(DBDrawing) = False Then
-                    Dim tr As Transaction = DBDrawing.TransactionManager.StartTransaction()
-                    Using tr
-                        Dim lt As LinetypeTable = CType(tr.GetObject(DBDrawing.LinetypeTableId, OpenMode.ForWrite), LinetypeTable)
-                        Dim acTextStyleTbl As TextStyleTable = tr.GetObject(DBDrawing.TextStyleTableId, OpenMode.ForRead)
-                        Dim idTextStyle As ObjectId = Nothing
-                        If lt.Has(nameTypeLine) = True Then
-                            Dim idTypeLine As ObjectId = lt.Item(nameTypeLine)
-                            result = idTypeLine.GetObject(OpenMode.ForRead)
-                        Else
-                            Dim ltr As LinetypeTableRecord = New LinetypeTableRecord()
-                            ltr.Name = nameTypeLine
-                            ltr.AsciiDescription = deskTypeLine
-                            ltr.NumDashes = numDashes
-                            ltr.PatternLength = lenghtPattern
-                            Dim index As Integer = 0
-
-                            For i As Integer = 1 To patternLine.Length - 1
-                                Dim tempstr As String = patternLine(i).Trim
-                                If IsNumeric(tempstr) = True Then
-                                    ltr.SetDashLengthAt(index, Val(tempstr))
-                                    index += 1
-                                Else
-                                    '==================================================================
-                                    'сложный тип линии
-                                    If Left(tempstr, 1) Like "[[]" Then
-                                        tempstr = Mid(tempstr, 2)
-                                        tempstr = tempstr.Replace("""", "")
-                                        Dim indexForm As Integer = 0
-                                        Dim namefile As String = ""
-                                        Dim S As Double = 1
-                                        Dim R As Double = 0
-                                        Dim X As Double = 0
-                                        Dim Y As Double = 0
-                                        If index > 0 Then
-                                            index -= 1
-                                        End If
-
-                                        For j As Integer = i + 1 To patternLine.Length - 1
-                                            Dim tempStr2 As String = patternLine(j).Trim
-                                            Dim boolEnd As Boolean = False
-                                            If Right(tempStr2, 1) Like "[]]" Then
-                                                boolEnd = True
-                                                tempStr2 = Mid(tempStr2, 1, tempStr2.Length - 2)
-                                            End If
-                                            If Left(tempStr2, 2) Like "S=" Or Left(tempStr2, 2) Like "s=" Then
-                                                S = Val(Mid(tempStr2, 3))
-                                            ElseIf Left(tempStr2, 2) Like "R=" Or Left(tempStr2, 2) Like "r=" Then
-                                                R = Val(Mid(tempStr2, 3))
-                                            ElseIf Left(tempStr2, 2) Like "U=" Or Left(tempStr2, 2) Like "u=" Then
-                                                R = Val(Mid(tempStr2, 3))
-                                            ElseIf Left(tempStr2, 2) Like "X=" Or Left(tempStr2, 2) Like "x=" Then
-                                                X = Val(Mid(tempStr2, 3))
-                                            ElseIf Left(tempStr2, 2) Like "Y=" Or Left(tempStr2, 2) Like "y=" Then
-                                                Y = Val(Mid(tempStr2, 3))
-                                            Else
-                                                namefile = tempStr2
-                                                If Right(namefile, 4) Like ".shx" Then
-                                                    For Each id As ObjectId In acTextStyleTbl
-                                                        Dim recTextStyle As TextStyleTableRecord = id.GetObject(OpenMode.ForRead)
-                                                        If recTextStyle.FileName Like namefile Then
-                                                            idTextStyle = id
-                                                            Exit For
-                                                        End If
-                                                    Next
-                                                    If IsNothing(idTextStyle) = True OrElse idTextStyle.IsNull = True Then
-                                                        idTextStyle = createTextStyle("", namefile, False)
-                                                    End If
-                                                    Dim FindFile As String = namefile.Replace("shx", "shp")
-                                                    If IsArray(supportPatchFolder) = True Then
-                                                        For k As Integer = 0 To supportPatchFolder.Length - 1
-                                                            Dim namefiletemp As String = supportPatchFolder(k) & "\" & FindFile
-                                                            If File.Exists(namefiletemp) = True Then
-                                                                'ищем индекс формы
-                                                                Dim inputshp As StreamReader = New StreamReader(namefiletemp, True)
-                                                                Dim line2 As String
-                                                                Dim regMatch As String = "\*"
-                                                                Do Until inputshp.EndOfStream
-                                                                    line2 = inputshp.ReadLine().Trim 'считываем строку
-                                                                    If line2.Length > 0 Then
-                                                                        Dim flagread As String = Left(line2, 1)
-                                                                        If Regex.IsMatch(flagread, regMatch) Then 'chr(*)
-                                                                            Dim arrayShp As String() = line2.Split(",")
-                                                                            If IsArray(arrayShp) = True Then
-                                                                                If arrayShp.GetUpperBound(0) > 1 Then
-                                                                                    If arrayShp(2).Trim Like tempstr Then
-                                                                                        Dim StrNumb As String = arrayShp(0).Trim
-                                                                                        If StrNumb.Length > 1 Then
-                                                                                            Dim Numbshp As Integer = Val(Mid(StrNumb, 2))
-                                                                                            If Numbshp > 0 Then
-                                                                                                indexForm = Numbshp
-                                                                                                Exit Do
-                                                                                            End If
-                                                                                        End If
-                                                                                    End If
-                                                                                End If
-                                                                            End If
-                                                                        End If
-                                                                    End If
-                                                                Loop
-                                                                inputshp.Close()
-                                                            End If
-                                                        Next k
-                                                    End If
-                                                Else
-                                                    'ищем текстовый стиль
-                                                    If acTextStyleTbl.Has(namefile) = True Then
-                                                        idTextStyle = acTextStyleTbl.Item(namefile)
-                                                    Else
-                                                        idTextStyle = createTextStyle(namefile, "", False)
-                                                    End If
-                                                End If
-                                            End If
-                                            If boolEnd = True Then
-                                                i = j
-                                                Exit For
-                                            End If
-                                        Next j
-                                        If indexForm > 0 Then
-                                            ltr.SetShapeNumberAt(index, indexForm)
-                                        Else
-                                            ltr.SetTextAt(index, tempstr)
-                                        End If
-                                        ltr.SetShapeStyleAt(index, idTextStyle)
-                                        ltr.SetShapeScaleAt(index, Val(S))
-                                        ltr.SetShapeRotationAt(index, Val(R))
-                                        ltr.SetShapeOffsetAt(index, New Vector2d(X, Y))
-                                        index += 1
-                                        idTextStyle = Nothing
-                                    End If
-                                End If
-                            Next i
-                            Dim ltId As ObjectId = lt.Add(ltr)
-                            tr.AddNewlyCreatedDBObject(ltr, True)
-                            result = ltr
-                        End If
-                        tr.Commit()
-                    End Using
-                End If
-            End If
-        End If
-        Return result
-    End Function
-
-
 
 End Class
 '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
@@ -775,7 +913,7 @@ Public Class CadastralLeaderStyle
                             Dim idMleaderStyle As ObjectId = mlstyles.GetAt(value)
                             boolCopyMleader = False
                         Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                            boolCopyMleader = copyStyle(TemplateDWG, value, False)
+                            boolCopyMleader = CadastralLeaderStyle.copyStyleMLeaderDestDraw(TemplateDWG, value, False)
                         End Try
                         If boolCopyMleader = True Then
                             Try
@@ -937,17 +1075,22 @@ Public Class CadastralLeaderStyle
     End Function
     '===========================================================================================================
     'функция копирует стиль мультивыносок из другого чертежа
-    Public Function copyStyle(ByVal templateDwg As String, ByVal NameMLeaderStyle As String, Optional boolReplase As Boolean = False) As Boolean
-        copyStyle = False
+    Public Shared Function copyStyleMLeaderDestDraw(ByVal templateDwg As String, ByVal NameMLeaderStyle As String, Optional boolReplase As Boolean = False) As Boolean
+        copyStyleMLeaderDestDraw = False
         Dim sourceDb As Database = New Database(False, True)
 
         Try
-                sourceDb.ReadDwgFile(templateDwg, FileShare.Read, True, String.Empty)
-            Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                ' Здесь можно залогировать ex.ErrorStatus (например, eFileNotFound)
-                sourceDb.Dispose()
-                Return False
-            End Try
+            sourceDb.ReadDwgFile(templateDwg, FileShare.Read, True, String.Empty)
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+            ' Здесь можно залогировать ex.ErrorStatus (например, eFileNotFound)
+            sourceDb.Dispose()
+            Return False
+        End Try
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return False
+        End If
+        Dim destDb As Database = acDoc.Database
         Try
             Dim MLeaderStyleCollection As ObjectIdCollection = New ObjectIdCollection()
             Using sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
@@ -964,7 +1107,7 @@ Public Class CadastralLeaderStyle
                 ' sourceTr.Commit()
             End Using
             If MLeaderStyleCollection.Count = 0 Then Return False
-            Dim destDictId As ObjectId = DBDrawing.MLeaderStyleDictionaryId
+            Dim destDictId As ObjectId = destDb.MLeaderStyleDictionaryId
             Dim iMap As IdMapping = New IdMapping()
             ' Выбираем режим клонирования в зависимости от флага замены
             Dim mode As DuplicateRecordCloning
@@ -978,12 +1121,12 @@ Public Class CadastralLeaderStyle
             End If
 
             ' Клонируем найденный стиль(и) в словарь мультивыносок текущего чертежа
-            DBDrawing.WblockCloneObjects(
-    MLeaderStyleCollection, _   ' что клонируем (коллекция ObjectId исходных стилей)
-    destDictId, _               ' куда клонируем (словарь MLeaderStyle целевой БД)
-    iMap, _                     ' сюда вернётся карта соответствия "исходный Id -> новый Id"
-    mode, _                     ' как вести себя при совпадении имён (Replace / Ignore)
-    False)                      ' False = не клонировать зависимости рекурсивно
+            ' MLeaderStyleCollection - что клонируем (коллекция ObjectId исходных стилей)
+            ' destDictId - куда клонируем (словарь MLeaderStyle целевой БД)
+            ' iMap - сюда вернётся карта соответствия "исходный Id -> новый Id"
+            ' mode - как вести себя при совпадении имён (Replace / Ignore)
+            ' False = не клонировать зависимости рекурсивно
+            destDb.WblockCloneObjects(MLeaderStyleCollection, destDictId, iMap, mode, False)
 
             ' проверяем, что клон действительно создан/заменён
             Dim cloningSucceeded As Boolean = False
@@ -997,23 +1140,20 @@ Public Class CadastralLeaderStyle
             Next
 
             If cloningSucceeded Then
-                copyStyle = True
+                copyStyleMLeaderDestDraw = True
             Else
                 ' Если при Ignore стиль уже существовал, клона не будет, 
                 ' и это тоже может считаться успехом, если стиль уже есть.
                 ' Но если вам нужно именно скопировать, то возвращайте False.
-                copyStyle = False
+                copyStyleMLeaderDestDraw = False
             End If
         Catch ex As Autodesk.AutoCAD.Runtime.Exception
             ' можно залогировать ex.ErrorStatus
-            copyStyle = False
+            copyStyleMLeaderDestDraw = False
         Finally
             sourceDb.Dispose()
         End Try
     End Function
-
-
-
 End Class
 '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
 'класс полилиний
@@ -1217,6 +1357,69 @@ Public Class CadastralPolylineStyle
                 End If
                 acTrans.Commit()
             End Using
+        End If
+        Return True
+    End Function
+    '===========================================================================================================================
+    'перегрузка: применить стиль к линейному объекту во ВНЕШНЕЙ транзакции (без своей транзакции — для пакетных операций)
+    Function setStyle(ByRef lineObject As Autodesk.AutoCAD.DatabaseServices.Entity, ByVal acTrans As Transaction) As Boolean
+        If IsNothing(DBDrawing) = True Then Return False
+        If IsNothing(lineObject) = False Then
+            PerfReport.Sw.Reset()
+            PerfReport.Sw.Start()
+            If lineObject.IsWriteEnabled = True Then
+                Try
+                    'цвет
+                    If Color > -1 And Color < 257 Then
+                        lineObject.ColorIndex = Color
+                    Else
+                        lineObject.ColorIndex = 256
+                    End If
+                    'слой
+                    Dim acLyrTbl As LayerTable = acTrans.GetObject(DBDrawing.LayerTableId, OpenMode.ForRead)
+                    If acLyrTbl.Has(NameLayer) = True Then
+                        lineObject.Layer = NameLayer
+                    Else
+                        lineObject.Layer = "0"
+                    End If
+                    'тип линии
+                    Dim acLineTypTbl As LinetypeTable = acTrans.GetObject(DBDrawing.LinetypeTableId, OpenMode.ForRead)
+                    If acLineTypTbl.Has(TypeLine) = True Then
+                        lineObject.Linetype = TypeLine
+                    Else
+                        lineObject.Linetype = "Continuous"
+                    End If
+                    'масштаб типа линии
+                    If ScaleTypeLine > 0 Then
+                        lineObject.LinetypeScale = ScaleTypeLine
+                    End If
+                    If LineGWidth > 0 Then
+                        If TypeOf lineObject Is Polyline Then
+                            Dim pLine As Polyline = lineObject
+                            pLine.ConstantWidth = LineGWidth
+                        End If
+                    End If
+                    Try
+                        If IsNumeric(WeightLine) = True Then
+                            Dim weightValue As Integer = Convert.ToInt32(WeightLine)
+                            If [Enum].IsDefined(GetType(LineWeight), weightValue) Then
+                                lineObject.LineWeight = CType(weightValue, LineWeight)
+                            Else
+                                lineObject.LineWeight = CType(weightValue, LineWeight)
+                            End If
+                        ElseIf WeightLine Like "ПоСлою" Then
+                            lineObject.LineWeight = LineWeight.ByLayer
+                        ElseIf WeightLine Like "ПоБлоку" Then
+                            lineObject.LineWeight = LineWeight.ByBlock
+                        End If
+                    Catch ex As Exception
+                        lineObject.LineWeight = LineWeight.LineWeight020 ' 0.20мм
+                    End Try
+                Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                End Try
+            End If
+            PerfReport.Sw.Stop()
+            PerfReport.Add("setStyle", PerfReport.Sw.ElapsedTicks)
         End If
         Return True
     End Function
@@ -1425,6 +1628,120 @@ Public Class CadastralBlockStyle
                 End If
                 acTrans.Commit()
                 Return True
+            Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                Return False
+            End Try
+        End Using
+    End Function
+    '===========================================================================================================================
+    'фунция создает все необходимые стили для блоков
+    Public Function createBlockStyle() As Boolean
+        If IsNothing(DBDrawing) = True Then Return False
+        Using acTrans As Transaction = DBDrawing.TransactionManager.StartTransaction()
+            Try
+                'создаем новый слой
+                If IsNothing(NameLayer) = True Then NameLayer = "0"
+                If NameLayer.Trim.Length = 0 Then NameLayer = "0"
+                Dim acLyrTbl As LayerTable = acTrans.GetObject(DBDrawing.LayerTableId, OpenMode.ForRead)
+                Dim acLineTypTbl As LinetypeTable = acTrans.GetObject(DBDrawing.LinetypeTableId, OpenMode.ForRead)
+                'такого слоя нет
+                If acLyrTbl.Has(NameLayer) = False Then
+                    'ищем настройки слоя
+                    Dim userPropertiesLayer As String(,) = {}
+                    Dim boolFindData As Boolean = CadastralTools.TemplateXML.FuncReadLayerPropertiesInfoToXML(TemplateXML, NameLayer, userPropertiesLayer)
+                    If IsArray(userPropertiesLayer) = True Then
+                        'назначаем тип линии для слоя
+                        Dim nameTypeLineLayer As String = CadastralTools.MathFunction.findValueToArray2d(userPropertiesLayer, "LineType", 0, 1)
+                        If IsNothing(nameTypeLineLayer) = True Then
+                            nameTypeLineLayer = "Continuous"
+                            Dim boolWriteData As Boolean = CadastralTools.MathFunction.setValueToArray2d(userPropertiesLayer, "DeskLineType", "Continuous", 0, 1)
+                        ElseIf nameTypeLineLayer.Trim.Length = 0 Then
+                            nameTypeLineLayer = "Continuous"
+                            Dim boolWriteData As Boolean = CadastralTools.MathFunction.setValueToArray2d(userPropertiesLayer, "DeskLineType", "Continuous", 0, 1)
+                        Else
+                            'загружаем тип линии
+                            If acLineTypTbl.Has(nameTypeLineLayer) = False Then
+                                Dim userPropertiesTypeLine As String(,) = {}
+                                boolFindData = CadastralTools.TemplateXML.FuncReadLineTypeInfoToXML(TemplateXML, nameTypeLineLayer, userPropertiesTypeLine)
+                                If IsArray(userPropertiesTypeLine) = True Then
+                                    Dim deskTypeLineLayer As String = CadastralTools.MathFunction.findValueToArray2d(userPropertiesLayer, "DeskLineType", 0, 1)
+                                    Dim patternTypeLineLayer As String = CadastralTools.MathFunction.findValueToArray2d(userPropertiesLayer, "CodeLineType", 0, 1)
+                                    If IsNothing(deskTypeLineLayer) = True Then
+                                        deskTypeLineLayer = nameTypeLineLayer
+                                    ElseIf deskTypeLineLayer.Trim.Length = 0 Then
+                                        deskTypeLineLayer = nameTypeLineLayer
+                                    ElseIf IsNothing(patternTypeLineLayer) = True Then
+                                        Dim boolWriteData As Boolean = CadastralTools.MathFunction.setValueToArray2d(userPropertiesLayer, "DeskLineType", "Continuous", 0, 1)
+                                    ElseIf patternTypeLineLayer.Trim.Length = 0 Then
+                                        Dim boolWriteData As Boolean = CadastralTools.MathFunction.setValueToArray2d(userPropertiesLayer, "DeskLineType", "Continuous", 0, 1)
+                                    Else
+                                        Dim userLayerLineType As LinetypeTableRecord = AcadFunction.FuncCreateTypeLineByCode(nameTypeLineLayer, deskTypeLineLayer, patternTypeLineLayer)
+                                        If IsNothing(userLayerLineType) = True Then
+                                            Dim boolWriteData As Boolean = CadastralTools.MathFunction.setValueToArray2d(userPropertiesLayer, "DeskLineType", "Continuous", 0, 1)
+                                        ElseIf userLayerLineType.Id.IsNull = True Then
+                                            Dim boolWriteData As Boolean = CadastralTools.MathFunction.setValueToArray2d(userPropertiesLayer, "DeskLineType", "Continuous", 0, 1)
+                                        End If
+                                    End If
+                                End If
+                            End If
+                        End If
+                        Dim createNewLayer As LayerTableRecord = createLayerRyArrayProperties(userPropertiesLayer)
+                        If IsNothing(createNewLayer) = True Then
+                            NameLayer = "0"
+                        ElseIf createNewLayer.Id.IsNull = True Then
+                            NameLayer = "0"
+                        End If
+                    Else
+                        NameLayer = "0"
+                    End If
+                End If
+                'копируем блок из внешнего файла
+                Dim acBlkTbl As BlockTable = acTrans.GetObject(DBDrawing.BlockTableId, OpenMode.ForRead)
+                If IsNothing(NameBlock) = False Then
+                    If NameBlock.Trim.Length > 0 Then
+                        Dim boolCopyBlock As Boolean = CopyBlockReferenceByDestDraw(TemplateDWG, NameBlock)
+                    End If
+                    'тип линии
+                    If TypeLine Like "ПоСлою" Then
+                        TypeLine = "ByLayer"
+                    ElseIf TypeLine Like "ПоБлоку" Then
+                        TypeLine = "ByBlock"
+                    Else
+                        Dim acLineTypeTbl As LinetypeTable = acTrans.GetObject(DBDrawing.LinetypeTableId, OpenMode.ForRead)
+                        If acLineTypTbl.Has(TypeLine) = False Then
+                            Dim userPropertiesTypeLine As String(,) = {}
+                            Dim boolFindData = CadastralTools.TemplateXML.FuncReadLineTypeInfoToXML(TemplateXML, TypeLine, userPropertiesTypeLine)
+                            Dim boolCreateTypeLine As Boolean = False
+                            If IsArray(userPropertiesTypeLine) = True Then
+                                Dim deskTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(userPropertiesTypeLine, "DeskLineType", 0, 1)
+                                Dim patternTypeLineLayer As String = CadastralTools.MathFunction.findValueToArray2d(userPropertiesTypeLine, "CodeLineType", 0, 1)
+                                'описание линии (не обязательно)
+                                If IsNothing(deskTypeLine) = True Then
+                                    deskTypeLine = TypeLine
+                                ElseIf deskTypeLine.Trim.Length = 0 Then
+                                    deskTypeLine = TypeLine
+                                End If
+                                'сам шаблон линии
+                                If IsNothing(patternTypeLineLayer) = True Then
+                                    Dim boolWriteData As Boolean = CadastralTools.MathFunction.setValueToArray2d(userPropertiesTypeLine, "DeskLineType", "Continuous", 0, 1)
+                                ElseIf patternTypeLineLayer.Trim.Length = 0 Then
+                                    Dim boolWriteData As Boolean = CadastralTools.MathFunction.setValueToArray2d(userPropertiesTypeLine, "DeskLineType", "Continuous", 0, 1)
+                                Else
+                                    Dim userLayerLineType As LinetypeTableRecord = AcadFunction.FuncCreateTypeLineByCode(TypeLine, deskTypeLine, patternTypeLineLayer)
+                                    If IsNothing(userLayerLineType) = True Then
+                                        Dim boolWriteData As Boolean = CadastralTools.MathFunction.setValueToArray2d(userPropertiesTypeLine, "DeskLineType", "Continuous", 0, 1)
+                                    ElseIf userLayerLineType.Id.IsNull = True Then
+                                        Dim boolWriteData As Boolean = CadastralTools.MathFunction.setValueToArray2d(userPropertiesTypeLine, "DeskLineType", "Continuous", 0, 1)
+                                    End If
+                                End If
+                            Else
+                                TypeLine = "Continuous"
+                            End If
+                        End If
+                    End If
+                    acTrans.Commit()
+                    Return True
+                End If
             Catch ex As Autodesk.AutoCAD.Runtime.Exception
                 Return False
             End Try
@@ -1783,8 +2100,16 @@ Public Class AttributeCadastralBlock
                     Try
                         Dim attRef As AttributeReference = acTrans.GetObject(attId, OpenMode.ForWrite)
                         Dim atributeTag As String = attRef.Tag
-                        If dictAttributes.ContainsKey(atributeTag) = True Then
-                            Dim newValue As String = dictAttributes.Item(atributeTag)
+                        'поиск ключа без учета регистра
+                        Dim foundKey As String = Nothing
+                        For Each keyAttribute As String In dictAttributes.Keys
+                            If String.Equals(keyAttribute, atributeTag, StringComparison.OrdinalIgnoreCase) Then
+                                foundKey = keyAttribute
+                                Exit For
+                            End If
+                        Next
+                        If IsNothing(foundKey) = False Then
+                            Dim newValue As String = dictAttributes.Item(foundKey)
                             attRef.TextString = newValue
                         End If
                     Catch ex As System.Exception

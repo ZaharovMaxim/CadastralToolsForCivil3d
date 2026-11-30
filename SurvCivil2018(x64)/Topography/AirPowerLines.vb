@@ -88,7 +88,7 @@ Public Class AirPowerLines
                                 NameBlk = ArrayPropBlk(1, i)
                                 If IsNothing(NameBlk) = False Then
                                     If NameBlk.Trim.Length > 0 Then
-                                        Dim boolInsRefBlk As Boolean = AcadFunction.FuncCopyBlockDestDraw(TemplateFile, NameBlk)
+                                        Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(TemplateFile, NameBlk)
                                         If acBlkTbl.Has(NameBlk) = False Then
                                             MsgBox("Определение блока в шаблоне не найдено. Макро прервано!!!")
                                             Exit Sub

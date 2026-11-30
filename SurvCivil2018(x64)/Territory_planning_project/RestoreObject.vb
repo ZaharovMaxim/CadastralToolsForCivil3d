@@ -525,11 +525,11 @@ Line1:
             End If
             If IsNothing(idStyle) = True Then
                 If File.Exists(templateDWG) = True Then
-                    Dim boolCopyMleaderStyle As Boolean = AcadFunction.FuncCreateMLeaderStyleDestDraw(templateDWG, styleMLeader, False)
+                    Dim boolCopyMleaderStyle As Boolean = CadastralLeaderStyle.copyLayerDestDraw(templateDWG, styleMLeader, False)
                 End If
             ElseIf idStyle.IsNull = True Then
                 If File.Exists(templateDWG) = True Then
-                    Dim boolCopyMleaderStyle As Boolean = AcadFunction.FuncCreateMLeaderStyleDestDraw(templateDWG, styleMLeader, False)
+                    Dim boolCopyMleaderStyle As Boolean = CadastralLeaderStyle.copyLayerDestDraw(templateDWG, styleMLeader, False)
                 End If
             End If
             Dim acTextTbl As TextStyleTable = tr.GetObject(db.TextStyleTableId, OpenMode.ForRead)

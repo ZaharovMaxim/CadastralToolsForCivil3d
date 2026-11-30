@@ -11,6 +11,8 @@ Imports Autodesk.AutoCAD.Windows
 Imports CadastralTools
 Imports NetTopologySuite
 Imports NetTopologySuite.Geometries
+Imports Autodesk.AutoCAD.GraphicsInterface
+Imports System.Xml
 
 Public Class CadastralPoint
     '===================================================================================================================
@@ -159,7 +161,7 @@ Public Class CadastralPoint
                             Dim acSSet1 As SelectionSet = SelectParcel.Value
                             For Each IDObj As ObjectId In acSSet1.GetObjectIds
                                 Dim entPLine As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(IDObj, OpenMode.ForRead, False)
-                                If TypeOf entPLine Is Polyline Then
+                                If TypeOf entPLine Is Autodesk.AutoCAD.DatabaseServices.Polyline Then
                                     Dim deskObject As String = ""
                                     Dim dataPolyline As StructureElement = Nothing
                                     Dim boolReadData As Boolean = FuncXRecords.getXRecords(entPLine, dataPolyline)
@@ -365,7 +367,15 @@ Public Class CadastralPoint
                                                 Dim insertPointBlk As Point3d = New Point3d(t.Current.X, t.Current.Y, 0)
                                                 Dim insertBlk As BlockReference = CreateDWGObject.CreateBlock(insertPointBlk, styleBlockReference, listAttributes)
                                                 If IsNothing(insertBlk) = False Then
-                                                    Dim dataPoint As CadastralTools.StructureElement = CadastralTools.CadastralPoint.createDataPoint(categoryZN, tableZn, descrittionBlockStyle, dataCounter.IdElement, numberPoint, prefNumber, Delta, Zakrep, MetodCoord, insertBlk.Handle.ToString)
+                                                    Dim dictPoint As Dictionary(Of String, String) = New Dictionary(Of String, String)
+                                                    dictPoint.Add("LABEL", descrittionBlockStyle)
+                                                    dictPoint.Add("Number", numberPoint)
+                                                    dictPoint.Add("PrefNumber", prefNumber)
+                                                    dictPoint.Add("Delta", Delta)
+                                                    dictPoint.Add("FastDesk", Zakrep)
+                                                    dictPoint.Add("MethodCoordinates", MetodCoord)
+                                                    dictPoint.Add("IDRNG", dataCounter.IdElement)
+                                                    Dim dataPoint As CadastralTools.StructureElement = CadastralTools.CadastralPoint.createDataPoint(categoryZN, tableZn, descrittionBlockStyle, dataCounter.IdElement, NamePSTable, dictPoint, insertBlk.Handle.ToString)
                                                     Dim dictData As Dictionary(Of String, Object) = CadastralTools.JsonValidator.DeserializeJsonToDictionary(dataPoint.KeyParameter)
                                                     Dim recData As Boolean = FuncXRecords.writeXRecords(insertBlk, dataPoint)
                                                     If IsNothing(idTablePs) = False Then
@@ -640,8 +650,15 @@ Public Class CadastralPoint
                             If IsNothing(dataPolyline.IdElement) = False Then
                                 idElement = dataPolyline.IdElement
                             End If
-                            Dim dataPoint As CadastralTools.StructureElement = CadastralTools.CadastralPoint.createDataPoint(categoryZN, tableZn, descrittionBlockStyle, idElement, numberPoint, prefNumber, Val(DeltaPoint), Zakrep, MetodCoord, insertBlk.Handle.ToString)
-                            Dim recData As Boolean = FuncXRecords.writeXRecords(insertBlk, dataPoint)
+                            Dim dictPoint As Dictionary(Of String, String) = New Dictionary(Of String, String)
+                            dictPoint.Add("LABEL", descrittionBlockStyle)
+                            dictPoint.Add("Number", numberPoint)
+                            dictPoint.Add("PrefNumber", prefNumber)
+                            dictPoint.Add("Delta", Delta)
+                            dictPoint.Add("FastDesk", Zakrep)
+                            dictPoint.Add("MethodCoordinates", MetodCoord)
+                            dictPoint.Add("IDRNG", idElement)
+                            Dim dataPoint As CadastralTools.StructureElement = CadastralTools.CadastralPoint.createDataPoint(categoryZN, tableZn, descrittionBlockStyle, idElement, NamePSTable, dictPoint, insertBlk.Handle.ToString)
                             If IsNothing(idTablePs) = False Then
                                 Dim boolADDPSTBL As Boolean = FuncPropertySet.FuncAddDataSetProperties(insertBlk, idTablePs)
                                 If boolADDPSTBL = True Then
@@ -885,7 +902,7 @@ Public Class CadastralPoint
                             Dim acSSet1 As SelectionSet = SelectParcel.Value
                             For Each IDObj As ObjectId In acSSet1.GetObjectIds
                                 Dim entPLine As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(IDObj, OpenMode.ForRead, False)
-                                If TypeOf entPLine Is Polyline Then
+                                If TypeOf entPLine Is Autodesk.AutoCAD.DatabaseServices.Polyline Then
                                     Dim deskObject As String = ""
                                     Dim dataPolyline As StructureElement = Nothing
                                     Dim boolReadData As Boolean = FuncXRecords.getXRecords(entPLine, dataPolyline)
@@ -1120,7 +1137,15 @@ Public Class CadastralPoint
                                                     Dim insertPointBlk As Point3d = New Point3d(t.Current.X, t.Current.Y, 0)
                                                     Dim insertBlk As BlockReference = CreateDWGObject.CreateBlock(insertPointBlk, styleBlockReference, listAttributes)
                                                     If IsNothing(insertBlk) = False Then
-                                                        Dim dataPoint As CadastralTools.StructureElement = CadastralTools.CadastralPoint.createDataPoint(categoryZN, tableZn, descrittionBlockStyle, dataCounter.IdElement, numberPoint, prefNumber, Delta, Zakrep, MetodCoord, insertBlk.Handle.ToString)
+                                                        Dim dictPoint As Dictionary(Of String, String) = New Dictionary(Of String, String)
+                                                        dictPoint.Add("LABEL", descrittionBlockStyle)
+                                                        dictPoint.Add("Number", numberPoint)
+                                                        dictPoint.Add("PrefNumber", prefNumber)
+                                                        dictPoint.Add("Delta", Delta)
+                                                        dictPoint.Add("FastDesk", Zakrep)
+                                                        dictPoint.Add("MethodCoordinates", MetodCoord)
+                                                        dictPoint.Add("IDRNG", dataCounter.IdElement)
+                                                        Dim dataPoint As CadastralTools.StructureElement = CadastralTools.CadastralPoint.createDataPoint(categoryZN, tableZn, descrittionBlockStyle, dataCounter.IdElement, NamePSTable, dictPoint, insertBlk.Handle.ToString)
                                                         Dim dictData As Dictionary(Of String, Object) = CadastralTools.JsonValidator.DeserializeJsonToDictionary(dataPoint.KeyParameter)
                                                         Dim recData As Boolean = FuncXRecords.writeXRecords(insertBlk, dataPoint)
                                                         If IsNothing(idTablePs) = False Then
@@ -2196,148 +2221,280 @@ Public Class CadastralPoint
         If formInsertBlock.boolShow = False Then
             Exit Sub
         End If
-        Dim locker As Autodesk.AutoCAD.ApplicationServices.DocumentLock = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument.LockDocument
+        Dim categoryZN As String = formInsertBlock.categoryZN
+        Dim tableZn As String = formInsertBlock.tableZN
+        Dim typeObject As CadastralTools.StructureElement.typeGeometryObject = StructureElement.typeGeometryObject.block
+        Dim arrayPropertiesObject As String(,) = formInsertBlock.propertyObject
+        Dim arrayJSon As String(,) = formInsertBlock.arrayPSFied
         Dim acadNetTopology As FuncNetTopologySuite = New FuncNetTopologySuite
         Dim cadastralnetTopology As CadastralTools.FuncNetTopologySuite = New CadastralTools.FuncNetTopologySuite
-        Using acTrans As Transaction = Db.TransactionManager.StartTransaction()
-            Dim acBlkTbl As BlockTable = acTrans.GetObject(Db.BlockTableId, OpenMode.ForRead)
-            Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
-            Dim NameLayer As String = "0" 'слой начальный
-            Dim indColor As Integer = 7 'цвет по блоку
-            Dim MScale As Double = 1 'начальный масштаб (не правильный)
-            Dim RotBlk As Double = 0 'угол поворота блока
-            Dim NameBlk As String = ""
-            Dim arrayPropertiesObject As String(,) = formInsertBlock.propertyObject
-            Dim offset As Double = formInsertBlock.offsetInsBlk
-            If IsArray(arrayPropertiesObject) = False Then
-                acTrans.Abort()
-                GoTo endprg
-            End If
-            NameBlk = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesObject, "Name")
-            If NameBlk.Trim.Length = 0 Then
-                acTrans.Abort()
-                GoTo endprg
-            End If
-            NameLayer = formInsertBlock.layerName
-            indColor = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesObject, "Color")
-            MScale = formInsertBlock.scalePoint
-            Dim numberPoint As Integer = formInsertBlock.startNumber
-            Dim nameAttrib As String = formInsertBlock.nameAttribyteNumber
-            Dim distance As Double = formInsertBlock.distance
-            Try
-                If Not acBlkTbl.Has(NameBlk) Then
-                    Dim putchDwg As String = formInsertBlock.PutchTemlateDwg
-                    Dim boolCopyBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(putchDwg, NameBlk)
+        Dim classDrawObject As CreateDWGObject = New CreateDWGObject(Db)
+        Dim locker As Autodesk.AutoCAD.ApplicationServices.DocumentLock = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument.LockDocument
+        Using locker
+            Using acTrans As Transaction = Db.TransactionManager.StartTransaction()
+                Dim acBlkTbl As BlockTable = acTrans.GetObject(Db.BlockTableId, OpenMode.ForRead)
+                Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
+                'слой начальный
+                Dim NameLayer As String = formInsertBlock.layerName
+                If IsNothing(NameLayer) = True Then
+                    NameLayer = "0"
+                ElseIf NameLayer.Trim.Length = 0 Then
+                    NameLayer = "0"
                 End If
-                If acBlkTbl.Has(NameBlk) = True Then
-                    'выбираем полилинии
-                    Dim acSSPrompt As PromptSelectionResult = acDoc.Editor.GetSelection()
-                    If acSSPrompt.Status = PromptStatus.OK Then
-                        Dim acSSet As SelectionSet = acSSPrompt.Value
-                        For Each acSSObj As SelectedObject In acSSet
-                            If Not IsDBNull(acSSObj) Then
-                                Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acSSObj.ObjectId, OpenMode.ForWrite)
-                                If Not IsDBNull(acEnt) Then
-                                    If TypeOf acEnt Is Autodesk.AutoCAD.DatabaseServices.Polyline Then
-                                        Dim Pline As Autodesk.AutoCAD.DatabaseServices.Polyline = acEnt
-                                        Dim polyline As LineString = acadNetTopology.CreateLineString(Pline)
-                                        polyline = cadastralnetTopology.CreateOffsetLineString(polyline, offset)
-                                        'начинаем перебор вершин полилинии
-                                        Dim vn As Integer = polyline.Coordinates.Length
-                                        ' --- Предварительная подготовка: получаем координаты линии ---
-                                        Dim coords As Coordinate() = polyline.Coordinates
-                                        Dim newCoords As New List(Of Coordinate)(coords) ' копия для возможной модификации
-
-                                        ' Флаг, если геометрия была изменена (для пересоздания LineString)
-                                        Dim geometryChanged As Boolean = False
-
-                                        For i As Integer = 0 To vn - 2
-                                            ' Получаем точки из локального списка (а не из polyline, который может измениться)
-                                            Dim prevPoint As Coordinate = newCoords(i)
-                                            Dim nextPoint As Coordinate = newCoords(i + 1)
-
-                                            ' Расстояние между точками сегмента
-                                            Dim seg As LineString = polyline.Factory.CreateLineString(New Coordinate() {prevPoint, nextPoint})
-                                            Dim dist As Double = seg.Length
-
-                                            ' Накопленное расстояние от начала всей линии до prevPoint
-                                            ' (можно вычислить один раз вне цикла для оптимизации)
-                                            Dim tempDistPrevPoint As Double = cadastralnetTopology.GetDistAtPoint(polyline, prevPoint)
-
-                                            If dist > distance Then
-                                                ' Если сегмент длиннее шага — вставляем блоки с шагом distance
-                                                Dim j As Double = 0
-                                                While j <= dist
-                                                    Dim tempDist As Double = tempDistPrevPoint + j
-                                                    Dim deltaL As Double = dist - j ' остаток до конца сегмента
-
-                                                    ' --- Обработка допуска ---
-                                                    If deltaL < distance Then
-                                                        If formInsertBlock.boolTolerance = True Then
-                                                            If deltaL <= formInsertBlock.dopusk Then
-                                                                ' Пропускаем вставку, если остаток меньше допуска
+                'цвет по блоку
+                Dim indColor As Integer = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesObject, "Color")
+                If indColor < 0 Then
+                    indColor = 7
+                ElseIf indColor > 256 Then
+                    indColor = 7
+                End If
+                'ьфсштаб блока
+                Dim MScale As Double = formInsertBlock.scalePoint 'начальный масштаб
+                If MScale <= 0 Then
+                    MScale = 1
+                End If
+                'угол поворота блока
+                Dim RotBlk As Double = 0
+                'имя блока
+                Dim NameBlk As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesObject, "Name")
+                If IsNothing(NameBlk) = True Then
+                    acTrans.Abort()
+                    GoTo endprg
+                End If
+                If NameBlk.Trim.Length = 0 Then
+                    acTrans.Abort()
+                    GoTo endprg
+                End If
+                'смещение блока относительно линии
+                Dim offset As Double = formInsertBlock.offsetInsBlk
+                'описание блока
+                Dim descrittionBlockStyle As String = formInsertBlock.deskObject
+                'таблица свойств
+                Dim tablePS As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesObject, "PS")
+                If IsNothing(tablePS) = True Then
+                    tablePS = "OBJECT"
+                ElseIf tablePS.Trim.Length = 0 Then
+                    tablePS = "OBJECT"
+                End If
+                Dim idTablePs As ObjectId = FuncPropertySet.FuncCreateTablePSByXML(formInsertBlock.PutchTemlateXML, tablePS)
+                If IsNothing(idTablePs) = True Then
+                    idTablePs = FuncPropertySet.FuncCreateTablePSByXML(formInsertBlock.PutchTemlateXML, "OBJECT")
+                ElseIf idTablePs.IsNull = True Then
+                    idTablePs = FuncPropertySet.FuncCreateTablePSByXML(formInsertBlock.PutchTemlateXML, "OBJECT")
+                End If
+                'номер по умолчанию
+                Dim numberPoint As Integer = formInsertBlock.startNumber
+                'атрибут для номера
+                Dim nameAttrib As String = formInsertBlock.nameAttribyteNumber
+                'шаг разбивки
+                Dim distance As Double = formInsertBlock.distance
+                'префикс номера
+                Dim prefNumber As String = formInsertBlock.prefNumber
+                Dim dictPropertiesPoint As Dictionary(Of String, String) = formInsertBlock.dictPropertiesPoint
+                Try
+                    If Not acBlkTbl.Has(NameBlk) Then
+                        Dim putchDwg As String = formInsertBlock.PutchTemlateDwg
+                        Dim boolCopyBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(putchDwg, NameBlk)
+                    End If
+                    If acBlkTbl.Has(NameBlk) = True Then
+                        'создаем стиль для блоков
+                        Dim styleBlockInsert As CadastralBlockStyle = New CadastralBlockStyle
+                        styleBlockInsert.DBDrawing = Db
+                        styleBlockInsert.TemplateDWG = formInsertBlock.PutchTemlateDwg
+                        styleBlockInsert.TemplateXML = formInsertBlock.PutchTemlateXML
+                        styleBlockInsert.NameBlock = NameBlk
+                        styleBlockInsert.Color = indColor
+                        styleBlockInsert.TypeLine = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesObject, "LineType")
+                        styleBlockInsert.ScaleTypeLine = 1
+                        styleBlockInsert.ScaleBlock = MScale
+                        styleBlockInsert.WeightLine = Val(CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesObject, "LineWidth"))
+                        styleBlockInsert.NameLayer = NameLayer
+                        Dim boolCreateStyleBlock As Boolean = styleBlockInsert.createBlockStyle()
+                        'выбираем полилинии для расстановки блоков
+                        Dim acSSPrompt As PromptSelectionResult = acDoc.Editor.GetSelection()
+                        If acSSPrompt.Status = PromptStatus.OK Then
+                            Dim acSSet As SelectionSet = acSSPrompt.Value
+                            For Each acSSObj As SelectedObject In acSSet
+                                If Not IsDBNull(acSSObj) Then
+                                    Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acSSObj.ObjectId, OpenMode.ForWrite)
+                                    If Not IsDBNull(acEnt) Then
+                                        If TypeOf acEnt Is Autodesk.AutoCAD.DatabaseServices.Polyline Then
+                                            Dim Pline As Autodesk.AutoCAD.DatabaseServices.Polyline = acEnt
+                                            Dim cadastralData As StructureElement = Nothing
+                                            Dim boolReadData As Boolean = FuncXRecords.getXRecords(Pline, cadastralData)
+                                            If IsNothing(cadastralData) = False Then
+                                                Dim polyline As LineString = acadNetTopology.CreateLineString(Pline)
+                                                'делаем смещение если есть
+                                                If offset <> 0 Then
+                                                    polyline = cadastralnetTopology.CreateOffsetLineString(polyline, offset)
+                                                End If
+                                                'начинаем перебор вершин полилинии
+                                                Dim vn As Integer = polyline.Coordinates.Length
+                                                ' --- Предварительная подготовка: получаем координаты линии ---
+                                                Dim coords As Coordinate() = polyline.Coordinates
+                                                Dim newCoords As New List(Of Coordinate)(coords) ' копия для возможной модификации
+                                                ' Флаг, если геометрия была изменена (для пересоздания LineString)
+                                                Dim geometryChanged As Boolean = False
+                                                ' --- Приведение сегментов к длине, кратной шагу (boolTrim) ---
+                                                ' Перед разбивкой сдвигаем каждую вершину вдоль сегмента так, чтобы длина
+                                                ' каждого сегмента стала равной Round(L / distance) * distance.
+                                                ' Каскадно: каждый следующий сегмент считается от уже сдвинутой вершины.
+                                                If formInsertBlock.boolTrim = True AndAlso distance > 0 Then
+                                                    For iTrim As Integer = 0 To newCoords.Count - 2
+                                                        Dim prevC As Coordinate = newCoords(iTrim)
+                                                        Dim nextC As Coordinate = newCoords(iTrim + 1)
+                                                        Dim lenSeg As Double = prevC.Distance(nextC)
+                                                        If lenSeg > 0 Then
+                                                            Dim kSteps As Integer = CInt(Math.Round(lenSeg / distance))
+                                                            If kSteps < 1 Then kSteps = 1
+                                                            Dim factor As Double = (kSteps * distance) / lenSeg
+                                                            newCoords(iTrim + 1) = New Coordinate(
+                                                                prevC.X + (nextC.X - prevC.X) * factor,
+                                                                prevC.Y + (nextC.Y - prevC.Y) * factor)
+                                                        End If
+                                                    Next
+                                                    ' Пересоздаём LineString сразу, чтобы точки вставки и накопленные
+                                                    ' расстояния (GetDistAtPoint/GetPointAtDist) считались по новой геометрии
+                                                    polyline = polyline.Factory.CreateLineString(newCoords.ToArray())
+                                                    polyline.UserData = cadastralData
+                                                    geometryChanged = True
+                                                End If
+                                                Dim angleBlk As Double = 0
+                                                For i As Integer = 0 To newCoords.Count - 2
+                                                    ' Получаем точки из локального списка (а не из polyline, который может измениться)
+                                                    Dim prevPoint As Coordinate = newCoords(i)
+                                                    Dim nextPoint As Coordinate = newCoords(i + 1)
+                                                    ' Расстояние между точками сегмента
+                                                    Dim seg As LineString = polyline.Factory.CreateLineString(New Coordinate() {prevPoint, nextPoint})
+                                                    Dim dist As Double = seg.Length
+                                                    ' Накопленное расстояние от начала всей линии до prevPoint
+                                                    ' (можно вычислить один раз вне цикла для оптимизации)
+                                                    Dim tempDistPrevPoint As Double = cadastralnetTopology.GetDistAtPoint(polyline, prevPoint)
+                                                    Dim pt1 As Point = New Point(prevPoint.X, prevPoint.Y)
+                                                    Dim pt2 As Point = New Point(nextPoint.X, nextPoint.Y)
+                                                    angleBlk = CadastralTools.FuncNetTopologySuite.GetDirectionPoints(pt1, pt2)
+                                                    If dist > distance Then
+                                                        ' Если сегмент длиннее шага — вставляем блоки с шагом distance
+                                                        Dim j As Double = 0
+                                                        ' Вставляем блоки с шагом distance; точку в самой вершине не
+                                                        ' вставляем — её ставит следующий сегмент (j = 0) или финальный
+                                                        ' блок в конце полилинии
+                                                        While j < dist - 0.000001
+                                                            Dim deltaL As Double = dist - j ' расстояние от точки вставки до конца сегмента
+                                                            ' --- Обработка допуска: не ставим блок ближе допуска к вершине ---
+                                                            If formInsertBlock.boolTolerance = True AndAlso deltaL <= formInsertBlock.dopusk Then
                                                                 Exit While
                                                             End If
-                                                        ElseIf formInsertBlock.boolTrim = True Then
-                                                            ' Сдвигаем nextPoint, чтобы сегмент стал ровно distance
-                                                            Dim adjustedNext As Coordinate = nextPoint
-                                                            Dim wasAdjusted As Boolean = cadastralnetTopology.EnsureMinDistance(prevPoint, adjustedNext, distance)
-                                                            If wasAdjusted Then
-                                                                ' Обновляем координату в локальном списке
-                                                                newCoords(i + 1) = adjustedNext
-                                                                geometryChanged = True
-                                                                ' Пересчитываем длину сегмента
-                                                                dist = prevPoint.Distance(adjustedNext)
-                                                                ' Выходим из цикла, так как сегмент теперь ровно distance
-                                                                Exit While
+                                                            Dim tempDist As Double = tempDistPrevPoint + j
+                                                            Dim tempPoint As Coordinate = cadastralnetTopology.GetPointAtDist(polyline, tempDist)
+                                                            ' --- Вставка блока ---
+                                                            Dim pt3D As Point3d = New Point3d(tempPoint.X, tempPoint.Y, 0)
+                                                            Dim InsBlk As BlockReference = AcadFunction.FuncInsertDrawingBlk(pt3D, NameBlk)
+                                                            ' Поворот задаём через стиль: setStyle в конце применяет RotationBlock
+                                                            ' (по умолчанию 0) и перезаписывает InsBlk.Rotation
+                                                            styleBlockInsert.RotationBlock = angleBlk
+                                                            styleBlockInsert.setStyle(InsBlk)
+                                                            Dim dictAttrib As New Dictionary(Of String, String)
+                                                            If formInsertBlock.writeNumber = True Then
+                                                                dictAttrib.Add(nameAttrib, prefNumber & numberPoint)
+                                                                AttributeCadastralBlock.UpdateAttributesInBlockReference(Db, InsBlk, dictAttrib)
+                                                            End If
+                                                            'записываем данные в блок
+                                                            If IsNothing(dictPropertiesPoint) = False Then
+                                                                If dictPropertiesPoint.ContainsKey(nameAttrib) Then
+                                                                    dictPropertiesPoint.Item(nameAttrib) = numberPoint
+                                                                End If
+                                                                If dictPropertiesPoint.ContainsKey("IDRNG") Then
+                                                                    dictPropertiesPoint.Item("IDRNG") = cadastralData.IdElement
+                                                                End If
+                                                                If dictPropertiesPoint.ContainsKey("LOCALID") Then
+                                                                    dictPropertiesPoint.Item("LOCALID") = Guid.NewGuid.ToString
+                                                                End If
+                                                            End If
+                                                            Dim dataPoint As CadastralTools.StructureElement = CadastralTools.CadastralPoint.createDataPoint(categoryZN, tableZn, descrittionBlockStyle, tablePS, cadastralData.IdElement, dictPropertiesPoint, InsBlk.Handle.ToString)
+                                                            Dim recData As Boolean = FuncXRecords.writeXRecords(InsBlk, dataPoint)
+                                                            If IsNothing(idTablePs) = False Then
+                                                                Dim boolADDPSTBL As Boolean = FuncPropertySet.FuncAddDataSetProperties(InsBlk, idTablePs)
+                                                                If boolADDPSTBL = True Then
+                                                                    Dim boolADDPSData As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(InsBlk, dataPoint)
+                                                                End If
+                                                            End If
+                                                            numberPoint += 1
+                                                            j += distance
+                                                        End While
+                                                    Else
+                                                        ' Сегмент короче шага — вставляем блок в prevPoint
+                                                        Dim pt3D As Point3d = New Point3d(prevPoint.X, prevPoint.Y, 0)
+                                                        Dim InsBlk As BlockReference = AcadFunction.FuncInsertDrawingBlk(pt3D, NameBlk, NameLayer, indColor, MScale, 20, 0)
+                                                        Dim dictAttrib As New Dictionary(Of String, String)
+                                                        dictAttrib.Add(nameAttrib, prefNumber & numberPoint)
+                                                        AttributeCadastralBlock.UpdateAttributesInBlockReference(Db, InsBlk, dictAttrib)
+                                                        'записываем данные в блок
+                                                        If IsNothing(dictPropertiesPoint) = False Then
+                                                            If dictPropertiesPoint.ContainsKey(nameAttrib) Then
+                                                                dictPropertiesPoint.Item(nameAttrib) = numberPoint
+                                                            End If
+                                                            If dictPropertiesPoint.ContainsKey("IDRNG") Then
+                                                                dictPropertiesPoint.Item("IDRNG") = cadastralData.IdElement
+                                                            End If
+                                                            If dictPropertiesPoint.ContainsKey("LOCALID") Then
+                                                                dictPropertiesPoint.Item("LOCALID") = Guid.NewGuid.ToString
                                                             End If
                                                         End If
-                                                    ElseIf Math.Abs(deltaL - distance) < 0.000001 Then
-                                                        ' Остаток ровно равен distance — вставляем и выходим
-                                                        Exit While
+                                                        Dim dataPoint As CadastralTools.StructureElement = CadastralTools.CadastralPoint.createDataPoint(categoryZN, tableZn, descrittionBlockStyle, tablePS, cadastralData.IdElement, dictPropertiesPoint, InsBlk.Handle.ToString)
+                                                        Dim recData As Boolean = FuncXRecords.writeXRecords(InsBlk, dataPoint)
+                                                        If IsNothing(idTablePs) = False Then
+                                                            Dim boolADDPSTBL As Boolean = FuncPropertySet.FuncAddDataSetProperties(InsBlk, idTablePs)
+                                                            If boolADDPSTBL = True Then
+                                                                Dim boolADDPSData As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(InsBlk, dataPoint)
+                                                            End If
+                                                        End If
+                                                        numberPoint += 1
                                                     End If
-
-                                                    ' --- Вставка блока ---
-                                                    Dim tempPoint As Coordinate = cadastralnetTopology.GetPointAtDist(polyline, tempDist)
-                                                    Dim pt3D As Point3d = New Point3d(tempPoint.X, tempPoint.Y, 0)
-                                                    Dim InsBlk As BlockReference = AcadFunction.FuncInsertDrawingBlk(pt3D, NameBlk, NameLayer, indColor, MScale, 20, 0)
-                                                    Dim dictAttrib As New Dictionary(Of String, String)
-                                                    dictAttrib.Add(nameAttrib, numberPoint)
-                                                    AttributeCadastralBlock.UpdateAttributesInBlockReference(Db, InsBlk, dictAttrib)
-
-                                                    numberPoint += 1
-                                                    j += distance
-                                                End While
-                                            Else
-                                                ' Сегмент короче шага — вставляем блок в prevPoint
-                                                Dim pt3D As Point3d = New Point3d(prevPoint.X, prevPoint.Y, 0)
-                                                Dim InsBlk As BlockReference = AcadFunction.FuncInsertDrawingBlk(pt3D, NameBlk, NameLayer, indColor, MScale, 20, 0)
-                                                Dim dictAttrib As New Dictionary(Of String, String)
-                                                dictAttrib.Add(nameAttrib, numberPoint)
-                                                AttributeCadastralBlock.UpdateAttributesInBlockReference(Db, InsBlk, dictAttrib)
-                                                numberPoint += 1
+                                                Next i
+                                                ' --- Если геометрия была изменена, создаём новую LineString ---
+                                                If geometryChanged Then
+                                                    Dim newPolyline As LineString = polyline.Factory.CreateLineString(newCoords.ToArray())
+                                                    newPolyline.UserData = cadastralData
+                                                    Dim boolUpdateVertexPolyline As Boolean = classDrawObject.UpdatePolylineFromLineString(newPolyline)
+                                                End If
+                                                Dim InsBlk2 As BlockReference = AcadFunction.FuncInsertDrawingBlk(Pline.EndPoint, NameBlk)
+                                                InsBlk2.Rotation = angleBlk
+                                                Dim dictAttrib2 As Dictionary(Of String, String) = New Dictionary(Of String, String)
+                                                dictAttrib2.Add(nameAttrib, prefNumber & numberPoint)
+                                                Dim boolRecAttrab2 As Boolean = AttributeCadastralBlock.UpdateAttributesInBlockReference(Db, InsBlk2, dictAttrib2)
+                                                'записываем данные в блок
+                                                If IsNothing(dictPropertiesPoint) = False Then
+                                                    If dictPropertiesPoint.ContainsKey(nameAttrib) Then
+                                                        dictPropertiesPoint.Item(nameAttrib) = numberPoint
+                                                    End If
+                                                    If dictPropertiesPoint.ContainsKey("IDRNG") Then
+                                                        dictPropertiesPoint.Item("IDRNG") = cadastralData.IdElement
+                                                    End If
+                                                    If dictPropertiesPoint.ContainsKey("LOCALID") Then
+                                                        dictPropertiesPoint.Item("LOCALID") = Guid.NewGuid.ToString
+                                                    End If
+                                                End If
+                                                Dim dataPoint2 As CadastralTools.StructureElement = CadastralTools.CadastralPoint.createDataPoint(categoryZN, tableZn, descrittionBlockStyle, tablePS, cadastralData.IdElement, dictPropertiesPoint, InsBlk2.Handle.ToString)
+                                                Dim recData2 As Boolean = FuncXRecords.writeXRecords(InsBlk2, dataPoint2)
+                                                If IsNothing(idTablePs) = False Then
+                                                    Dim boolADDPSTBL As Boolean = FuncPropertySet.FuncAddDataSetProperties(InsBlk2, idTablePs)
+                                                    If boolADDPSTBL = True Then
+                                                        Dim boolADDPSData As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(InsBlk2, dataPoint2)
+                                                    End If
+                                                End If
                                             End If
-                                        Next i
-                                        ' --- Если геометрия была изменена, создаём новую LineString ---
-                                        If geometryChanged Then
-                                            Dim newPolyline As LineString = polyline.Factory.CreateLineString(newCoords.ToArray())
-                                            ' Здесь можно заменить исходную polyline на newPolyline или сохранить куда-то
-                                            polyline = newPolyline
                                         End If
-                                        Dim InsBlk2 As BlockReference = AcadFunction.FuncInsertDrawingBlk(Pline.EndPoint, NameBlk, NameLayer, indColor, MScale, 20, 0)
-                                        Dim dictAttrib2 As Dictionary(Of String, String) = New Dictionary(Of String, String)
-                                        dictAttrib2.Add(nameAttrib, numberPoint)
-                                        Dim boolRecAttrab2 As Boolean = AttributeCadastralBlock.UpdateAttributesInBlockReference(Db, InsBlk2, dictAttrib2)
                                     End If
                                 End If
-                            End If
-                        Next
+                            Next
+                        End If
                     End If
-                End If
-                acTrans.Commit()
-            Catch ex As Autodesk.AutoCAD.Runtime.Exception
-            End Try
+                    acTrans.Commit()
+                Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                End Try
 endprg:
+            End Using
         End Using
     End Sub
 End Class

@@ -1,4 +1,4 @@
-﻿Imports Autodesk.Civil
+Imports Autodesk.Civil
 Imports Autodesk.Civil.ApplicationServices
 Imports Autodesk.Civil.DatabaseServices
 Imports Autodesk.Civil.DatabaseServices.Styles
@@ -322,9 +322,6 @@ Public Class IFC
         End Using
 
     End Sub
-
-
-
     '=============================================================================================
     'Создать сетку Face на основе выбранной полилинии
     '=============================================================================================
@@ -1065,6 +1062,120 @@ Public Class IFC
 
 
 
+
+
+
+    '=============================================================================================
+    'Переместить многовидовые блоки на поверхность TIN
+    '(выбор блоков вручную или все сразу, с отчётом о результате)
+    '=============================================================================================
+    <CommandMethod("MVBlocksToSurface")>
+    Public Sub MVBlocksToSurface()
+        Dim docCol As Autodesk.AutoCAD.ApplicationServices.DocumentCollection = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager
+        Dim acDoc As Document = docCol.MdiActiveDocument
+        Dim acCurDb As Database = acDoc.Database
+        Dim Ed As Editor = acDoc.Editor
+        Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilApplication.ActiveDocument()
+
+        Dim locker As Autodesk.AutoCAD.ApplicationServices.DocumentLock = acDoc.LockDocument()
+        Using locker
+            Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
+                '1. Определяем рабочую поверхность TIN
+                Dim userSurface As TinSurface = Nothing
+                If CivilDoc.GetSurfaceIds.Count = 1 Then
+                    Dim IDSurf As ObjectId = CivilDoc.GetSurfaceIds.Item(0)
+                    If IDSurf.IsNull = False Then
+                        userSurface = acTrans.GetObject(IDSurf, OpenMode.ForRead)
+                    End If
+                ElseIf CivilDoc.GetSurfaceIds.Count > 1 Then
+                    Dim acSSPr As PromptEntityResult = Ed.GetEntity(vbLf & "Выберите поверхность TIN: ")
+                    If Not (acSSPr.Status = PromptStatus.OK) Then
+                        Exit Sub
+                    End If
+                    Dim entSurface As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acSSPr.ObjectId, OpenMode.ForRead)
+                    If Not (TypeOf entSurface Is TinSurface) Then
+                        MsgBox("Выбранный примитив не является поверхностью TIN. Макро прервано.")
+                        Exit Sub
+                    End If
+                    userSurface = entSurface
+                Else
+                    MsgBox("В чертеже нет поверхности TIN. Макро прервано!!!")
+                    Exit Sub
+                End If
+                If IsNothing(userSurface) Then
+                    MsgBox("Не удалось определить поверхность TIN. Макро прервано.")
+                    Exit Sub
+                End If
+                Dim nameSurface As String = userSurface.Name
+
+                '2. Определяем набор многовидовых блоков
+                Dim classMVB As Autodesk.AutoCAD.Runtime.RXClass = Autodesk.AutoCAD.Runtime.RXClass.GetClass(GetType(Autodesk.AEC.DatabaseServices.MultiViewBlockReference))
+                Dim idMVBlocks As ObjectIdCollection = New ObjectIdCollection()
+                Dim pso As PromptSelectionOptions = New PromptSelectionOptions()
+                pso.MessageForAdding = vbLf & "Выберите многовидовые блоки или [ВСЕ]: "
+                pso.Keywords.Add("ВСЕ")
+                pso.AllowDuplicates = False
+                Dim psr As PromptSelectionResult = Ed.GetSelection(pso)
+                If psr.Status = PromptStatus.Keyword Then
+                    'все многовидовые блоки модельного пространства
+                    Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
+                    Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForRead)
+                    For Each idEnt As ObjectId In acBlkTblRec
+                        If idEnt.ObjectClass.IsDerivedFrom(classMVB) Then
+                            idMVBlocks.Add(idEnt)
+                        End If
+                    Next
+                ElseIf psr.Status = PromptStatus.OK Then
+                    For Each acSSObj As SelectedObject In psr.Value
+                        If Not IsDBNull(acSSObj) Then
+                            If acSSObj.ObjectId.ObjectClass.IsDerivedFrom(classMVB) Then
+                                idMVBlocks.Add(acSSObj.ObjectId)
+                            End If
+                        End If
+                    Next
+                Else
+                    Exit Sub
+                End If
+
+                If idMVBlocks.Count = 0 Then
+                    MsgBox("Многовидовые блоки не найдены. Макро прервано.")
+                    Exit Sub
+                End If
+
+                '3. Перемещаем блоки на поверхность
+                Dim countMoved As Integer = 0
+                Dim countOutside As Integer = 0
+                Dim listOutside As String = ""
+                For Each idMVB As ObjectId In idMVBlocks
+                    Try
+                        Dim mvb As Autodesk.AEC.DatabaseServices.MultiViewBlockReference = acTrans.GetObject(idMVB, OpenMode.ForWrite)
+                        Dim PositionMVB As Point3d = mvb.Location
+                        Try
+                            Dim elev As Double = userSurface.FindElevationAtXY(PositionMVB.X, PositionMVB.Y)
+                            mvb.Location = New Point3d(PositionMVB.X, PositionMVB.Y, elev)
+                            countMoved += 1
+                        Catch ex As Autodesk.Civil.PointNotOnEntityException
+                            'точка вставки вне границ поверхности
+                            countOutside += 1
+                            listOutside = listOutside & mvb.Handle.ToString() & ", "
+                        End Try
+                    Catch ex As System.Exception
+                    End Try
+                Next
+                acTrans.Commit()
+
+                '4. Отчёт о результате
+                Ed.Regen()
+                Dim strReport As String = "Перемещено на поверхность """ & nameSurface & """: " & countMoved & " многовидовых блоков."
+                If countOutside > 0 Then
+                    listOutside = listOutside.TrimEnd(" ", ",")
+                    strReport = strReport & vbCrLf & "Вне границ поверхности (не перемещены): " & countOutside & " шт." & vbCrLf & "Handles: " & listOutside
+                End If
+                Ed.WriteMessage(vbLf & strReport)
+                MsgBox(strReport)
+            End Using
+        End Using
+    End Sub
 
 
 

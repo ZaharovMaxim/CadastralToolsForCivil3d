@@ -1,4 +1,4 @@
-﻿Imports Autodesk.Civil
+Imports Autodesk.Civil
 Imports Autodesk.Civil.ApplicationServices
 Imports Autodesk.Civil.DatabaseServices
 Imports Autodesk.Civil.Runtime
@@ -125,10 +125,14 @@ Public Class CadastralUtility
                                             Dim parentRegion As Region = parentRegionCollection.Item(0)
                                             Dim childRegion As Region = New Region()
                                             If acPline.Area > 0 Then
+                                                'регион строим по очищенной копии: нулевые сегменты и дубли вершин
+                                                'иначе CreateFromCurves падает с eInvalidInput
+                                                Dim acPlineClean As Polyline = FuncRebuildPlineWithoutZeroSegment(acPline)
                                                 Dim tempCollection2 As DBObjectCollection = New DBObjectCollection()
-                                                tempCollection2.Add(acPline)
+                                                tempCollection2.Add(acPlineClean)
                                                 Dim shildRegionCollection As DBObjectCollection = New DBObjectCollection()
                                                 shildRegionCollection = Region.CreateFromCurves(tempCollection2)
+                                                acPlineClean.Dispose()
                                                 If shildRegionCollection.Count > 0 Then
                                                     childRegion = shildRegionCollection.Item(0)
                                                 Else
@@ -253,7 +257,7 @@ Public Class CadastralUtility
                                     End If
                                 End If
                             End If
-                        Catch ex As SystemException
+                        Catch ex As Autodesk.AutoCAD.Runtime.Exception
                         End Try
                     End If
                 Next
@@ -261,6 +265,34 @@ Public Class CadastralUtility
             tr.Commit()
         End Using
     End Sub
+
+    '=============================================================================================
+    'вспомогательная функция: перестраивает полилинию без нулевых сегментов и дубликатов вершин
+    '(Region.CreateFromCurves падает с eInvalidInput на такой геометрии)
+    Private Shared Function FuncRebuildPlineWithoutZeroSegment(ByVal acPline As Polyline) As Polyline
+        Dim plineNew As Polyline = New Polyline()
+        Dim countV As Integer = 0
+        Dim prevPoint As Point2d = Nothing
+        For i As Integer = 0 To acPline.NumberOfVertices - 1
+            Dim pt As Point2d = acPline.GetPoint2dAt(i)
+            If Double.IsNaN(pt.X) OrElse Double.IsNaN(pt.Y) Then Continue For
+            If countV > 0 Then
+                If pt.GetDistanceTo(prevPoint) < 0.001 Then Continue For
+            End If
+            plineNew.AddVertexAt(countV, pt, acPline.GetBulgeAt(i), 0, 0)
+            prevPoint = pt
+            countV += 1
+        Next
+        If countV > 1 Then
+            plineNew.Closed = acPline.Closed
+            'если первая и последняя вершины совпадают - замыкаем без лишней вершины
+            If plineNew.GetPoint2dAt(countV - 1).GetDistanceTo(plineNew.GetPoint2dAt(0)) < 0.001 Then
+                plineNew.Closed = True
+            End If
+        End If
+        Return plineNew
+    End Function
+
     <CommandMethod("HatchParcelsByKategory")>
     Public Sub HatchParcelsByKategory()
         Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument

@@ -28,7 +28,7 @@ Public Class FormCreateParcels
         '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
         '1. Читаем таблицу с категориями объектов
         Dim arrayTypeObject As String() = Nothing
-        Dim boolFindTypeObject As Boolean = TOPOSymbols.FuncReadTablesToXML(PutchTemlateXml, CategoryObject, arrayTypeObject)
+        Dim boolFindTypeObject As Boolean = CadastralTools.TemplateXML.FuncReadTablesToXML(PutchTemlateXml, CategoryObject, arrayTypeObject)
         If IsArray(arrayTypeObject) = True Then
             ComboBox8.DataSource = arrayTypeObject
         End If
@@ -458,7 +458,7 @@ Public Class FormCreateParcels
                                             idMleaderStyle = mlstyles.GetAt(NameStyleMleader)
                                             boolCopyMleader = False
                                         Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                                            boolCopyMleader = AcadFunction.FuncCreateMLeaderStyleDestDraw(PutchTemlateDwg, NameStyleMleader)
+                                            boolCopyMleader = CadastralLeaderStyle.copyStyleMLeaderDestDraw(PutchTemlateDwg, NameStyleMleader)
                                         End Try
                                         If boolCopyMleader = True Then
                                             Try
@@ -560,7 +560,7 @@ Public Class FormCreateParcels
                         '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
                         'создаем текстовый стиль
                         If StText.Has(TextStyleMleader) = False Then
-                            idTextStyle = TOPOSymbols.FuncCreateTextStyleToXML(PutchTemlateXml, TextStyleMleader)
+                            'idTextStyle = CadastralTools.TemplateXML..FuncCreateTextStyleToXML(PutchTemlateXml, TextStyleMleader)
                             If IsNothing(idTextStyle) = True Then
                                 idTextStyle = db.Textstyle
                             End If

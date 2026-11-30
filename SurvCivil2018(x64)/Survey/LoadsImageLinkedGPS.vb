@@ -56,7 +56,7 @@ Public Class LoadsImageLinkedGPS
                     NameBlk = ArrayPropBlk(1, i)
                     If IsNothing(NameBlk) = False Then
                         If NameBlk.Trim.Length > 0 Then
-                            Dim boolInsRefBlk As Boolean = AcadFunction.FuncCopyBlockDestDraw(PutchFileTemplate, NameBlk)
+                            Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PutchFileTemplate, NameBlk)
                             Exit For
                         Else
                             MsgBox("Определение блока в чертеж не загружено. Макро прервано!!!")
@@ -70,7 +70,7 @@ Public Class LoadsImageLinkedGPS
                     IndColor = Val(ArrayPropBlk(1, i))
                 ElseIf NameField.Trim Like "Layer" Then
                     Dim TempNameLayer As String = ArrayPropBlk(1, i)
-                    Dim boolInsRefLayer As Boolean = AcadFunction.FuncCreateLayerDestDraw(PutchFileTemplate, TempNameLayer)
+                    Dim boolInsRefLayer As Boolean = StyleCadastralObject.copyLayerDestDraw(PutchFileTemplate, TempNameLayer)
                     If boolInsRefLayer = True Then
                         NameLayer = TempNameLayer
                     End If

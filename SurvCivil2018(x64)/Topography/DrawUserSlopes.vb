@@ -106,7 +106,7 @@ Public Class DrawUserSlopes
                         If NameField.Trim Like "Наименование слоя" Then
                             Dim TempNameLayer As String = ArrayPropLine(1, i)
                             If acLyrTbl.Has(TempNameLayer) = False Then
-                                Dim boolCopyLayer As Boolean = AcadFunction.FuncCreateLayerDestDraw(PatchTemplate, TempNameLayer)
+                                Dim boolCopyLayer As Boolean = StyleCadastralObject.copyLayerDestDraw(PatchTemplate, TempNameLayer)
                                 If acLyrTbl.Has(TempNameLayer) = True Then
                                     NameLayer = TempNameLayer
                                 End If

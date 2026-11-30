@@ -86,14 +86,14 @@ Public Class CoordinateGrid
                     NameBlk = ArrayPropBlk(1, i)
                     If IsNothing(NameBlk) = False Then
                         If NameBlk.Trim.Length > 0 Then
-                            Dim boolInsRefBlk As Boolean = AcadFunction.FuncCopyBlockDestDraw(PutchTemplateFile, NameBlk)
+                            Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PutchTemplateFile, NameBlk)
                         End If
                     End If
                 ElseIf NameField.Trim Like "Color" Then
                     IndColor = Val(ArrayPropBlk(1, i))
                 ElseIf NameField.Trim Like "Layer" Then
                     Dim TempNameLayer As String = ArrayPropBlk(1, i)
-                    Dim boolInsRefLayer As Boolean = AcadFunction.FuncCreateLayerDestDraw(PutchTemplateFile, TempNameLayer)
+                    Dim boolInsRefLayer As Boolean = StyleCadastralObject.copyLayerDestDraw(PutchTemplateFile, TempNameLayer)
                     If boolInsRefLayer = True Then
                         NameLayer = TempNameLayer
                     End If

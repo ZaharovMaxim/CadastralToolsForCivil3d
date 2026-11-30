@@ -1,4 +1,4 @@
-﻿Imports Autodesk.Civil.ApplicationServices
+Imports Autodesk.Civil.ApplicationServices
 Imports Autodesk.Civil.DatabaseServices
 Imports Autodesk.Civil.DatabaseServices.Styles
 Imports Autodesk.AutoCAD.Runtime
@@ -331,12 +331,12 @@ Public Class AcadFunction
                                     End If
                                 End If
                             End If
-                            Str = Str & l & ",[" & nameShape & "," & textStyleShape.FileName & ",S=" & recTypeLine.ShapeScaleAt(i) & ",R=" & recTypeLine.ShapeRotationAt(i) & ",X=" & recTypeLine.ShapeOffsetAt(i).X & ",Y=" & recTypeLine.ShapeOffsetAt(i).Y & "]"
+                            Str = Str & l & ",[" & nameShape & "," & textStyleShape.FileName & ",S=" & recTypeLine.ShapeScaleAt(i) & ",R=" & recTypeLine.ShapeRotationAt(i) * 180 / Math.PI & ",X=" & recTypeLine.ShapeOffsetAt(i).X & ",Y=" & recTypeLine.ShapeOffsetAt(i).Y & "]"
                         ElseIf textVal.Trim.Length > 0 Then
                             Dim id As ObjectId = recTypeLine.ShapeStyleAt(i)
                             Dim acShape As TextStyleTableRecord = tr.GetObject(id, OpenMode.ForRead)
                             Dim styleName As String = acShape.Name
-                            Str = Str & l & ",[" & Chr(34) & textVal & Chr(34) & "," & styleName & ",S=" & recTypeLine.ShapeScaleAt(i) & ",R=" & recTypeLine.ShapeRotationAt(i) & ",X=" & recTypeLine.ShapeOffsetAt(i).X & ",Y=" & recTypeLine.ShapeOffsetAt(i).Y & "]"
+                            Str = Str & l & ",[" & Chr(34) & textVal & Chr(34) & "," & styleName & ",S=" & recTypeLine.ShapeScaleAt(i) & ",R=" & recTypeLine.ShapeRotationAt(i) * 180 / Math.PI & ",X=" & recTypeLine.ShapeOffsetAt(i).X & ",Y=" & recTypeLine.ShapeOffsetAt(i).Y & "]"
                         Else
                             Str = Str & l
                         End If
@@ -518,554 +518,311 @@ Public Class AcadFunction
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'КОПИРОВАНИЕ СТИЛЕЙ ИЗ ЧЕРТЕЖА-ШАБЛОНА
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    '=================================================================================================================================
-    'функция копирует стили (LineType, MLineType, TextStyle, MLeaderType, DimStyle, TableStyle, PSTable, Block, MVBlock, Layer)
-    Public Shared Function FuncCopyALLStylePSDestDraw(ByVal PathDraw As String, ByVal ArrayStyle As String(,)) As Boolean
-        FuncCopyALLStylePSDestDraw = False
-        If File.Exists(PathDraw) = False Then Exit Function
-        If IsArray(ArrayStyle) = False Then Exit Function
-        Try
-            Dim sourceDb As Database = New Database(False, True)
-            sourceDb.ReadDwgFile(PathDraw, FileShare.Read, True, String.Empty)
-            Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-            Using sourceTr
-                For i As Integer = 0 To ArrayStyle.GetUpperBound(1)
-                    Try
-                        Dim NameStyle As String = ArrayStyle(0, i)
-                        If IsNothing(NameStyle) = True Then
-                            Continue For
-                        ElseIf NameStyle.Trim.Length = 0 Then
-                            Continue For
-                        Else
-                            NameStyle = NameStyle.Trim
-                        End If
-                        Dim TypeObject As String = ArrayStyle(1, i)
-                        If IsNothing(TypeObject) = True Then
-                            Continue For
-                        ElseIf TypeObject.Trim.Length = 0 Then
-                            Continue For
-                        Else
-                            TypeObject = TypeObject.Trim
-                        End If
-                        Dim boolReplase As Boolean = Val(ArrayStyle(2, i))
-                        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                        If TypeObject Like "LineType" Then
-                            Dim acLineTypTbl As LinetypeTable = sourceTr.GetObject(sourceDb.LinetypeTableId, OpenMode.ForRead)
-                            If acLineTypTbl.Has(NameStyle) = True Then
-                                Dim IDTypeLine As ObjectId = acLineTypTbl.Item(NameStyle)
-                                Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
-                                ObjColID.Add(IDTypeLine)
-                                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                                Dim db1 As Database = New Database(False, False)
-                                Dim destDb1 As Database = acDoc.Database
-                                Dim destDictId1 As ObjectId = destDb1.LinetypeTableId
-                                Dim iMap1 As IdMapping = New IdMapping()
-                                If boolReplase = True Then
-                                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
-                                Else
-                                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
-                                End If
-                            End If
-                        ElseIf TypeObject Like "MLineType" Then
-                            Dim mlDict As DBDictionary = sourceTr.GetObject(sourceDb.MLStyleDictionaryId, OpenMode.ForRead)
-                            If mlDict.Contains(NameStyle) = True Then
-                                Dim IDTypeMLine As ObjectId = mlDict.Item(NameStyle)
-                                Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
-                                ObjColID.Add(IDTypeMLine)
-                                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                                Dim db1 As Database = New Database(False, False)
-                                Dim destDb1 As Database = acDoc.Database
-                                Dim destDictId1 As ObjectId = destDb1.MLStyleDictionaryId
-                                Dim iMap1 As IdMapping = New IdMapping()
-                                If boolReplase = True Then
-                                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
-                                Else
-                                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
-                                End If
-                            End If
-                        ElseIf TypeObject Like "TextStyle" Then
-                            Dim acTextStyleTbl As TextStyleTable = sourceTr.GetObject(sourceDb.TextStyleTableId, OpenMode.ForRead)
-                            If acTextStyleTbl.Has(NameStyle) = True Then
-                                Dim IDTextStyle As ObjectId = acTextStyleTbl.Item(NameStyle)
-                                Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
-                                ObjColID.Add(IDTextStyle)
-                                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                                Dim db1 As Database = New Database(False, False)
-                                Dim destDb1 As Database = acDoc.Database
-                                Dim destDictId1 As ObjectId = destDb1.TextStyleTableId
-                                Dim iMap1 As IdMapping = New IdMapping()
-                                If boolReplase = True Then
-                                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
-                                Else
-                                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
-                                End If
-                            End If
-                        ElseIf TypeObject Like "MLeaderType" Then
-                            Dim acMleaderStyleTbl As DBDictionary = sourceTr.GetObject(sourceDb.MLeaderStyleDictionaryId, OpenMode.ForRead)
-                            Dim MLeaderStyleCollection As ObjectIdCollection = New ObjectIdCollection
-                            For Each id As DBDictionaryEntry In acMleaderStyleTbl
-                                If id.Key Like NameStyle Then
-                                    MLeaderStyleCollection.Add(id.Value)
-                                    Exit For
-                                End If
-                            Next
-                            If MLeaderStyleCollection.Count > 0 Then
-                                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                                Dim db1 As Database = New Database(False, False)
-                                Dim destDb1 As Database = acDoc.Database
-                                Dim destDictId1 As ObjectId = destDb1.MLeaderStyleDictionaryId
-                                Dim iMap1 As IdMapping = New IdMapping()
-                                If boolReplase = True Then
-                                    destDb1.WblockCloneObjects(MLeaderStyleCollection, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
-                                Else
-                                    destDb1.WblockCloneObjects(MLeaderStyleCollection, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
-                                End If
-                            End If
-                        ElseIf TypeObject Like "DimStyle" Then
-                            Dim acDimStyleTbl As DimStyleTable = sourceTr.GetObject(sourceDb.DimStyleTableId, OpenMode.ForRead)
-                            If acDimStyleTbl.Has(NameStyle) = True Then
-                                Dim IDDimStyle As ObjectId = acDimStyleTbl.Item(NameStyle)
-                                Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
-                                ObjColID.Add(IDDimStyle)
-                                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                                Dim db1 As Database = New Database(False, False)
-                                Dim destDb1 As Database = acDoc.Database
-                                Dim destDictId1 As ObjectId = destDb1.DimStyleTableId
-                                Dim iMap1 As IdMapping = New IdMapping()
-                                If boolReplase = True Then
-                                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
-                                Else
-                                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
-                                End If
-                            End If
-                        ElseIf TypeObject Like "TableStyle" Then
-                            Dim acTableStyleTbl As DBDictionary = sourceTr.GetObject(sourceDb.TableStyleDictionaryId, OpenMode.ForRead)
-                            Dim TableStyleCollection As ObjectIdCollection = New ObjectIdCollection
-                            For Each id As DBDictionaryEntry In acTableStyleTbl
-                                If id.Key Like NameStyle Then
-                                    TableStyleCollection.Add(id.Value)
-                                    Exit For
-                                End If
-                            Next
-                            If TableStyleCollection.Count > 0 Then
-                                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                                Dim db1 As Database = New Database(False, False)
-                                Dim destDb1 As Database = acDoc.Database
-                                Dim destDictId1 As ObjectId = destDb1.TableStyleDictionaryId
-                                Dim iMap1 As IdMapping = New IdMapping()
-                                If boolReplase = True Then
-                                    destDb1.WblockCloneObjects(TableStyleCollection, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
-                                Else
-                                    destDb1.WblockCloneObjects(TableStyleCollection, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
-                                End If
-                            End If
+    '===========================================================================================================
+    'КЭШ файла-шаблона: функции копирования стилей вызываются подряд для одного и того же чертежа,
+    'поэтому файл не перечитывается заново при каждом вызове (ReadDwgFile — самая дорогая операция).
+    'После окончания пакетного копирования желательно вызвать FuncCloseTemplateDb().
+    Private Shared _templateDb As Database = Nothing
+    Private Shared _templatePath As String = ""
 
-                        ElseIf TypeObject Like "PSTable" Then
-                            Dim dictPropSetDef = New Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(sourceDb)
-                            If dictPropSetDef.Has(NameStyle, sourceTr) Then
-                                Dim IDPSTable As ObjectId = dictPropSetDef.GetAt(NameStyle)
-                                Dim CollDictPropSet As ObjectIdCollection = New ObjectIdCollection
-                                CollDictPropSet.Add(IDPSTable)
-                                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                                Dim destDb As Database = acDoc.Database
-                                Dim destTr As Transaction = destDb.TransactionManager.StartTransaction()
-                                Using destTr
-                                    Dim dictPropSetDefTemp = New Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(destDb)
-                                    If dictPropSetDefTemp.Has(NameStyle, destTr) = False Then
-                                        Dim helpme As Autodesk.AEC.ApplicationServices.Utility.CloningHelper = New Autodesk.AEC.ApplicationServices.Utility.CloningHelper
-                                        Dim RXClassPS As RXClass = RXClass.GetClass(GetType(Autodesk.AEC.PropertyData.DatabaseServices.PropertySet))
-                                        helpme.Clone(sourceDb, destDb, CollDictPropSet, RXClassPS, True)
-                                    End If
-                                    destTr.Commit()
-                                End Using
-                            End If
-                        ElseIf TypeObject Like "Block" Then
-                            Dim acBlockTbl As BlockTable = sourceTr.GetObject(sourceDb.BlockTableId, OpenMode.ForRead)
-                            If acBlockTbl.Has(NameStyle) = True Then
-                                Dim IDBlk As ObjectId = acBlockTbl.Item(NameStyle)
-                                Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
-                                ObjColID.Add(IDBlk)
-                                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                                Dim destDb1 As Database = acDoc.Database
-                                Dim destDictId1 As ObjectId = destDb1.BlockTableId
-                                Dim iMap1 As IdMapping = New IdMapping()
-                                If boolReplase = True Then
-                                    destDb1.WblockCloneObjects(ObjColID, destDb1.BlockTableId, iMap1, DuplicateRecordCloning.Replace, False)
-                                Else
-                                    destDb1.WblockCloneObjects(ObjColID, destDb1.BlockTableId, iMap1, DuplicateRecordCloning.Ignore, False)
-                                End If
-                            End If
-                        ElseIf TypeObject Like "MVBlock" Then
-                            Dim acBlockTbl As BlockTable = sourceTr.GetObject(sourceDb.BlockTableId, OpenMode.ForRead)
-                            Dim mvbstyledict As Autodesk.AEC.DatabaseServices.DictionaryMultiViewBlockDefinition = New Autodesk.AEC.DatabaseServices.DictionaryMultiViewBlockDefinition(sourceDb)
-                            If mvbstyledict.Has(NameStyle, sourceTr) = True Then
-                                Dim bstyleID As ObjectId = mvbstyledict.GetAt(NameStyle)
-                                Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
-                                ObjColID.Add(bstyleID)
-                                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                                Dim destDb As Database = acDoc.Database
-                                Dim destmvbstyledict As Autodesk.AEC.DatabaseServices.DictionaryMultiViewBlockDefinition = New Autodesk.AEC.DatabaseServices.DictionaryMultiViewBlockDefinition(destDb)
-                                Dim iMap1 As IdMapping = New IdMapping()
-                                If boolReplase = True Then
-                                    destDb.WblockCloneObjects(ObjColID, destmvbstyledict.DictionaryId, iMap1, DuplicateRecordCloning.Replace, False)
-                                Else
-                                    destDb.WblockCloneObjects(ObjColID, destmvbstyledict.DictionaryId, iMap1, DuplicateRecordCloning.Ignore, False)
-                                End If
-                            End If
-                        ElseIf TypeObject Like "Layer" Then
-                            Dim acLyrTbl As LayerTable = sourceTr.GetObject(sourceDb.LayerTableId, OpenMode.ForRead)
-                            If acLyrTbl.Has(NameStyle) = True Then
-                                Dim IDLayer As ObjectId = acLyrTbl.Item(NameStyle)
-                                Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
-                                ObjColID.Add(IDLayer)
-                                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                                Dim destDb1 As Database = acDoc.Database
-                                Dim destDictId1 As ObjectId = destDb1.LayerTableId
-                                Dim iMap1 As IdMapping = New IdMapping()
-                                If boolReplase = True Then
-                                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
-                                Else
-                                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
-                                End If
-                            End If
-                        End If
-                    Catch ex As Exception
-                    End Try
-                Next i
-            End Using
-            sourceDb.CloseInput(True)
-        Catch ex As SystemException
+    'открывает файл-шаблон (или возвращает закэшированный)
+    Private Shared Function FuncOpenTemplateDb(ByVal path As String) As Database
+        If _templateDb IsNot Nothing AndAlso String.Equals(_templatePath, path, StringComparison.OrdinalIgnoreCase) Then
+            Return _templateDb
+        End If
+        FuncCloseTemplateDb()
+        Dim db As Database = New Database(False, True)
+        Try
+            db.ReadDwgFile(path, FileShare.Read, True, String.Empty)
+        Catch
+            Try
+                db.Dispose()
+            Catch
+            End Try
+            Return Nothing
         End Try
+        _templateDb = db
+        _templatePath = path
+        Return db
     End Function
-    '===============================================================================================================================================================
-    'функция копирует тип линии из другого чертежа
-    Public Shared Function FuncCreateTypeLineDestDraw(ByVal PutshDraw As String, ByVal NameTypeLine As String, Optional boolReplase As Boolean = False) As Boolean
-        FuncCreateTypeLineDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-        Using sourceTr
-            Dim acLineTypTbl As LinetypeTable = sourceTr.GetObject(sourceDb.LinetypeTableId, OpenMode.ForRead)
-            If acLineTypTbl.Has(NameTypeLine) = True Then
-                Dim IDTypeLine As ObjectId = acLineTypTbl.Item(NameTypeLine)
-                Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
-                ObjColID.Add(IDTypeLine)
-                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                Dim db1 As Database = New Database(False, False)
-                Dim destDb1 As Database = acDoc.Database
-                Dim destDictId1 As ObjectId = destDb1.LinetypeTableId
-                Dim iMap1 As IdMapping = New IdMapping()
-                If boolReplase = True Then
-                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
-                Else
-                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
-                End If
-            Else
-                Return False
-            End If
-            sourceTr.Commit()
-        End Using
-        sourceDb.CloseInput(True)
-        FuncCreateTypeLineDestDraw = True
-    End Function
-    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'функция возвращает код типа линии из внешнего файла (supportPatchFolder - массив путей к вспомогательным фвйлам поддержки)
-    Public Shared Function FuncReturnTypeLineCodeDestDraw(ByVal nameTypeLine As String, ByVal PutshDraw As String, Optional supportPatchFolder As String() = Nothing) As String
-        FuncReturnTypeLineCodeDestDraw = "A"
-        Dim str As String = "A"
-        Dim sourceDb As Database = New Database(False, True)
-        sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-        Using sourceTr
-            Dim acBlkTbl As BlockTable = sourceTr.GetObject(sourceDb.BlockTableId, OpenMode.ForRead)
-            Dim acBlkTblRec As BlockTableRecord = sourceTr.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
-            Dim acLineTypTbl As LinetypeTable = sourceTr.GetObject(sourceDb.LinetypeTableId, OpenMode.ForRead)
-            If acLineTypTbl.Has(nameTypeLine) = True Then
-                Dim IDTypeLine As ObjectId = acLineTypTbl.Item(nameTypeLine)
-                Dim recTypeLine As LinetypeTableRecord = sourceTr.GetObject(IDTypeLine, OpenMode.ForRead)
-                'находим все штрихи и точки
-                Dim lenD As Integer = recTypeLine.NumDashes
-                If lenD > 0 Then
-                    Try
-                        For i As Integer = 0 To lenD - 1
-                            Dim l As Double = 0
-                            Dim indexShape As Integer = 0
-                            Dim textVal As String = ""
-                            Dim nameShape As String = ""
-                            'находим значения
-                            l = recTypeLine.DashLengthAt(i) 'длина штриха
-                            indexShape = recTypeLine.ShapeNumberAt(i) 'индекс формы (0 - нет формы)
-                            Try
-                                textVal = recTypeLine.TextAt(i) 'читаем текст
-                            Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                            End Try
-                            If indexShape > 0 Then
-                                Dim idTextStyleShape As ObjectId = recTypeLine.ShapeStyleAt(i)
-                                Dim textStyleShape As TextStyleTableRecord = sourceTr.GetObject(idTextStyleShape, OpenMode.ForRead)
-                                If textStyleShape.IsShapeFile = True Then
-                                    Using acTrans As Transaction = sourceDb.TransactionManager.StartTransaction()
-                                        Dim Btr As BlockTableRecord = acTrans.GetObject(sourceDb.CurrentSpaceId, OpenMode.ForWrite, False)
-                                        Dim pShape As Autodesk.AutoCAD.DatabaseServices.Shape = New Autodesk.AutoCAD.DatabaseServices.Shape(Point3d.Origin, 1, 0, 1)
-                                        pShape.ShapeNumber = indexShape
-                                        pShape.StyleId = idTextStyleShape
-                                        Btr.AppendEntity(pShape)
-                                        nameShape = pShape.Name
-                                    End Using
-                                    'имя формы не найдено, ищем имя формы в файле shp
-                                    If nameShape.Trim.Length = 0 Then
-                                        If IsArray(supportPatchFolder) = False Then
-                                            Dim boolFindFolderPatch As Boolean = FuncFiles.FuncGetSupportFolderPath(supportPatchFolder)
-                                        End If
-                                        If IsArray(supportPatchFolder) = True Then
-                                            Dim nameFileSHP As String = textStyleShape.FileName.Replace(".shx", ".shp")
-                                            Dim boolFindShp As Boolean = False
-                                            Dim regMatch As String = "\*"
-                                            For kd As Integer = 0 To supportPatchFolder.Length - 1
-                                                Dim searFiles As String() = Directory.GetFiles(supportPatchFolder(kd), nameFileSHP)
-                                                If IsArray(searFiles) = True Then
-                                                    If searFiles.Length > 0 Then
-                                                        'читаем файл с формой
-                                                        Dim ffileShp As String = searFiles(0)
-                                                        If IO.File.Exists(ffileShp) = True Then
-                                                            Dim sr As StreamReader = New StreamReader(ffileShp)
-                                                            While sr.Peek <> -1
-                                                                Dim st As String = sr.ReadLine().Trim
-                                                                Dim flagread As String = Left(st, 1)
-                                                                If Regex.IsMatch(flagread, regMatch) Then 'chr(42)
-                                                                    Dim rez As String() = st.Split(",")
-                                                                    If rez.GetUpperBound(0) > 1 Then
-                                                                        Dim indForm As String = Mid(rez(0), 2)
-                                                                        If indForm Like indexShape Then
-                                                                            nameShape = rez(2)
-                                                                            boolFindShp = True
-                                                                            Exit While
-                                                                        End If
-                                                                    End If
-                                                                End If
-                                                            End While
-                                                            sr.Close()
-                                                            If boolFindShp = True Then
-                                                                Exit For
-                                                            End If
-                                                        End If
-                                                    End If
-                                                End If
-                                            Next kd
-                                        End If
-                                    End If
-                                End If
-                                str = str & l & ",[" & nameShape & "," & textStyleShape.FileName & ",S=" & recTypeLine.ShapeScaleAt(i) & ",R=" & recTypeLine.ShapeRotationAt(i) & ",X=" & recTypeLine.ShapeOffsetAt(i).X & ",Y=" & recTypeLine.ShapeOffsetAt(i).Y & "]"
-                            ElseIf textVal.Trim.Length > 0 Then
-                                Dim id As ObjectId = recTypeLine.ShapeStyleAt(i)
-                                Dim acShape As TextStyleTableRecord = sourceTr.GetObject(id, OpenMode.ForRead)
-                                Dim styleName As String = acShape.Name
-                                str = str & l & ",[" & Chr(34) & textVal & Chr(34) & "," & styleName & ",S=" & recTypeLine.ShapeScaleAt(i) & ",R=" & recTypeLine.ShapeRotationAt(i) & ",X=" & recTypeLine.ShapeOffsetAt(i).X & ",Y=" & recTypeLine.ShapeOffsetAt(i).Y & "]"
-                            Else
-                                str = str & l
-                            End If
-                            If i < lenD - 1 Then
-                                str = str & ","
-                            End If
-                        Next i
-                        FuncReturnTypeLineCodeDestDraw = str
-                    Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                    End Try
-                End If
-            End If
-        End Using
-        sourceDb.CloseInput(True)
-        Return FuncReturnTypeLineCodeDestDraw
-    End Function
-    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+
+    'закрывает закэшированный файл-шаблон
+    Public Shared Sub FuncCloseTemplateDb()
+        If _templateDb IsNot Nothing Then
+            Try
+                _templateDb.CloseInput(True)
+                _templateDb.Dispose()
+            Catch
+            End Try
+            _templateDb = Nothing
+            _templatePath = ""
+        End If
+    End Sub
+    '===========================================================================================================
     'функция копирует тип мультилинии из другого чертежа
     Public Shared Function FuncCreateTypeMLineDestDraw(ByVal PutshDraw As String, ByVal NameTypeMLine As String, Optional boolReplase As Boolean = False) As Boolean
         FuncCreateTypeMLineDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-        Using sourceTr
-            Dim mlDict As DBDictionary = sourceTr.GetObject(sourceDb.MLStyleDictionaryId, OpenMode.ForRead)
-            If mlDict.Contains(NameTypeMLine) = True Then
-                Dim IDTypeMLine As ObjectId = mlDict.Item(NameTypeMLine)
-                Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
-                ObjColID.Add(IDTypeMLine)
-                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                Dim db1 As Database = New Database(False, False)
-                Dim destDb1 As Database = acDoc.Database
-                Dim destDictId1 As ObjectId = destDb1.MLStyleDictionaryId
-                Dim iMap1 As IdMapping = New IdMapping()
-                If boolReplase = True Then
-                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
-                Else
-                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
-                End If
-            Else
+        If String.IsNullOrEmpty(PutshDraw) OrElse String.IsNullOrEmpty(NameTypeMLine) Then
+            Return False
+        End If
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return False
+        End If
+        Dim destDb As Database = acDoc.Database
+        Try
+            Dim sourceDb As Database = FuncOpenTemplateDb(PutshDraw)
+            If sourceDb Is Nothing Then
                 Return False
             End If
-            sourceTr.Commit()
-        End Using
-        sourceDb.CloseInput(True)
-        FuncCreateTypeMLineDestDraw = True
+            Using sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
+                Dim mlDict As DBDictionary =
+                TryCast(sourceTr.GetObject(sourceDb.MLStyleDictionaryId, OpenMode.ForRead), DBDictionary)
+                If mlDict Is Nothing Then
+                    sourceTr.Abort()
+                    Return False
+                End If
+
+                If Not mlDict.Contains(NameTypeMLine) Then
+                    sourceTr.Abort()
+                    Return False
+                End If
+
+                Dim IDTypeMLine As ObjectId = mlDict.Item(NameTypeMLine)
+                If IDTypeMLine.IsNull Then
+                    sourceTr.Abort()
+                    Return False
+                End If
+
+                Dim ObjColID As New ObjectIdCollection()
+                ObjColID.Add(IDTypeMLine)
+
+                Dim iMap As New IdMapping()
+                Dim cloneMode As DuplicateRecordCloning =
+                If(boolReplase, DuplicateRecordCloning.Replace, DuplicateRecordCloning.Ignore)
+
+                Try
+                    destDb.WblockCloneObjects(ObjColID, destDb.MLStyleDictionaryId, iMap, cloneMode, False)
+                Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                    sourceTr.Abort()
+                    Return False
+                Catch ex As System.Exception
+                    sourceTr.Abort()
+                    Return False
+                End Try
+
+                sourceTr.Commit()
+            End Using
+            FuncCreateTypeMLineDestDraw = True
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+        Catch ex As System.Exception
+        End Try
+        Return FuncCreateTypeMLineDestDraw
     End Function
     '===========================================================================================================
     'функция копирует стиль текста из другого чертежа
     Public Shared Function FuncCreateTextStyleDestDraw(ByVal PutshDraw As String, ByVal NameTextStyle As String, Optional boolReplase As Boolean = False) As Boolean
         FuncCreateTextStyleDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-        Using sourceTr
-            Dim acTextStyleTbl As TextStyleTable = sourceTr.GetObject(sourceDb.TextStyleTableId, OpenMode.ForRead)
-            If acTextStyleTbl.Has(NameTextStyle) = True Then
+        If String.IsNullOrEmpty(PutshDraw) OrElse String.IsNullOrEmpty(NameTextStyle) Then
+            Return False
+        End If
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return False
+        End If
+        Dim destDb As Database = acDoc.Database
+        Try
+            Dim sourceDb As Database = FuncOpenTemplateDb(PutshDraw)
+            If sourceDb Is Nothing Then
+                Return False
+            End If
+            Using sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
+                Dim acTextStyleTbl As TextStyleTable =
+                TryCast(sourceTr.GetObject(sourceDb.TextStyleTableId, OpenMode.ForRead), TextStyleTable)
+                If acTextStyleTbl Is Nothing Then
+                    sourceTr.Abort()
+                    Return False
+                End If
+                If Not acTextStyleTbl.Has(NameTextStyle) Then
+                    sourceTr.Abort()
+                    Return False
+                End If
                 Dim IDTextStyle As ObjectId = acTextStyleTbl.Item(NameTextStyle)
-                Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
+                If IDTextStyle.IsNull Then
+                    sourceTr.Abort()
+                    Return False
+                End If
+                Dim ObjColID As New ObjectIdCollection()
                 ObjColID.Add(IDTextStyle)
-                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                Dim db1 As Database = New Database(False, False)
-                Dim destDb1 As Database = acDoc.Database
-                Dim destDictId1 As ObjectId = destDb1.TextStyleTableId
-                Dim iMap1 As IdMapping = New IdMapping()
-                If boolReplase = True Then
-                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
-                Else
-                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
-                End If
-            Else
-                Return False
-            End If
-            sourceTr.Commit()
-        End Using
-        sourceDb.CloseInput(True)
-        FuncCreateTextStyleDestDraw = True
-    End Function
-    '===========================================================================================================
-    'функция копирует стиль мультивыносок из другого чертежа
-    Public Shared Function FuncCreateMLeaderStyleDestDraw(ByVal PutshDraw As String, ByVal NameMLeaderStyle As String, Optional boolReplase As Boolean = False) As Boolean
-        FuncCreateMLeaderStyleDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-        Using sourceTr
-            Dim acMleaderStyleTbl As DBDictionary = sourceTr.GetObject(sourceDb.MLeaderStyleDictionaryId, OpenMode.ForRead)
-            Dim MLeaderStyleCollection As ObjectIdCollection = New ObjectIdCollection
-            For Each id As DBDictionaryEntry In acMleaderStyleTbl
-                If id.Key Like NameMLeaderStyle Then
-                    MLeaderStyleCollection.Add(id.Value)
-                    Exit For
-                End If
-            Next
-            If MLeaderStyleCollection.Count > 0 Then
-                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                Dim db1 As Database = New Database(False, False)
-                Dim destDb1 As Database = acDoc.Database
-                Dim destDictId1 As ObjectId = destDb1.MLeaderStyleDictionaryId
-                Dim iMap1 As IdMapping = New IdMapping()
-                If boolReplase = True Then
-                    destDb1.WblockCloneObjects(MLeaderStyleCollection, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
-                Else
-                    destDb1.WblockCloneObjects(MLeaderStyleCollection, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
-                End If
-            Else
-                Return False
-            End If
-            sourceTr.Commit()
-        End Using
-        sourceDb.CloseInput(True)
-        FuncCreateMLeaderStyleDestDraw = True
+                Dim iMap As New IdMapping()
+                Dim cloneMode As DuplicateRecordCloning =
+                If(boolReplase, DuplicateRecordCloning.Replace, DuplicateRecordCloning.Ignore)
+                Try
+                    destDb.WblockCloneObjects(ObjColID, destDb.TextStyleTableId, iMap, cloneMode, False)
+                Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                    sourceTr.Abort()
+                    Return False
+                Catch ex As System.Exception
+                    sourceTr.Abort()
+                    Return False
+                End Try
+                sourceTr.Commit()
+            End Using
+            FuncCreateTextStyleDestDraw = True
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+        Catch ex As System.Exception
+        End Try
+        Return FuncCreateTextStyleDestDraw
     End Function
     '===========================================================================================================
     'функция копирует размерный стиль из другого чертежа
     Public Shared Function FuncCreateDimStyleDestDraw(ByVal PutshDraw As String, ByVal NameDimStyle As String, Optional boolReplase As Boolean = False) As Boolean
         FuncCreateDimStyleDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-        Using sourceTr
-            Dim acDimStyleTbl As DimStyleTable = sourceTr.GetObject(sourceDb.DimStyleTableId, OpenMode.ForRead)
-            If acDimStyleTbl.Has(NameDimStyle) = True Then
-                Dim IDDimStyle As ObjectId = acDimStyleTbl.Item(NameDimStyle)
-                Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
-                ObjColID.Add(IDDimStyle)
-                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                Dim db1 As Database = New Database(False, False)
-                Dim destDb1 As Database = acDoc.Database
-                Dim destDictId1 As ObjectId = destDb1.DimStyleTableId
-                Dim iMap1 As IdMapping = New IdMapping()
-                If boolReplase = True Then
-                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
-                Else
-                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
-                End If
-            Else
+        If String.IsNullOrEmpty(PutshDraw) OrElse String.IsNullOrEmpty(NameDimStyle) Then
+            Return False
+        End If
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return False
+        End If
+        Dim destDb As Database = acDoc.Database
+        Try
+            Dim sourceDb As Database = FuncOpenTemplateDb(PutshDraw)
+            If sourceDb Is Nothing Then
                 Return False
             End If
-            sourceTr.Commit()
-        End Using
-        sourceDb.CloseInput(True)
-        FuncCreateDimStyleDestDraw = True
+            Using sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
+                Dim acDimStyleTbl As DimStyleTable =
+                TryCast(sourceTr.GetObject(sourceDb.DimStyleTableId, OpenMode.ForRead), DimStyleTable)
+                If acDimStyleTbl Is Nothing Then
+                    sourceTr.Abort()
+                    Return False
+                End If
+                If Not acDimStyleTbl.Has(NameDimStyle) Then
+                    sourceTr.Abort()
+                    Return False
+                End If
+                Dim IDDimStyle As ObjectId = acDimStyleTbl.Item(NameDimStyle)
+                If IDDimStyle.IsNull Then
+                    sourceTr.Abort()
+                    Return False
+                End If
+                Dim ObjColID As New ObjectIdCollection()
+                ObjColID.Add(IDDimStyle)
+                Dim iMap As New IdMapping()
+                Dim cloneMode As DuplicateRecordCloning =
+                If(boolReplase, DuplicateRecordCloning.Replace, DuplicateRecordCloning.Ignore)
+                Try
+                    destDb.WblockCloneObjects(ObjColID, destDb.DimStyleTableId, iMap, cloneMode, False)
+                Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                    sourceTr.Abort()
+                    Return False
+                Catch ex As System.Exception
+                    sourceTr.Abort()
+                    Return False
+                End Try
+                sourceTr.Commit()
+            End Using
+            FuncCreateDimStyleDestDraw = True
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+        Catch ex As System.Exception
+        End Try
+        Return FuncCreateDimStyleDestDraw
     End Function
     '===========================================================================================================
     'функция копирует стиль таблицы из другого чертежа
     Public Shared Function FuncCreateTableStyleDestDraw(ByVal PutshDraw As String, ByVal NameTableStyle As String, Optional boolReplase As Boolean = False) As Boolean
         FuncCreateTableStyleDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-        Using sourceTr
-            Dim acTableStyleTbl As DBDictionary = sourceTr.GetObject(sourceDb.TableStyleDictionaryId, OpenMode.ForRead)
-            Dim TableStyleCollection As ObjectIdCollection = New ObjectIdCollection
-            For Each id As DBDictionaryEntry In acTableStyleTbl
-                If id.Key Like NameTableStyle Then
-                    TableStyleCollection.Add(id.Value)
-                    Exit For
-                End If
-            Next
-            If TableStyleCollection.Count > 0 Then
-                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                Dim db1 As Database = New Database(False, False)
-                Dim destDb1 As Database = acDoc.Database
-                Dim destDictId1 As ObjectId = destDb1.TableStyleDictionaryId
-                Dim iMap1 As IdMapping = New IdMapping()
-                If boolReplase = True Then
-                    destDb1.WblockCloneObjects(TableStyleCollection, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
-                Else
-                    destDb1.WblockCloneObjects(TableStyleCollection, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
-                End If
+        If String.IsNullOrEmpty(PutshDraw) OrElse String.IsNullOrEmpty(NameTableStyle) Then
+            Return False
+        End If
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return False
+        End If
+        Dim destDb As Database = acDoc.Database
+        Try
+            Dim sourceDb As Database = FuncOpenTemplateDb(PutshDraw)
+            If sourceDb Is Nothing Then
+                Return False
             End If
-            sourceTr.Commit()
-        End Using
-        sourceDb.CloseInput(True)
-        FuncCreateTableStyleDestDraw = True
+            Using sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
+                Dim acTableStyleTbl As DBDictionary =
+                TryCast(sourceTr.GetObject(sourceDb.TableStyleDictionaryId, OpenMode.ForRead), DBDictionary)
+                If acTableStyleTbl Is Nothing Then
+                    sourceTr.Abort()
+                    Return False
+                End If
+                Dim TableStyleCollection As New ObjectIdCollection()
+                For Each id As DBDictionaryEntry In acTableStyleTbl
+                    If id.Key Like NameTableStyle Then
+                        TableStyleCollection.Add(id.Value)
+                        Exit For
+                    End If
+                Next
+                If TableStyleCollection.Count = 0 Then
+                    sourceTr.Abort()
+                    Return False
+                End If
+                Dim iMap As New IdMapping()
+                Dim cloneMode As DuplicateRecordCloning =
+                If(boolReplase, DuplicateRecordCloning.Replace, DuplicateRecordCloning.Ignore)
+                Try
+                    destDb.WblockCloneObjects(TableStyleCollection, destDb.TableStyleDictionaryId, iMap, cloneMode, False)
+                Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                    sourceTr.Abort()
+                    Return False
+                Catch ex As System.Exception
+                    sourceTr.Abort()
+                    Return False
+                End Try
+                sourceTr.Commit()
+            End Using
+            FuncCreateTableStyleDestDraw = True
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+        Catch ex As System.Exception
+        End Try
+        Return FuncCreateTableStyleDestDraw
     End Function
     '========================================================================================================================
     'функция копирует ключ-описатель для COGO точки из другого чертежа
     Public Shared Function FuncCopyDeskKeyDestDraw(ByVal PutshDraw As String, ByVal RawDesk As String, Optional boolReplase As Boolean = False) As Boolean
         FuncCopyDeskKeyDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-        Using sourceTr
-            Dim pdKeySetIds As ObjectIdCollection = PointDescriptionKeySetCollection.GetPointDescriptionKeySets(sourceDb).SearchOrder
-            If pdKeySetIds.Count > 0 Then
+        If String.IsNullOrEmpty(PutshDraw) OrElse String.IsNullOrEmpty(RawDesk) Then
+            Return False
+        End If
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return False
+        End If
+        Try
+            Dim sourceDb As Database = FuncOpenTemplateDb(PutshDraw)
+            If sourceDb Is Nothing Then
+                Return False
+            End If
+            Using sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
+                Dim pdKeySetIds As ObjectIdCollection = PointDescriptionKeySetCollection.GetPointDescriptionKeySets(sourceDb).SearchOrder
+                If pdKeySetIds.Count = 0 Then
+                    sourceTr.Abort()
+                    Return False
+                End If
                 For Each idKeySet As ObjectId In pdKeySetIds
+                    If FuncCopyDeskKeyDestDraw = True Then Exit For 'ключ уже скопирован
                     Dim DeskKeySet As PointDescriptionKeySet = sourceTr.GetObject(idKeySet, OpenMode.ForRead)
                     Dim pdKeyIds As ObjectIdCollection = DeskKeySet.GetPointDescriptionKeyIds
                     For Each idDeskKey As ObjectId In pdKeyIds
                         If idDeskKey.IsNull = False Then
                             Dim DeskKey As PointDescriptionKey = sourceTr.GetObject(idDeskKey, OpenMode.ForRead)
                             If DeskKey.Code Like RawDesk Then
-                                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
                                 Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilApplication.ActiveDocument()
-                                Dim db1 As Database = New Database(False, False)
                                 Dim destDb1 As Database = acDoc.Database
-                                Dim destDictId1 As ObjectId = destDb1.LayerTableId
-                                Dim iMap1 As IdMapping = New IdMapping()
                                 'копируем слой
                                 Dim IDLayer As ObjectId = DeskKey.LayerId
                                 Dim acLyrTblRec As LayerTableRecord = sourceTr.GetObject(IDLayer, OpenMode.ForRead)
                                 Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
                                 ObjColID.Add(DeskKey.LayerId)
-                                destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
+                                Dim iMap1 As IdMapping = New IdMapping()
+                                destDb1.WblockCloneObjects(ObjColID, destDb1.LayerTableId, iMap1, DuplicateRecordCloning.Ignore, False)
                                 'копируем стиль метки
                                 Dim LabelStylePoint As LabelStyle = sourceTr.GetObject(DeskKey.LabelStyleId, OpenMode.ForRead, False)
                                 Try
@@ -1087,8 +844,7 @@ Public Class AcadFunction
                                 Catch ex As System.InvalidOperationException
                                 End Try
                                 'создаем новую ветку с категорией ключей описателей
-                                Dim Tr As Transaction = destDb1.TransactionManager.StartTransaction()
-                                Using Tr
+                                Using Tr As Transaction = destDb1.TransactionManager.StartTransaction()
                                     'создаем новую категорию ключей описателей
                                     Dim NewIdDeskSet As ObjectId = Nothing
                                     If PointDescriptionKeySetCollection.GetPointDescriptionKeySets(destDb1).Contains(DeskKeySet.Name) = False Then
@@ -1118,41 +874,46 @@ Public Class AcadFunction
                                             DeskKeyDest.ApplyStyleId = True
                                         End If
                                         DeskKeyDest.Format = DeskKey.Format
+                                        Tr.Commit()
+                                        FuncCopyDeskKeyDestDraw = True
                                     Catch ex As System.ArgumentException
+                                        Tr.Abort()
                                         Return False
                                     End Try
-                                    Tr.Commit()
                                 End Using
-                                FuncCopyDeskKeyDestDraw = True
-                                Exit For
                             End If
                         End If
                     Next
                 Next
-            Else
-                Return False
-            End If
-        End Using
-        sourceDb.CloseInput(True)
+                sourceTr.Commit()
+            End Using
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+        Catch ex As System.Exception
+        End Try
     End Function
     '======================================================================================================================================
     'функция копирует группу точек из другого чертежа
     Public Shared Function FuncCopyGroupPointsDestDraw(ByVal PutshDraw As String, ByVal StrPointGroup As String, Optional ByVal boolReplace As Boolean = False) As Boolean
         FuncCopyGroupPointsDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(sourceDb)
-        Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-        Using sourceTr
-            Try
+        If String.IsNullOrEmpty(PutshDraw) OrElse String.IsNullOrEmpty(StrPointGroup) Then
+            Return False
+        End If
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return False
+        End If
+        Try
+            Dim sourceDb As Database = FuncOpenTemplateDb(PutshDraw)
+            If sourceDb Is Nothing Then Return False
+            Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(sourceDb)
+            Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
+            Using sourceTr
                 Dim IDPointGroup As ObjectId = CivilDoc.PointGroups.Item(StrPointGroup)
                 Dim GroupPointUs As PointGroup = sourceTr.GetObject(IDPointGroup, OpenMode.ForRead, False)
                 Dim PQ As StandardPointGroupQuery = GroupPointUs.GetQuery
                 Dim UDPClass As String = GroupPointUs.UDPClassificationName
                 'открываем текущий чертеж
-                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
                 Dim destCivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilApplication.ActiveDocument()
-                Dim db1 As Database = New Database(False, False)
                 Dim destDb1 As Database = acDoc.Database
                 Dim Tr As Transaction = destDb1.TransactionManager.StartTransaction()
                 Using Tr
@@ -1253,24 +1014,30 @@ Public Class AcadFunction
                             NewGroupPoint.UseCustomClassification(udpClassification)
                         End If
                         NewGroupPoint.Update()
+                        FuncCopyGroupPointsDestDraw = True
                     Else
                         Return False
                     End If
                     Tr.Commit()
                 End Using
-            Catch ex As System.ArgumentException
-            End Try
-        End Using
-        sourceDb.CloseInput(True)
-        FuncCopyGroupPointsDestDraw = True
+            End Using
+        Catch ex As System.ArgumentException
+        End Try
     End Function
     '=================================================================================================================================
     'функция копирует PropertySET из другого чертежа (1-Полный путь к файлу-шаблону .dwg, 2-имя таблицы)
     Public Shared Function FuncCopyTablePSDestDraw(ByVal PathDraw As String, ByVal NamePSTable As String) As Boolean
         FuncCopyTablePSDestDraw = False
+        If String.IsNullOrEmpty(PathDraw) OrElse String.IsNullOrEmpty(NamePSTable) Then
+            Return False
+        End If
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return False
+        End If
         Try
-            Dim sourceDb As Database = New Database(False, True)
-            sourceDb.ReadDwgFile(PathDraw, FileShare.Read, True, String.Empty)
+            Dim sourceDb As Database = FuncOpenTemplateDb(PathDraw)
+            If sourceDb Is Nothing Then Return False
             Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
             Using sourceTr
                 Dim dictPropSetDef = New Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(sourceDb)
@@ -1278,7 +1045,6 @@ Public Class AcadFunction
                     Dim IDPSTable As ObjectId = dictPropSetDef.GetAt(NamePSTable)
                     Dim CollDictPropSet As ObjectIdCollection = New ObjectIdCollection
                     CollDictPropSet.Add(IDPSTable)
-                    Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
                     Dim destDb As Database = acDoc.Database
                     Dim destTr As Transaction = destDb.TransactionManager.StartTransaction()
                     Using destTr
@@ -1287,308 +1053,302 @@ Public Class AcadFunction
                             Dim helpme As Autodesk.AEC.ApplicationServices.Utility.CloningHelper = New Autodesk.AEC.ApplicationServices.Utility.CloningHelper
                             Dim RXClassPS As RXClass = RXClass.GetClass(GetType(Autodesk.AEC.PropertyData.DatabaseServices.PropertySet))
                             helpme.Clone(sourceDb, destDb, CollDictPropSet, RXClassPS, True)
-                            FuncCopyTablePSDestDraw = True
                         End If
                         destTr.Commit()
+                        'таблица есть в чертеже (скопирована или уже присутствовала)
+                        FuncCopyTablePSDestDraw = True
                     End Using
                 End If
             End Using
-            sourceDb.CloseInput(True)
-        Catch ex As SystemException
+        Catch ex As Exception
         End Try
     End Function
     '=================================================================================================================================
     'функция копирует стиль Характерной линии из другого чертежа
-    Public Shared Function FuncCopyFeatureLineStyleDestDraw(ByVal PutshDraw As String, ByVal NameStyle As String, Optional ByVal boolReplace As Boolean = False) As Boolean
+    Public Shared Function FuncCopyFeatureLineStyleDestDraw(ByVal PutshDraw As String,
+                                                        ByVal NameStyle As String,
+                                                        Optional ByVal boolReplace As Boolean = False) As Boolean
         FuncCopyFeatureLineStyleDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        Try
-            sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+
+        If String.IsNullOrEmpty(PutshDraw) OrElse String.IsNullOrEmpty(NameStyle) Then
             Return False
-        End Try
-        Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-        Using sourceTr
-            Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(sourceDb)
-            Dim idStyle As ObjectId = Nothing
-            Try
-                idStyle = CivilDoc.Styles.FeatureLineStyles.Item(NameStyle)
-            Catch ex As System.ArgumentException
-                Return False
-            End Try
-            If idStyle.IsNull = False Then
-                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                Dim ActiveCivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilApplication.ActiveDocument()
-                Dim db1 As Database = New Database(False, False)
-                Dim destDb1 As Database = acDoc.Database
-                Dim iMap1 As IdMapping = New IdMapping()
-                'копируем стиль характерной линии
-                If idStyle.IsNull = False Then
-                    Dim FeatureLineStyle As FeatureLineStyle = sourceTr.GetObject(idStyle, OpenMode.ForRead, False)
-                    Try
-                        If boolReplace = False Then
-                            FeatureLineStyle.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Ignore)
-                        Else
-                            FeatureLineStyle.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Override)
-                        End If
-                    Catch ex As System.InvalidOperationException
-                        Return False
-                    End Try
+        End If
+
+        If Not System.IO.File.Exists(PutshDraw) Then
+            Return False
+        End If
+
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return False
+        End If
+        Dim destDb As Database = acDoc.Database
+
+        Try
+            Dim sourceDb As Database = FuncOpenTemplateDb(PutshDraw)
+            If sourceDb Is Nothing Then Return False
+
+            Using sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
+                Dim civilDoc As CivilDocument
+                Try
+                    civilDoc = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(sourceDb)
+                Catch ex As System.Exception
+                    ' Чертёж не является Civil 3D документом
+                    sourceTr.Abort()
+                    Return False
+                End Try
+
+                Dim idStyle As ObjectId = ObjectId.Null
+                Try
+                    idStyle = civilDoc.Styles.FeatureLineStyles.Item(NameStyle)
+                Catch ex As System.ArgumentException
+                    ' Стиль с таким именем не найден
+                    sourceTr.Abort()
+                    Return False
+                End Try
+
+                If idStyle.IsNull Then
+                    sourceTr.Abort()
+                    Return False
                 End If
-            End If
-            sourceTr.Commit()
+
+                Dim featureLineStyle As FeatureLineStyle =
+                    TryCast(sourceTr.GetObject(idStyle, OpenMode.ForRead, False), FeatureLineStyle)
+                If featureLineStyle Is Nothing Then
+                    sourceTr.Abort()
+                    Return False
+                End If
+
+                Try
+                    If boolReplace Then
+                        featureLineStyle.ExportTo(destDb, Autodesk.Civil.StyleConflictResolverType.Override)
+                    Else
+                        featureLineStyle.ExportTo(destDb, Autodesk.Civil.StyleConflictResolverType.Ignore)
+                    End If
+                Catch ex As System.InvalidOperationException
+                    sourceTr.Abort()
+                    Return False
+                Catch ex As System.Exception
+                    sourceTr.Abort()
+                    Return False
+                End Try
+
+                sourceTr.Commit()
+            End Using
+
             FuncCopyFeatureLineStyleDestDraw = True
-        End Using
-        sourceDb.CloseInput(True)
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+            FuncCopyFeatureLineStyleDestDraw = False
+        Catch ex As System.Exception
+            FuncCopyFeatureLineStyleDestDraw = False
+        End Try
+
+        Return FuncCopyFeatureLineStyleDestDraw
     End Function
     '=================================================================================================================================
     'функция копирует стиль метки civi3d для линии
     Public Shared Function FuncCopyLabelLineStyleDestDraw(ByVal PutshDraw As String, ByVal NameStyle As String, Optional ByVal boolReplace As Boolean = False) As Boolean
         FuncCopyLabelLineStyleDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        Try
-            sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+        If String.IsNullOrEmpty(PutshDraw) OrElse String.IsNullOrEmpty(NameStyle) Then
             Return False
-        End Try
-        Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-        Using sourceTr
-            Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(sourceDb)
-            Dim idStyle As ObjectId = Nothing
-            Try
-                idStyle = CivilDoc.Styles.LabelStyles.GeneralLineLabelStyles.Item(NameStyle)
-            Catch ex As System.ArgumentException
-                Return False
-            End Try
-            If idStyle.IsNull = False Then
-                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                Dim ActiveCivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilApplication.ActiveDocument()
-                Dim db1 As Database = New Database(False, False)
-                Dim destDb1 As Database = acDoc.Database
-                Dim iMap1 As IdMapping = New IdMapping()
-                'копируем стиль характерной линии
-                If idStyle.IsNull = False Then
-                    Dim LabelLineStyle As LabelStyle = sourceTr.GetObject(idStyle, OpenMode.ForRead, False)
-                    Try
-                        If boolReplace = False Then
-                            LabelLineStyle.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Ignore)
-                        Else
-                            LabelLineStyle.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Override)
-                        End If
-                    Catch ex As System.InvalidOperationException
-                        Return False
-                    End Try
+        End If
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return False
+        End If
+        Dim destDb As Database = acDoc.Database
+        Try
+            Dim sourceDb As Database = FuncOpenTemplateDb(PutshDraw)
+            If sourceDb Is Nothing Then Return False
+            Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
+            Using sourceTr
+                Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(sourceDb)
+                Dim idStyle As ObjectId = ObjectId.Null
+                Try
+                    idStyle = CivilDoc.Styles.LabelStyles.GeneralLineLabelStyles.Item(NameStyle)
+                Catch ex As System.ArgumentException
+                    sourceTr.Abort()
+                    Return False
+                End Try
+                If idStyle.IsNull Then
+                    sourceTr.Abort()
+                    Return False
                 End If
-            End If
-            sourceTr.Commit()
-            FuncCopyLabelLineStyleDestDraw = True
-        End Using
-        sourceDb.CloseInput(True)
+                Dim resolver As Autodesk.Civil.StyleConflictResolverType =
+                If(boolReplace, Autodesk.Civil.StyleConflictResolverType.Override, Autodesk.Civil.StyleConflictResolverType.Ignore)
+                Dim LabelLineStyle As LabelStyle = sourceTr.GetObject(idStyle, OpenMode.ForRead, False)
+                Try
+                    LabelLineStyle.ExportTo(destDb, resolver)
+                Catch ex As System.InvalidOperationException
+                    sourceTr.Abort()
+                    Return False
+                Catch ex As System.Exception
+                    sourceTr.Abort()
+                    Return False
+                End Try
+                sourceTr.Commit()
+                FuncCopyLabelLineStyleDestDraw = True
+            End Using
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+        Catch ex As System.Exception
+        End Try
+        Return FuncCopyLabelLineStyleDestDraw
     End Function
     '=================================================================================================================================
     'функция копирует стиль метки civi3d для примечаний
     Public Shared Function FuncCopyNoteLabelStyleDestDraw(ByVal PutshDraw As String, ByVal NameStyle As String, Optional ByVal boolReplace As Boolean = False) As Boolean
         FuncCopyNoteLabelStyleDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        Try
-            sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+        If String.IsNullOrEmpty(PutshDraw) OrElse String.IsNullOrEmpty(NameStyle) Then
             Return False
-        End Try
+        End If
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return False
+        End If
+        Dim destDb As Database = acDoc.Database
         Try
+            Dim sourceDb As Database = FuncOpenTemplateDb(PutshDraw)
+            If sourceDb Is Nothing Then Return False
             Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
             Using sourceTr
                 Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(sourceDb)
-                Dim idStyle As ObjectId = Nothing
+                Dim idStyle As ObjectId = ObjectId.Null
                 Try
                     idStyle = CivilDoc.Styles.LabelStyles.GeneralNoteLabelStyles.Item(NameStyle)
                 Catch ex As System.ArgumentException
+                    sourceTr.Abort()
                     Return False
                 End Try
-                If idStyle.IsNull = False Then
-                    Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                    Dim ActiveCivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilApplication.ActiveDocument()
-                    Dim db1 As Database = New Database(False, False)
-                    Dim destDb1 As Database = acDoc.Database
-                    Dim iMap1 As IdMapping = New IdMapping()
-                    'копируем стиль характерной линии
-                    If idStyle.IsNull = False Then
-                        Dim LabelNoteStyle As LabelStyle = sourceTr.GetObject(idStyle, OpenMode.ForRead, False)
-                        Try
-                            If boolReplace = False Then
-                                LabelNoteStyle.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Ignore)
-                            Else
-                                LabelNoteStyle.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Override)
-                            End If
-                        Catch ex As System.InvalidOperationException
-                            Return False
-                        End Try
-                    End If
+                If idStyle.IsNull Then
+                    sourceTr.Abort()
+                    Return False
                 End If
+                Dim resolver As Autodesk.Civil.StyleConflictResolverType =
+                If(boolReplace, Autodesk.Civil.StyleConflictResolverType.Override, Autodesk.Civil.StyleConflictResolverType.Ignore)
+                Dim LabelNoteStyle As LabelStyle = sourceTr.GetObject(idStyle, OpenMode.ForRead, False)
+                Try
+                    LabelNoteStyle.ExportTo(destDb, resolver)
+                Catch ex As System.InvalidOperationException
+                    sourceTr.Abort()
+                    Return False
+                Catch ex As System.Exception
+                    sourceTr.Abort()
+                    Return False
+                End Try
                 sourceTr.Commit()
                 FuncCopyNoteLabelStyleDestDraw = True
             End Using
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
         Catch ex As System.Exception
         End Try
-        sourceDb.CloseInput(True)
+        Return FuncCopyNoteLabelStyleDestDraw
     End Function
     '=================================================================================================================================
     'функция копирует стиль маркера civi3d для примечаний
     Public Shared Function FuncCopyMarkerStyleDestDraw(ByVal PutshDraw As String, ByVal NameStyle As String, Optional ByVal boolReplace As Boolean = False) As Boolean
         FuncCopyMarkerStyleDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        Try
-            sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+        If String.IsNullOrEmpty(PutshDraw) OrElse String.IsNullOrEmpty(NameStyle) Then
             Return False
-        End Try
-
+        End If
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return False
+        End If
+        Dim destDb As Database = acDoc.Database
         Try
+            Dim sourceDb As Database = FuncOpenTemplateDb(PutshDraw)
+            If sourceDb Is Nothing Then Return False
             Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
             Using sourceTr
                 Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(sourceDb)
-                Dim idStyle As ObjectId = Nothing
+                Dim idStyle As ObjectId = ObjectId.Null
                 Try
                     idStyle = CivilDoc.Styles.MarkerStyles.Item(NameStyle)
                 Catch ex As System.ArgumentException
+                    sourceTr.Abort()
                     Return False
                 End Try
-                If idStyle.IsNull = False Then
-                    Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                    Dim ActiveCivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilApplication.ActiveDocument()
-                    Dim db1 As Database = New Database(False, False)
-                    Dim destDb1 As Database = acDoc.Database
-                    Dim iMap1 As IdMapping = New IdMapping()
-                    'копируем стиль характерной линии
-                    If idStyle.IsNull = False Then
-                        Dim MarkerUserStyle As MarkerStyle = sourceTr.GetObject(idStyle, OpenMode.ForRead, False)
-                        Try
-                            If boolReplace = False Then
-                                MarkerUserStyle.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Ignore)
-                            Else
-                                MarkerUserStyle.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Override)
-                            End If
-                        Catch ex As System.InvalidOperationException
-                            Return False
-                        End Try
-                    End If
+                If idStyle.IsNull Then
+                    sourceTr.Abort()
+                    Return False
                 End If
+                Dim resolver As Autodesk.Civil.StyleConflictResolverType =
+                If(boolReplace, Autodesk.Civil.StyleConflictResolverType.Override, Autodesk.Civil.StyleConflictResolverType.Ignore)
+                Dim MarkerUserStyle As MarkerStyle = sourceTr.GetObject(idStyle, OpenMode.ForRead, False)
+                Try
+                    MarkerUserStyle.ExportTo(destDb, resolver)
+                Catch ex As System.InvalidOperationException
+                    sourceTr.Abort()
+                    Return False
+                Catch ex As System.Exception
+                    sourceTr.Abort()
+                    Return False
+                End Try
                 sourceTr.Commit()
                 FuncCopyMarkerStyleDestDraw = True
             End Using
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
         Catch ex As System.Exception
         End Try
-        sourceDb.CloseInput(True)
-    End Function
-    '=================================================================================================================
-    'функция копирует определение блока из другого чертежа
-    Public Shared Function FuncCopyBlockDestDraw(ByVal PatshTemplate As String, ByVal NameBlock As String, Optional boolReplace As Boolean = False) As Boolean
-        FuncCopyBlockDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        Try
-            sourceDb.ReadDwgFile(PatshTemplate, FileShare.Read, True, String.Empty)
-            Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-            Using sourceTr
-                Dim acBlockTbl As BlockTable = sourceTr.GetObject(sourceDb.BlockTableId, OpenMode.ForRead)
-                If acBlockTbl.Has(NameBlock) = True Then
-                    Dim IDBlk As ObjectId = acBlockTbl.Item(NameBlock)
-                    Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
-                    ObjColID.Add(IDBlk)
-                    Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                    Dim destDb1 As Database = acDoc.Database
-                    Dim destDictId1 As ObjectId = destDb1.BlockTableId
-                    Dim iMap1 As IdMapping = New IdMapping()
-                    If boolReplace = False Then
-                        destDb1.WblockCloneObjects(ObjColID, destDb1.BlockTableId, iMap1, DuplicateRecordCloning.Ignore, False)
-                    Else
-                        destDb1.WblockCloneObjects(ObjColID, destDb1.BlockTableId, iMap1, DuplicateRecordCloning.Replace, False)
-                    End If
-                    FuncCopyBlockDestDraw = True
-                Else
-                    Return False
-                End If
-                sourceTr.Commit()
-                FuncCopyBlockDestDraw = True
-            End Using
-        Catch ex As Autodesk.AutoCAD.Runtime.Exception
-        End Try
-        sourceDb.CloseInput(True)
+        Return FuncCopyMarkerStyleDestDraw
     End Function
     '=================================================================================================================
     'функция копирует определение мультивидовых блоков из другого чертежа
     Public Shared Function FuncCopyMVBlockDestDraw(ByVal PatshTemplate As String, ByVal NameMVBlock As String, Optional boolReplace As Boolean = False) As Boolean
         FuncCopyMVBlockDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
+        If String.IsNullOrEmpty(PatshTemplate) OrElse String.IsNullOrEmpty(NameMVBlock) Then
+            Return False
+        End If
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return False
+        End If
+        Dim destDb As Database = acDoc.Database
         Try
-            sourceDb.ReadDwgFile(PatshTemplate, FileShare.Read, True, String.Empty)
+            Dim sourceDb As Database = FuncOpenTemplateDb(PatshTemplate)
+            If sourceDb Is Nothing Then Return False
             Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
             Using sourceTr
-                Dim acBlockTbl As BlockTable = sourceTr.GetObject(sourceDb.BlockTableId, OpenMode.ForRead)
                 Dim mvbstyledict As Autodesk.AEC.DatabaseServices.DictionaryMultiViewBlockDefinition = New Autodesk.AEC.DatabaseServices.DictionaryMultiViewBlockDefinition(sourceDb)
                 If mvbstyledict.Has(NameMVBlock, sourceTr) = True Then
                     Dim bstyleID As ObjectId = mvbstyledict.GetAt(NameMVBlock)
-                    Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
-                    ObjColID.Add(bstyleID)
-                    Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                    Dim destDb As Database = acDoc.Database
-                    Dim destmvbstyledict As Autodesk.AEC.DatabaseServices.DictionaryMultiViewBlockDefinition = New Autodesk.AEC.DatabaseServices.DictionaryMultiViewBlockDefinition(destDb)
-                    Dim iMap1 As IdMapping = New IdMapping()
-                    If boolReplace = False Then
-                        destDb.WblockCloneObjects(ObjColID, destmvbstyledict.DictionaryId, iMap1, DuplicateRecordCloning.Ignore, False)
-                    Else
-                        destDb.WblockCloneObjects(ObjColID, destmvbstyledict.DictionaryId, iMap1, DuplicateRecordCloning.Replace, False)
+                    If bstyleID.IsNull Then
+                        sourceTr.Abort()
+                        Return False
                     End If
-                    FuncCopyMVBlockDestDraw = True
+                    Dim ObjColID As New ObjectIdCollection()
+                    ObjColID.Add(bstyleID)
+                    Dim destmvbstyledict As Autodesk.AEC.DatabaseServices.DictionaryMultiViewBlockDefinition = New Autodesk.AEC.DatabaseServices.DictionaryMultiViewBlockDefinition(destDb)
+                    Dim iMap As New IdMapping()
+                    Dim cloneMode As DuplicateRecordCloning =
+                    If(boolReplace, DuplicateRecordCloning.Replace, DuplicateRecordCloning.Ignore)
+                    Try
+                        destDb.WblockCloneObjects(ObjColID, destmvbstyledict.DictionaryId, iMap, cloneMode, False)
+                    Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                        sourceTr.Abort()
+                        Return False
+                    Catch ex As System.Exception
+                        sourceTr.Abort()
+                        Return False
+                    End Try
                 Else
+                    sourceTr.Abort()
                     Return False
                 End If
                 sourceTr.Commit()
                 FuncCopyMVBlockDestDraw = True
             End Using
         Catch ex As Autodesk.AutoCAD.Runtime.Exception
+        Catch ex As System.Exception
         End Try
-        sourceDb.CloseInput(True)
-    End Function
-    '=============================================================================================================
-    'функция копирует слой из другого чертежа
-    Public Shared Function FuncCreateLayerDestDraw(ByVal PutshDraw As String, ByVal NameLayer As String, Optional boolReplace As Boolean = False) As Boolean
-        FuncCreateLayerDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-        Using sourceTr
-            Dim acLyrTbl As LayerTable = sourceTr.GetObject(sourceDb.LayerTableId, OpenMode.ForRead)
-            If acLyrTbl.Has(NameLayer) = True Then
-                Dim IDLayer As ObjectId = acLyrTbl.Item(NameLayer)
-                Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
-                ObjColID.Add(IDLayer)
-                Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                Dim destDb1 As Database = acDoc.Database
-                Dim destDictId1 As ObjectId = destDb1.LayerTableId
-                Dim iMap1 As IdMapping = New IdMapping()
-                If boolReplace = False Then
-                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Ignore, False)
-                Else
-                    destDb1.WblockCloneObjects(ObjColID, destDictId1, iMap1, DuplicateRecordCloning.Replace, False)
-                End If
-            Else
-                Return False
-            End If
-            sourceTr.Commit()
-        End Using
-        sourceDb.CloseInput(True)
-        FuncCreateLayerDestDraw = True
+        Return FuncCopyMVBlockDestDraw
     End Function
     '=========================================================================================================================================================
     'функция копирует линейные объекты из файла-шаблона по заданному массиву
     Public Shared Function FuncCopyLineStylesDestDraw(ByVal PutshDraw As String, ByVal ArrayNameObject As String(,), ByVal boolReplase As Boolean) As Boolean
         FuncCopyLineStylesDestDraw = False
-        Dim sourceDb As Database = New Database(False, True)
-        Try
-            sourceDb.ReadDwgFile(PutshDraw, FileShare.Read, True, String.Empty)
-        Catch ex As Autodesk.AutoCAD.Runtime.Exception
-            Return 0
-        End Try
+        Dim sourceDb As Database = FuncOpenTemplateDb(PutshDraw)
+        If sourceDb Is Nothing Then Return False
         If IsArray(ArrayNameObject) = True Then
             If ArrayNameObject.GetUpperBound(1) > 0 Then
                 Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
@@ -1609,7 +1369,6 @@ Public Class AcadFunction
                                             Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
                                             ObjColID.Add(IDTypeLine)
                                             Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                                            Dim db1 As Database = New Database(False, False)
                                             Dim destDb1 As Database = acDoc.Database
                                             Dim destDictId1 As ObjectId = destDb1.LinetypeTableId
                                             Dim iMap1 As IdMapping = New IdMapping()
@@ -1672,7 +1431,6 @@ Public Class AcadFunction
                 End Using
             End If
         End If
-        sourceDb.CloseInput(True)
         FuncCopyLineStylesDestDraw = True
     End Function
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
@@ -4089,6 +3847,110 @@ line3:
                 acTrans.AddNewlyCreatedDBObject(acSol3D, True)
                 acTrans.Commit()
                 FuncCreateCylindr3d = acSol3D
+            End Using
+        Catch ex As System.Exception
+        End Try
+    End Function
+
+    '=============================================================================================
+    'функция создает цилиндр (Точка вставки-верх или низ тела)
+    Public Shared Function CreateCylindr3dTop(ByVal height As Double, ByVal radiusTop As Double, ByVal radiusDown As Double, ByVal centrePoint As Point3d, ByVal boolTop As Boolean) As Solid3d
+        CreateCylindr3dTop = Nothing
+        Dim acDoc As Document = Application.DocumentManager.MdiActiveDocument
+        Dim acCurDb As Database = acDoc.Database
+        Try
+            Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
+                Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
+                Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
+                Dim acSol3D As Solid3d = New Solid3d()
+                acSol3D.SetDatabaseDefaults()
+                acSol3D.RecordHistory = True
+                acSol3D.CreateFrustum(height, radiusDown, radiusDown, radiusTop)
+                'CreateFrustum создает тело с центром в начале координат (от -height/2 до +height/2)
+                'точка вставки тела
+                Dim pointBase As Point3d
+                If boolTop = True Then
+                    'верх-центр тела помещаем в точку вставки, тело выдавливается вниз
+                    pointBase = New Point3d(centrePoint.X, centrePoint.Y, centrePoint.Z - height / 2.0)
+                Else
+                    'низ-центр тела помещаем в точку вставки, тело выдавливается вверх
+                    pointBase = New Point3d(centrePoint.X, centrePoint.Y, centrePoint.Z + height / 2.0)
+                End If
+                acSol3D.TransformBy(Autodesk.AutoCAD.Geometry.Matrix3d.Displacement(pointBase - Point3d.Origin))
+                acBlkTblRec.AppendEntity(acSol3D)
+                acTrans.AddNewlyCreatedDBObject(acSol3D, True)
+                acTrans.Commit()
+                CreateCylindr3dTop = acSol3D
+            End Using
+        Catch ex As System.Exception
+        End Try
+    End Function
+
+    '=============================================================================================
+    'функция создает полую вертикальную трубу круглую или квадратную (Точка вставки-верх или низ тела)
+    'если lenght = width - труба круглая, иначе квадратная
+    Public Shared Function CreateBoxed3d(ByVal height As Double, ByVal lenght As Double, ByVal width As Double, ByVal thickness As Double, ByVal insertPoint As Point3d, ByVal boolTop As Boolean) As Solid3d
+        CreateBoxed3d = Nothing
+        Dim acDoc As Document = Application.DocumentManager.MdiActiveDocument
+        Dim acCurDb As Database = acDoc.Database
+        Try
+            Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
+                Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
+                Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
+                'наружное тело
+                Dim acSolOut As Solid3d = New Solid3d()
+                acSolOut.SetDatabaseDefaults()
+                acSolOut.RecordHistory = True
+                'внутреннее тело
+                Dim acSolIn As Solid3d = New Solid3d()
+                acSolIn.SetDatabaseDefaults()
+                acSolIn.RecordHistory = True
+                If lenght = 0 Or width = 0 Then
+                    'круглая труба
+                    Dim radiusOut As Double = lenght / 2.0
+                    Dim radiusIn As Double = radiusOut - thickness
+                    If radiusIn <= 0.0 Then Exit Try
+                    'внутренняя полость длиннее наружной, чтобы стенки были насквозь
+                    acSolOut.CreateFrustum(height, radiusOut, radiusOut, radiusOut)
+                    acSolIn.CreateFrustum(height, radiusIn, radiusIn, radiusIn)
+                    acSolIn.TransformBy(Autodesk.AutoCAD.Geometry.Matrix3d.Displacement(New Vector3d(0.0, 0.0, 0.0)))
+                Else
+                    'квадратная труба
+                    If lenght - thickness <= 0.0 OrElse width - thickness <= 0.0 Then Exit Try
+                    'CreateBox создает тело с центром в начале координат
+                    acSolOut.CreateBox(lenght, width, height)
+                    acSolIn.CreateBox(lenght - thickness, width - thickness, height)
+                End If
+                'добавляем оба тела в пространство модели и в транзакцию
+                '(иначе BooleanOperation в Civil 3D падает с ошибкой eWasOpenForWrite)
+                acBlkTblRec.AppendEntity(acSolOut)
+                acTrans.AddNewlyCreatedDBObject(acSolOut, True)
+                acBlkTblRec.AppendEntity(acSolIn)
+                acTrans.AddNewlyCreatedDBObject(acSolIn, True)
+                'вычитаем полость
+                acSolOut.BooleanOperation(Autodesk.AutoCAD.DatabaseServices.BooleanOperationType.BoolSubtract, acSolIn)
+                'внутреннее тело после вычитания стираем
+                acSolIn.Erase()
+                'точка вставки тела
+                Dim pointBase As Point3d
+                If boolTop = True Then
+                    'верх-центр тела помещаем в точку вставки
+                    pointBase = New Point3d(insertPoint.X, insertPoint.Y, insertPoint.Z - height)
+                Else
+                    'низ-центр тела помещаем в точку вставки
+                    pointBase = insertPoint
+                End If
+                If lenght = width Then
+                    'CreateFrustum создает тело с центром в начале координат
+                    Dim pointCentrRound As Point3d = New Point3d(pointBase.X, pointBase.Y, pointBase.Z + height / 2.0)
+                    acSolOut.TransformBy(Autodesk.AutoCAD.Geometry.Matrix3d.Displacement(pointCentrRound - Point3d.Origin))
+                Else
+                    'для короба центр тела лежит на половине высоты
+                    Dim pointCentr As Point3d = New Point3d(pointBase.X, pointBase.Y, pointBase.Z + height / 2.0)
+                    acSolOut.TransformBy(Autodesk.AutoCAD.Geometry.Matrix3d.Displacement(pointCentr - Point3d.Origin))
+                End If
+                acTrans.Commit()
+                CreateBoxed3d = acSolOut
             End Using
         Catch ex As System.Exception
         End Try

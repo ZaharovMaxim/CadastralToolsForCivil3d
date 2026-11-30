@@ -77,9 +77,6 @@ Public Class FuncFiles
         Return ""
     End Function
 
-
-
-
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'вывод всех каталогов для поска файлов поддержки
     Public Shared Function FuncGetSupportFolderPath(ByRef strPathFolders As String()) As Boolean

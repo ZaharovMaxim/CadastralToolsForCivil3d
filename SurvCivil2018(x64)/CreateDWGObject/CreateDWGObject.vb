@@ -104,7 +104,7 @@ Public Class CreateDWGObject
             Return ringPolyline
         End If
     End Function
-
+    'рерактирование полилинии из полигона
     Public Function UpdatePolylineFromPolygon(ByVal polygon As NetTopologySuite.Geometries.Polygon) As Boolean
         If IsNothing(DBDrawing) = True Then Return False
         If IsNothing(polygon) = True Then Return False
@@ -244,8 +244,6 @@ Public Class CreateDWGObject
         Return True
     End Function
 
-
-
     '==================================================================================================
     'создание полилинии из линии
     Public Function createPolylineByLineString(ByVal polygon As NetTopologySuite.Geometries.LineString, Optional ByRef polyline As Polyline = Nothing) As Polyline
@@ -281,6 +279,37 @@ Public Class CreateDWGObject
             Return polyline
         End If
     End Function
+    ''' <summary>
+    ''' Создаёт смещённые копии полилинии с заданной высотой (Elevation).
+    ''' </summary>
+    ''' <param name="sourcePoly">Исходная полилиния (Lightweight Polyline).</param>
+    ''' <param name="offsetDistance">Величина смещения. Знак определяет сторону смещения.</param>
+    ''' <param name="elevation">Целевая высота (Elevation) для новых полилиний.</param>
+    ''' <returns>Список новых полилиний. Может быть пустым, если смещение не удалось.</returns>
+    Public Function CreateOffsetPolylinesWithElevation(sourcePoly As Polyline, offsetDistance As Double, elevation As Double) As List(Of Polyline)
+        Dim result As New List(Of Polyline)()
+        If Math.Abs(offsetDistance) < 0.001 Then
+            ' Offset = 0: просто клонируем исходную полилинию
+            Dim clonedPoly As Polyline = DirectCast(sourcePoly.Clone(), Polyline)
+            clonedPoly.Elevation = elevation
+            result.Add(clonedPoly)
+        Else
+            ' Offset != 0: используем GetOffsetCurves
+            Dim offsetCurves As DBObjectCollection = sourcePoly.GetOffsetCurves(offsetDistance)
+            For Each obj As DBObject In offsetCurves
+                Dim offsetPoly As Polyline = TryCast(obj, Polyline)
+                If offsetPoly IsNot Nothing Then
+                    offsetPoly.Elevation = elevation
+                    result.Add(offsetPoly)
+                Else
+                    obj.Dispose()
+                End If
+            Next
+        End If
+        Return result
+    End Function
+    '==================================================================================================
+    'МУЛЬТИВЫНОСКА       
     '==================================================================================================
     'функция вставляет мультивыноску в чертеж (точка вставки, текст, смещениеX, смещениеY,) новая версия
     Public Function createLeader(ByVal firstVertex As Point3d, ByVal contextText As String, Optional lastVertex As Point3d = Nothing, Optional ByVal idStyleMLeader As ObjectId = Nothing, Optional ByVal NameLayer As String = "0", Optional ByVal M As Double = 1, Optional ByVal StyleTextID As ObjectId = Nothing, Optional ByVal IndexColorText As Double = -1, Optional ByVal Background As Boolean = True) As MLeader
@@ -354,12 +383,12 @@ Public Class CreateDWGObject
             End Try
         End If
     End Function
+
     '==================================================================================================
-    '-===================================================================================
+    'БЛОКИ
+    '==================================================================================================
     'вставка в Чертеж блока с атрибутами точки
-    Public Shared Function CreateBlock(ByVal insertPosition As Point3d,
-                                   ByVal styleBlock As CadastralBlockStyle,
-                                   ByVal listAttributes As List(Of AttributeCadastralBlock)) As BlockReference
+    Public Shared Function CreateBlock(ByVal insertPosition As Point3d, ByVal styleBlock As CadastralBlockStyle, ByVal listAttributes As List(Of AttributeCadastralBlock)) As BlockReference
 
         If styleBlock Is Nothing Then Return Nothing
 
@@ -455,5 +484,38 @@ Public Class CreateDWGObject
                 Return Nothing
             End Try
         End Using
+    End Function
+
+    '====================================================================================================
+    '3d моделирование
+    '====================================================================================================
+    ''' <summary>
+    ''' Создаёт Solid3d путём вытягивания круглого профиля вдоль заданной полилинии.
+    ''' </summary>
+    ''' <param name="pathPolyline">Траектория (исходная полилиния).</param>
+    ''' <param name="radius">Радиус сечения.</param>
+    ''' <returns>Новый Solid3d, ещё не добавленный в чертёж.</returns>
+    Public Function CreateSweptSolidAlongPolyline(pathPolyline As Polyline, radius As Double) As Solid3d
+        ' 1. Создаём круглый профиль в начале траектории.
+        ' Точка центра — первая вершина полилинии.
+        Dim sweptSolid As Solid3d = Nothing
+        Try
+            Dim startPoint As Point3d = pathPolyline.StartPoint
+            Dim profileCircle As New Circle(startPoint, Vector3d.ZAxis, radius)
+            ' 2. Настраиваем опции вытягивания.
+            Dim optBuilder As New SweepOptionsBuilder()
+            ' Обязательно: выравнивать профиль по пути, иначе результат будет непредсказуемым.
+            optBuilder.Align = SweepOptionsAlignOption.AlignSweepEntityToPath
+            Dim sweepOpts As SweepOptions = optBuilder.ToSweepOptions()
+            ' 3. Создаём Solid3d.
+            sweptSolid = New Solid3d()
+            sweptSolid.CreateSweptSolid(profileCircle, pathPolyline, sweepOpts)
+            ' Профиль больше не нужен — освобождаем память.
+            profileCircle.Dispose()
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+            sweptSolid = Nothing
+        End Try
+
+        Return sweptSolid
     End Function
 End Class

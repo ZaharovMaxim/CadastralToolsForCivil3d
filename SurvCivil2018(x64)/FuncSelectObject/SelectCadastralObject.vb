@@ -733,6 +733,38 @@ Public Class SelectCadastralObject
     'точечные объекты
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'функция возвращает блоки из чертежа по имени и видимости слоя
+    Public Shared Function GetAllBlockName() As List(Of String)
+        Dim result As New List(Of String)
+
+        Dim doc As Document = Application.DocumentManager.MdiActiveDocument
+        If doc Is Nothing Then Return result
+
+        Dim ed As Editor = doc.Editor
+        Dim db As Database = doc.Database
+
+        ' Фильтр по типу объекта и имени блока (имя слоя в фильтр не заложить — проверяем вручную)
+        Dim filter As New SelectionFilter(New TypedValue() {
+            New TypedValue(CInt(DxfCode.Start), "INSERT")
+        })
+
+        Dim selRes As PromptSelectionResult = ed.SelectAll(filter)
+        If selRes.Status <> PromptStatus.OK Then Return result
+
+        Using tr As Transaction = db.TransactionManager.StartTransaction()
+            For Each id As ObjectId In selRes.Value.GetObjectIds()
+                Dim br As BlockReference = TryCast(tr.GetObject(id, OpenMode.ForRead), BlockReference)
+                If br Is Nothing Then Continue For
+                result.Add(br.Name)
+            Next
+
+            tr.Commit()
+        End Using
+
+        Return result
+    End Function
+
+
+    'функция возвращает блоки из чертежа по имени и видимости слоя
     Public Shared Function GetBlockReferencesOnVisibleLayers(ByVal blockName As String) As List(Of BlockReference)
         Dim result As New List(Of BlockReference)()
 
@@ -885,6 +917,64 @@ Public Class SelectCadastralObject
         End Using
         Return result
     End Function
+
+    '===================================================================================================================
+    'работа с точками фильтрация точек чертежа
+    Public Shared Function getBlockReferenceByName(ByRef db As Database, ByVal blockName As String) As Dictionary(Of String, NetTopologySuite.Geometries.Point)
+        Dim result As New Dictionary(Of String, NetTopologySuite.Geometries.Point)
+        Dim doc As Document = Application.DocumentManager.GetDocument(db)
+        If doc Is Nothing Then Return result
+        Dim ed As Editor = doc.Editor
+        ' Фильтр по типу объекта и имени блока (имя слоя в фильтр не заложить — проверяем вручную)
+        Dim filter As SelectionFilter = Nothing
+        If blockName.Trim.Length > 0 Then
+            filter = New SelectionFilter(New TypedValue() {
+                        New TypedValue(CInt(DxfCode.Start), "INSERT"),
+                        New TypedValue(CInt(DxfCode.BlockName), blockName)
+                    })
+        Else
+            filter = New SelectionFilter(New TypedValue() {
+                        New TypedValue(CInt(DxfCode.Start), "INSERT")
+                    })
+        End If
+
+        Dim selRes As PromptSelectionResult = ed.SelectAll(filter)
+        If selRes.Status <> PromptStatus.OK Then Return result
+        Using tr As Transaction = db.TransactionManager.StartTransaction()
+            ' Кэш состояний слоёв, чтобы не открывать один и тот же слой многократно
+            Dim layerVisible As New Dictionary(Of ObjectId, Boolean)()
+
+            For Each id As ObjectId In selRes.Value.GetObjectIds()
+                Dim br As BlockReference = TryCast(tr.GetObject(id, OpenMode.ForRead), BlockReference)
+                If br Is Nothing Then Continue For
+
+                Dim layerId As ObjectId = br.LayerId
+                Dim isVisible As Boolean
+
+                If Not layerVisible.TryGetValue(layerId, isVisible) Then
+                    Dim ltr As LayerTableRecord =
+                        TryCast(tr.GetObject(layerId, OpenMode.ForRead), LayerTableRecord)
+                    isVisible = (ltr IsNot Nothing) AndAlso (Not ltr.IsOff) AndAlso (Not ltr.IsFrozen)
+                    layerVisible(layerId) = isVisible
+                End If
+
+                If isVisible Then
+                    Dim dataPoint As StructureElement = Nothing
+                    Dim boolReadData As Boolean = FuncXRecords.getXRecords(br, dataPoint)
+                    If IsNothing(dataPoint) = False Then
+                        Dim userPoint As NetTopologySuite.Geometries.Point = New Geometries.Point(br.Position.X, br.Position.Y)
+                        Dim dictAttrib As Dictionary(Of String, String) = AttributeCadastralBlock.readArrtibutes(db, br)
+                        dictAttrib.Add("IDRNG", dataPoint.IdStructure)
+                        userPoint.UserData = dictAttrib
+                        result.Add(br.Handle.ToString, userPoint)
+                    End If
+                End If
+            Next
+            tr.Commit()
+        End Using
+        Return result
+    End Function
+
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'выноски
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\

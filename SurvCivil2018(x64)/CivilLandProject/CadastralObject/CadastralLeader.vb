@@ -94,9 +94,9 @@ Public Class CadastralLeader
                     styleMleader.TemplateXML = templateXML
                     Dim idStyleMleader As ObjectId = CadastralLeaderStyle.getStyleId(db, nameStyleMLeader)
                     If IsNothing(idStyleMleader) = True Then
-                        Dim boolCopyStyles As Boolean = styleMleader.copyStyle(templateDWG, nameStyleMLeader, False)
+                        Dim boolCopyStyles As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(templateDWG, nameStyleMLeader, False)
                     ElseIf idStyleMleader.IsNull = True Then
-                        Dim boolCopyStyles As Boolean = styleMleader.copyStyle(templateDWG, nameStyleMLeader, False)
+                        Dim boolCopyStyles As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(templateDWG, nameStyleMLeader, False)
                     End If
                     idStyleMleader = CadastralLeaderStyle.getStyleId(db, nameStyleMLeader)
                     If IsNothing(idStyleMleader) = True Then

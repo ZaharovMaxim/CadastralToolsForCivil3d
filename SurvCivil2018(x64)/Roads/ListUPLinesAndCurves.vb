@@ -200,7 +200,7 @@ Public Class ListUPLinesAndCurves
                                     Dim NameMleaderStyleCoord As String = ArrayPropertiesMleaderCoord(1, i)
                                     If IsNothing(NameMleaderStyleCoord) = False Then
                                         If NameMleaderStyleCoord.Trim.Length > 0 Then
-                                            Dim boolCopyMleaderStyle As Boolean = AcadFunction.FuncCreateMLeaderStyleDestDraw(PatchTemplateDWG, NameMleaderStyleCoord)
+                                            Dim boolCopyMleaderStyle As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(PatchTemplateDWG, NameMleaderStyleCoord)
                                             For Each item As DBDictionaryEntry In mlstyles
                                                 If NameMleaderStyleCoord Like item.Key Then
                                                     IDMLeaderStyleCoord = item.Value
@@ -213,7 +213,7 @@ Public Class ListUPLinesAndCurves
                                     Dim NameLayerTemp As String = ArrayPropertiesMleaderCoord(1, i)
                                     If IsNothing(NameLayerTemp) = False Then
                                         If NameLayerTemp.Trim.Length > 0 Then
-                                            Dim boolCopyLayer As Boolean = AcadFunction.FuncCreateLayerDestDraw(PatchTemplateDWG, NameLayerTemp)
+                                            Dim boolCopyLayer As Boolean = StyleCadastralObject.copyLayerDestDraw(PatchTemplateDWG, NameLayerTemp)
                                             If acLyrTbl.Has(NameLayerTemp) = True Then
                                                 LayerMLeaderCoord = NameLayerTemp
                                                 Exit For
@@ -232,7 +232,7 @@ Public Class ListUPLinesAndCurves
                                     Dim NameMleaderStyleVU As String = ArrayPropertiesMleaderVU(1, i)
                                     If IsNothing(NameMleaderStyleVU) = False Then
                                         If NameMleaderStyleVU.Trim.Length > 0 Then
-                                            Dim boolCopyMleaderStyle As Boolean = AcadFunction.FuncCreateMLeaderStyleDestDraw(PatchTemplateDWG, NameMleaderStyleVU)
+                                            Dim boolCopyMleaderStyle As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(PatchTemplateDWG, NameMleaderStyleVU)
                                             For Each item As DBDictionaryEntry In mlstyles
                                                 If NameMleaderStyleVU Like item.Key Then
                                                     IDMLeaderStyleVU = item.Value
@@ -246,7 +246,7 @@ Public Class ListUPLinesAndCurves
                                     Dim NameLayerTemp As String = ArrayPropertiesMleaderVU(1, i)
                                     If IsNothing(NameLayerTemp) = False Then
                                         If NameLayerTemp.Trim.Length > 0 Then
-                                            Dim boolCopyLayer As Boolean = AcadFunction.FuncCreateLayerDestDraw(PatchTemplateDWG, NameLayerTemp)
+                                            Dim boolCopyLayer As Boolean = StyleCadastralObject.copyLayerDestDraw(PatchTemplateDWG, NameLayerTemp)
                                             If acLyrTbl.Has(NameLayerTemp) = True Then
                                                 LayerMLeaderVU = NameLayerTemp
                                                 Exit For
@@ -265,7 +265,7 @@ Public Class ListUPLinesAndCurves
                                     Dim NameMleaderStyleCurve As String = ArrayPropertiesMleaderCurve(1, i)
                                     If IsNothing(NameMleaderStyleCurve) = False Then
                                         If NameMleaderStyleCurve.Trim.Length > 0 Then
-                                            Dim boolCopyMleaderStyle As Boolean = AcadFunction.FuncCreateMLeaderStyleDestDraw(PatchTemplateDWG, NameMleaderStyleCurve)
+                                            Dim boolCopyMleaderStyle As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(PatchTemplateDWG, NameMleaderStyleCurve)
                                             For Each item As DBDictionaryEntry In mlstyles
                                                 If NameMleaderStyleCurve Like item.Key Then
                                                     IDMLeaderStyleCurve = item.Value
@@ -278,7 +278,7 @@ Public Class ListUPLinesAndCurves
                                     Dim NameLayerTemp As String = ArrayPropertiesMleaderCurve(1, i)
                                     If IsNothing(NameLayerTemp) = False Then
                                         If NameLayerTemp.Trim.Length > 0 Then
-                                            Dim boolCopyLayer As Boolean = AcadFunction.FuncCreateLayerDestDraw(PatchTemplateDWG, NameLayerTemp)
+                                            Dim boolCopyLayer As Boolean = StyleCadastralObject.copyLayerDestDraw(PatchTemplateDWG, NameLayerTemp)
                                             If acLyrTbl.Has(NameLayerTemp) = True Then
                                                 LayerMLeaderCurve = NameLayerTemp
                                                 Exit For
@@ -311,7 +311,7 @@ Public Class ListUPLinesAndCurves
                                     Dim NameLayerTemp As String = ArrayPropertiesDim(1, i)
                                     If IsNothing(NameLayerTemp) = False Then
                                         If NameLayerTemp.Trim.Length > 0 Then
-                                            Dim boolCopyLayer As Boolean = AcadFunction.FuncCreateLayerDestDraw(PatchTemplateDWG, NameLayerTemp)
+                                            Dim boolCopyLayer As Boolean = StyleCadastralObject.copyLayerDestDraw(PatchTemplateDWG, NameLayerTemp)
                                             If acLyrTbl.Has(NameLayerTemp) = True Then
                                                 LayerDim = NameLayerTemp
                                                 Exit For
@@ -337,7 +337,7 @@ Public Class ListUPLinesAndCurves
                                             Dim NameBlk As String = ArrayPropBlkUPK(1, i)
                                             If IsNothing(NameBlk) = False Then
                                                 If NameBlk.Trim.Length > 0 Then
-                                                    Dim boolInsRefBlk As Boolean = AcadFunction.FuncCopyBlockDestDraw(PatchTemplateDWG, NameBlk)
+                                                    Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PatchTemplateDWG, NameBlk)
                                                     NameBlkVUP = NameBlk
                                                     Exit For
                                                 End If
@@ -354,7 +354,7 @@ Public Class ListUPLinesAndCurves
                                             Dim NameBlk As String = ArrayPropBlkPK(1, i)
                                             If IsNothing(NameBlk) = False Then
                                                 If NameBlk.Trim.Length > 0 Then
-                                                    Dim boolInsRefBlk As Boolean = AcadFunction.FuncCopyBlockDestDraw(PatchTemplateDWG, NameBlk)
+                                                    Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PatchTemplateDWG, NameBlk)
                                                     NameBlkPK = NameBlk
                                                     Exit For
                                                 End If
@@ -371,7 +371,7 @@ Public Class ListUPLinesAndCurves
                                             Dim NameBlk As String = ArrayPropBlkKM(1, i)
                                             If IsNothing(NameBlk) = False Then
                                                 If NameBlk.Trim.Length > 0 Then
-                                                    Dim boolInsRefBlk As Boolean = AcadFunction.FuncCopyBlockDestDraw(PatchTemplateDWG, NameBlk)
+                                                    Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PatchTemplateDWG, NameBlk)
                                                     NameBlkKM = NameBlk
                                                     Exit For
                                                 End If
@@ -389,7 +389,7 @@ Public Class ListUPLinesAndCurves
                                                 Dim NameBlk As String = ArrayPropBlkRPK(1, i)
                                                 If IsNothing(NameBlk) = False Then
                                                     If NameBlk.Trim.Length > 0 Then
-                                                        Dim boolInsRefBlkPK As Boolean = AcadFunction.FuncCopyBlockDestDraw(PatchTemplateDWG, NameBlk)
+                                                        Dim boolInsRefBlkPK As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PatchTemplateDWG, NameBlk)
                                                         NameBlkRubPK = NameBlk
                                                         Exit For
                                                     End If
@@ -398,7 +398,7 @@ Public Class ListUPLinesAndCurves
                                                 Dim NameLayerTemp As String = ArrayPropLinTH(1, i)
                                                 If IsNothing(NameLayerTemp) = False Then
                                                     If NameLayerTemp.Trim.Length > 0 Then
-                                                        Dim boolCopyLayer As Boolean = AcadFunction.FuncCreateLayerDestDraw(PatchTemplateDWG, NameLayerTemp)
+                                                        Dim boolCopyLayer As Boolean = StyleCadastralObject.copyLayerDestDraw(PatchTemplateDWG, NameLayerTemp)
                                                         If acLyrTbl.Has(NameLayerTemp) = True Then
                                                             Exit For
                                                         End If
@@ -417,7 +417,7 @@ Public Class ListUPLinesAndCurves
                                             Dim NameLine As String = ArrayPropLinTH(1, i)
                                             If IsNothing(NameLine) = False Then
                                                 If NameLine.Trim.Length > 0 Then
-                                                    Dim boolTypeLine As Boolean = AcadFunction.FuncCreateTypeLineDestDraw(PatchTemplateDWG, NameLine)
+                                                    Dim boolTypeLine As Boolean = StyleCadastralObject.copyTypeLineDestDraw(PatchTemplateDWG, NameLine)
                                                     NametypeLineTH = NameLine
                                                     Exit For
                                                 End If
@@ -426,7 +426,7 @@ Public Class ListUPLinesAndCurves
                                             Dim NameLayerTemp As String = ArrayPropLinTH(1, i)
                                             If IsNothing(NameLayerTemp) = False Then
                                                 If NameLayerTemp.Trim.Length > 0 Then
-                                                    Dim boolCopyLayer As Boolean = AcadFunction.FuncCreateLayerDestDraw(PatchTemplateDWG, NameLayerTemp)
+                                                    Dim boolCopyLayer As Boolean = StyleCadastralObject.copyLayerDestDraw(PatchTemplateDWG, NameLayerTemp)
                                                     If acLyrTbl.Has(NameLayerTemp) = True Then
                                                         Exit For
                                                     End If
@@ -444,7 +444,7 @@ Public Class ListUPLinesAndCurves
                                             Dim NameLine As String = ArrayPropLinPTH(1, i)
                                             If IsNothing(NameLine) = False Then
                                                 If NameLine.Trim.Length > 0 Then
-                                                    Dim boolTypeLine As Boolean = AcadFunction.FuncCreateTypeLineDestDraw(PatchTemplateDWG, NameLine)
+                                                    Dim boolTypeLine As Boolean = StyleCadastralObject.copyTypeLineDestDraw(PatchTemplateDWG, NameLine)
                                                     NametypeLineRazm = NameLine
                                                     Exit For
                                                 End If
@@ -3335,7 +3335,7 @@ Line3d:
                                                         If acLyrTbl.Has(NameLayer) = True Then
                                                             tb.Layer = NameLayer
                                                         Else
-                                                            Dim boolCopyLayer As Boolean = AcadFunction.FuncCreateLayerDestDraw(PatchTemplateDWG, NameLayer)
+                                                            Dim boolCopyLayer As Boolean = StyleCadastralObject.copyLayerDestDraw(PatchTemplateDWG, NameLayer)
                                                             If acLyrTbl.Has(NameLayer) = True Then
                                                                 tb.Layer = NameLayer
                                                             End If
@@ -3361,7 +3361,7 @@ Line3d:
                                                             If acLineTypTbl.Has(NameTypeLine) = True Then
                                                                 tb.Linetype = NameTypeLine
                                                             Else
-                                                                Dim boolTypeLine As Boolean = AcadFunction.FuncCreateTypeLineDestDraw(PatchTemplateDWG, NameTypeLine)
+                                                                Dim boolTypeLine As Boolean = StyleCadastralObject.copyTypeLineDestDraw(PatchTemplateDWG, NameTypeLine)
                                                                 If acLineTypTbl.Has(NameTypeLine) = True Then
                                                                     tb.Linetype = NameTypeLine
                                                                 End If
@@ -3816,7 +3816,7 @@ Line3d:
                                                         If acLyrTbl.Has(NameLayer) = True Then
                                                             tb.Layer = NameLayer
                                                         Else
-                                                            Dim boolCopyLayer As Boolean = AcadFunction.FuncCreateLayerDestDraw(PatchTemplateDWG, NameLayer)
+                                                            Dim boolCopyLayer As Boolean = StyleCadastralObject.copyLayerDestDraw(PatchTemplateDWG, NameLayer)
                                                             If acLyrTbl.Has(NameLayer) = True Then
                                                                 tb.Layer = NameLayer
                                                             End If
@@ -3842,7 +3842,7 @@ Line3d:
                                                             If acLineTypTbl.Has(NameTypeLine) = True Then
                                                                 tb.Linetype = NameTypeLine
                                                             Else
-                                                                Dim boolTypeLine As Boolean = AcadFunction.FuncCreateTypeLineDestDraw(PatchTemplateDWG, NameTypeLine)
+                                                                Dim boolTypeLine As Boolean = StyleCadastralObject.copyTypeLineDestDraw(PatchTemplateDWG, NameTypeLine)
                                                                 If acLineTypTbl.Has(NameTypeLine) = True Then
                                                                     tb.Linetype = NameTypeLine
                                                                 End If

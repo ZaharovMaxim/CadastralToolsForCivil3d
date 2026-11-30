@@ -1,4 +1,4 @@
-﻿Imports Autodesk.AutoCAD.DatabaseServices
+Imports Autodesk.AutoCAD.DatabaseServices
 Imports Autodesk.AutoCAD.EditorInput
 Imports Autodesk.AutoCAD.ApplicationServices
 Imports System.Xml
@@ -241,6 +241,105 @@ Public Class FuncXRecords
             End Using
         Catch ex As System.Exception
             System.Diagnostics.Trace.WriteLine("[writeXRecords] " & ex.ToString())
+            Return False
+        End Try
+    End Function
+
+    'перегрузка: запись XRecords во ВНЕШНЕЙ транзакции (без своей транзакции — для пакетных операций)
+    Public Shared Function setXRecords(
+        ByRef entityObject As Entity,
+        ByRef dataRecords As StructureElement,
+        ByVal tr As Transaction,
+        Optional ByVal tableXRecords As CadastralTools.StructureElement.tableXRecords = CadastralTools.StructureElement.tableXRecords.PROJECT_STRUCTURES) As Boolean
+
+        If entityObject Is Nothing OrElse dataRecords Is Nothing Then Return False
+        If tr Is Nothing Then Return False
+
+        PerfReport.Sw.Reset()
+        PerfReport.Sw.Start()
+
+        Dim nameTableXRecord As String = tableXRecords.ToString()
+        If String.IsNullOrEmpty(nameTableXRecord) Then Return False
+
+        '--- Подготовка JSON: убираем ListCoord, если это валидный JSON ---
+        Dim jsonString As String = dataRecords.KeyParameter
+        Try
+            If Not String.IsNullOrEmpty(jsonString) AndAlso CadastralTools.JsonValidator.IsValidJson(jsonString) Then
+                Dim jsonObject As JObject = JObject.Parse(jsonString)
+                If jsonObject("ListCoord") IsNot Nothing Then
+                    jsonObject.Remove("ListCoord")
+                    jsonString = jsonObject.ToString()
+                End If
+            End If
+        Catch ex As Exception
+        End Try
+
+        '--- Готовим пары ключ/значение ---
+        Dim pairs As New List(Of KeyValuePair(Of String, String)) From {
+        New KeyValuePair(Of String, String)("Label", If(dataRecords.Label, "")),
+        New KeyValuePair(Of String, String)("ClassObject", If(dataRecords.NameClassObject.ToString(), "")),
+        New KeyValuePair(Of String, String)("TypeGeometry", If(dataRecords.TypeGeometry.ToString(), "")),
+        New KeyValuePair(Of String, String)("NameTypeObject", If(dataRecords.NameTypeObject.ToString(), "")),
+        New KeyValuePair(Of String, String)("TableObject", If(dataRecords.TableObject, "")),
+        New KeyValuePair(Of String, String)("Description", If(dataRecords.Description, "")),
+        New KeyValuePair(Of String, String)("KeyParameter", If(jsonString, "")),
+        New KeyValuePair(Of String, String)("tablePS", If(dataRecords.TablePS, "")),
+        New KeyValuePair(Of String, String)("IdStructure", If(dataRecords.IdStructure, "")),
+        New KeyValuePair(Of String, String)("IdElement", If(dataRecords.IdElement, "")),
+        New KeyValuePair(Of String, String)("Note", If(dataRecords.Note, "")),
+        New KeyValuePair(Of String, String)("IdObject", entityObject.Handle.ToString())
+    }
+
+        Try
+            ' Открываем сущность на запись во внешней транзакции
+            Dim entity As Entity = TryCast(tr.GetObject(entityObject.ObjectId, OpenMode.ForWrite), Entity)
+            If entity Is Nothing Then Return False
+
+            '--- Создаём/получаем ExtensionDictionary ---
+            Dim extId As ObjectId = entity.ExtensionDictionary
+            Dim userDict As DBDictionary = Nothing
+
+            If extId.IsNull Then
+                entity.CreateExtensionDictionary()
+                extId = entity.ExtensionDictionary
+                If extId.IsNull Then Return False
+            End If
+
+            userDict = TryCast(tr.GetObject(extId, OpenMode.ForWrite), DBDictionary)
+            If userDict Is Nothing Then Return False
+
+            '--- Формируем ResultBuffer ---
+            Dim rb As ResultBuffer = New ResultBuffer()
+            For Each kvp As KeyValuePair(Of String, String) In pairs
+                If String.IsNullOrEmpty(kvp.Key) Then Continue For
+                Dim val As String = If(kvp.Value, "")
+                rb.Add(New TypedValue(DxfCode.ExtendedDataAsciiString, kvp.Key.Trim() & "=" & val))
+            Next
+
+            '--- Пишем Xrecord: обновляем существующий или создаём новый ---
+            If userDict.Contains(nameTableXRecord) Then
+                Dim xRecId As ObjectId = userDict.GetAt(nameTableXRecord)
+                If Not xRecId.IsNull Then
+                    Dim xRec As Xrecord = TryCast(tr.GetObject(xRecId, OpenMode.ForWrite), Xrecord)
+                    If xRec IsNot Nothing Then
+                        Dim oldData As ResultBuffer = xRec.Data
+                        xRec.Data = rb
+                        If oldData IsNot Nothing Then oldData.Dispose()
+                        Return True
+                    End If
+                End If
+            End If
+
+            ' Нет существующего — создаём новый
+            Dim newRec As New Xrecord()
+            newRec.Data = rb
+            userDict.SetAt(nameTableXRecord, newRec)
+            tr.AddNewlyCreatedDBObject(newRec, True)
+            PerfReport.Sw.Stop()
+            PerfReport.Add("xrecords", PerfReport.Sw.ElapsedTicks)
+            Return True
+        Catch ex As System.Exception
+            System.Diagnostics.Trace.WriteLine("[setXRecords] " & ex.ToString())
             Return False
         End Try
     End Function

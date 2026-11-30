@@ -1,4 +1,4 @@
-﻿Imports Autodesk.AutoCAD.Runtime
+Imports Autodesk.AutoCAD.Runtime
 Imports Autodesk.AutoCAD.DatabaseServices
 Imports Autodesk.AutoCAD.ApplicationServices
 Imports Autodesk.AutoCAD.EditorInput
@@ -718,7 +718,7 @@ Public Class RosreestrDataImport
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'кадастровый план территории (новая версия)
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    <CommandMethod("ImportRosreestrKPT")>
+    <CommandMethod("ImportRosreestrKPT3")>
     Public Sub RosreestrImportKPT2()
         Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
         Dim Db As Database = acDoc.Database
@@ -799,8 +799,13 @@ Public Class RosreestrDataImport
                 Dim cadastralNetSuit As CadastralTools.FuncNetTopologySuite = New CadastralTools.FuncNetTopologySuite
                 'библиотека стилей отображения
                 Dim dictonaryStyle As Dictionary(Of String, CadastralPolylineStyle) = New Dictionary(Of String, CadastralPolylineStyle)
-                Using tr As Transaction = db.TransactionManager.StartTransaction()
-                    Dim bt As BlockTable = tr.GetObject(db.BlockTableId, OpenMode.ForRead)
+                'кэш свойств классификатора по Label: при попадании в кэш стиля arrayProperties/tableZn/typeGeometryObject
+                'остались бы пустыми (TablePS="", TypeGeometry=none) — поэтому кэшируем и их
+                Dim dictonaryArrayProperties As Dictionary(Of String, String(,)) = New Dictionary(Of String, String(,))
+                Dim dictonaryTableZn As Dictionary(Of String, String) = New Dictionary(Of String, String)
+                Dim dictonaryTypeGeom As Dictionary(Of String, CadastralTools.StructureElement.typeGeometryObject) = New Dictionary(Of String, CadastralTools.StructureElement.typeGeometryObject)
+                Using tr As Transaction = Db.TransactionManager.StartTransaction()
+                    Dim bt As BlockTable = tr.GetObject(Db.BlockTableId, OpenMode.ForRead)
                     Dim btr As BlockTableRecord = tr.GetObject(bt(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
                     '========================================================================================================================================
                     'копируем стили с файла-шаблона
@@ -837,16 +842,23 @@ Public Class RosreestrDataImport
                         End If
                     End If
                     'читаем земельные участки
+                    'прогресс-бар импорта
+                    Dim progressKPT As ProgressImportForm = New ProgressImportForm(files.Length, "Импорт КПТ")
+                    progressKPT.Show()
+                    PerfReport.Restart() 'замер: разбор файла (JSON + координаты + проверка дубликатов)
+                    Dim fileIndexKPT As Integer = 0
                     For Each file As String In files
+                        fileIndexKPT += 1
+                        progressKPT.StepProgress(fileIndexKPT, files.Length)
                         Try
                             Dim listDictionaryData As List(Of Dictionary(Of String, Object)) = CadastralTools.JsonValidator.CreateObjectsFromJsonFile(file)
                             If listDictionaryData.Count > 0 Then
                                 Dim dataCadastralObject As CadastralTools.StructureElement = New CadastralTools.StructureElement
                                 Dim dictLandProperties As Dictionary(Of String, String) = New Dictionary(Of String, String)
-                                dataCadastralObject.Label = "Земельный кадастр"
                                 Dim idStructure As String = ""
                                 Dim tableZn As String = ""
                                 Dim PSTable As String = ""
+                                Dim typeGeometryObject As CadastralTools.StructureElement.typeGeometryObject = typeGeometryObject.none
                                 'Dim typeZn As String = "Полилиния"
                                 Dim Label As String = ""
                                 Dim idName As Integer = 0
@@ -920,6 +932,8 @@ Public Class RosreestrDataImport
                                         End If
                                     End If
                                 Next
+                                PerfReport.Sw.Stop()
+                                PerfReport.Add("parse_file", PerfReport.Sw.ElapsedTicks)
                                 'преобразуйм в единую строку
                                 Dim keyParam As String = CadastralTools.JsonValidator.convertDictionaryToJson(dictLandProperties)
                                 '==========================================================================================================
@@ -939,50 +953,92 @@ Public Class RosreestrDataImport
                                         Continue For
                                     End If
                                 End If
+                                '=========================================================================================================================
+                                'назначаем стиль
+                                PerfReport.Restart() 'замер: стиль + семантика + таблица PropertySet
+                                Dim newStyle As CadastralPolylineStyle = New CadastralPolylineStyle
+                                newStyle.TemplateXML = templateXML
+                                newStyle.DBDrawing = Db
+                                Dim arrayProperties As String(,) = {}
+                                If dictonaryStyle.ContainsKey(Label) = False Then
+                                    Dim boolFindPropertyObject As Boolean = CadastralTools.TemplateXML.FuncReadPropertiesFirstObjectToXML(templateXML, categoryZn, Label, arrayProperties, tableZn, typeGeometryObject)
+                                    If arrayProperties.Length > 0 Then
+                                        newStyle.createLineStyle(arrayProperties)
+                                    Else
+                                        'элемент в классификаторе не найден, просто создаем для него отдельный слой
+                                        Dim idCreateLayer As ObjectId = newStyle.createLayer(Label)
+                                        If IsNothing(idCreateLayer) = False Then
+                                            If idCreateLayer.IsNull = False Then
+                                                newStyle.NameLayer = Label
+                                            Else
+                                                newStyle.NameLayer = "0"
+                                            End If
+                                        Else
+                                            newStyle.NameLayer = "0"
+                                        End If
+                                    End If
+                                    dictonaryStyle.Add(Label, newStyle)
+                                    dictonaryArrayProperties.Add(Label, arrayProperties)
+                                    dictonaryTableZn.Add(Label, tableZn)
+                                    dictonaryTypeGeom.Add(Label, typeGeometryObject)
+                                Else
+                                    arrayProperties = dictonaryArrayProperties.Item(Label)
+                                    tableZn = dictonaryTableZn.Item(Label)
+                                    typeGeometryObject = dictonaryTypeGeom.Item(Label)
+                                    newStyle = dictonaryStyle.Item(Label)
+                                End If
                                 'ФОРМИРУЕМ СЕМАНТИКУ
-                                dataCadastralObject.NameTypeObject = CadastralTools.StructureElement.GetEnumByValue(GetType(nameObject), idName)
-                                dataCadastralObject.Description = CadastralTools.StructureElement.GetEnumDescriptionByValue(GetType(nameObject), idName)
                                 dataCadastralObject.NameClassObject = CadastralTools.StructureElement.classObject.LAND_CADASTRAL
-                                dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon
+                                dataCadastralObject.NameTypeObject = CadastralTools.StructureElement.GetEnumByValue(GetType(nameObject), idName)
+                                dataCadastralObject.Description = Label
+                                dataCadastralObject.TableObject = tableZn
+                                Dim psTbl As String = CadastralTools.MathFunction.findValueToArray2d(arrayProperties, "PS")
+                                dataCadastralObject.TypeGeometry = typeGeometryObject
                                 dataCadastralObject.KeyParameter = keyParam
                                 dataCadastralObject.IdElement = Guid.NewGuid.ToString
-                                dataCadastralObject.TablePS = PSTable
-                                Select Case PSTable
-                                    Case "LAND_CADASTRAL_DIVISION"
-                                        tableZn = "ЕГРН-Кадастровое деление"
-                                        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon
-                                    Case "LAND_CADASTRAL_PARCEL"
-                                        tableZn = "ЕГРН-Кадастровые участки"
-                                        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon
-                                    Case "LAND_CADASTRAL_PART"
-                                        tableZn = "ЕГРН-Кадастровые участки"
-                                        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon
-                                    Case "LAND_CADASTRAL_BUILDING"
-                                        tableZn = "ЕГРН-Здания (строения)"
-                                        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon
-                                    Case "LAND_CADASTRAL_CONSTRUCTION"
-                                        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polyline
-                                        tableZn = "ЕГРН-Сооружения"
-                                    Case "LAND_CADASTRAL_UNFINISHED_CONSTRUCTION"
-                                        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polyline
-                                        tableZn = "ЕГРН-Объекты незавершенного строительства"
-                                    Case "LAND_CADASTRAL_ZONE"
-                                        tableZn = "ЕГРН-Территориальные зоны"
-                                        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon
-                                    Case "LAND_CADASTRAL_BOUNDARY"
-                                        tableZn = "ЕГРН-Границы территорий"
-                                        If dataCadastralObject.NameTypeObject = nameObject.WaterBoundary Then
-                                            dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polyline
-                                        Else
-                                            dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon
-                                        End If
-                                    Case "LAND_CADASTRAL_REDLINE"
-                                        tableZn = "ЕГРН-Границы территорий"
-                                        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polyline
-                                    Case "LAND_CADASTRAL_COASTLINE"
-                                        tableZn = "ЕГРН-Границы территорий"
-                                        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polyline
-                                End Select
+                                dataCadastralObject.TablePS = psTbl
+                                'Select Case PSTable
+                                '    Case "LAND_CADASTRAL_DIVISION"
+                                '        tableZn = "ЕГРН-Кадастровое деление"
+                                '        dataCadastralObject.TableObject = "ЕГРН-Кадастровое деление"
+                                '        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon
+                                '    Case "LAND_CADASTRAL_PARCEL"
+                                '        tableZn = "ЕГРН-Кадастровые участки"
+                                '        dataCadastralObject.TableObject = "ЕГРН-Кадастровые участки"
+                                '        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon
+                                '    Case "LAND_CADASTRAL_PART"
+                                '        tableZn = "ЕГРН-Кадастровые участки"
+                                '        dataCadastralObject.TableObject = "ЕГРН-Кадастровые участки"
+                                '        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon
+                                '    Case "LAND_CADASTRAL_BUILDING"
+                                '        tableZn = "ЕГРН-Здания (строения)"
+                                '        dataCadastralObject.TableObject = "ЕГРН-Здания (строения)"
+                                '        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon
+                                '    Case "LAND_CADASTRAL_CONSTRUCTION"
+                                '        tableZn = "ЕГРН-Сооружения"
+                                '        dataCadastralObject.TableObject = "ЕГРН-Сооружения"
+                                '        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polyline
+                                '    Case "LAND_CADASTRAL_UNFINISHED_CONSTRUCTION"
+                                '        tableZn = "ЕГРН-Объекты незавершенного строительства"
+                                '        dataCadastralObject.TableObject = "ЕГРН-Объекты незавершенного строительства"
+                                '        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polyline
+                                '    Case "LAND_CADASTRAL_ZONE"
+                                '        tableZn = "ЕГРН-Территориальные зоны"
+                                '        dataCadastralObject.TableObject = "ЕГРН-Территориальные зоны"
+                                '        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon
+                                '    Case "LAND_CADASTRAL_BOUNDARY"
+                                '        tableZn = "ЕГРН-Границы территорий"
+                                '        dataCadastralObject.TableObject = "ЕГРН-Границы территорий"
+                                '        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon
+                                '    Case "LAND_CADASTRAL_REDLINE"
+                                '        tableZn = "ЕГРН-Границы территорий"
+                                '        dataCadastralObject.TableObject = "ЕГРН-Границы территорий"
+                                '        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polyline
+                                '    Case "LAND_CADASTRAL_COASTLINE"
+                                '        tableZn = "ЕГРН-Границы территорий"
+                                '        dataCadastralObject.TableObject = "ЕГРН-Границы территорий"
+                                '        dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polyline
+                                'End Select
                                 '======================================================================================================================
                                 Dim IDPSTable As ObjectId = FuncPropertySet.FuncReturnIDDictSetProperties(dataCadastralObject.TablePS)
                                 Dim createPs As Boolean = False
@@ -1001,32 +1057,22 @@ Public Class RosreestrDataImport
                                         IDPSTable = FuncPropertySet.FuncCreatedSetProperties(dataCadastralObject.TablePS, arrayPropertiesPS)
                                     End If
                                 End If
-                                '=========================================================================================================================
-                                'назначаем стиль
-                                Dim newStyle As CadastralPolylineStyle = New CadastralPolylineStyle
-                                newStyle.TemplateXML = templateXML
-                                newStyle.DBDrawing = Db
-                                If dictonaryStyle.ContainsKey(dataCadastralObject.Description) = False Then
-                                    Dim arrayProperties As String(,) = {}
-                                    Dim boolFindPropertyObject As Boolean = CadastralTools.TemplateXML.FuncReadPropertiesObjectToXML(templateXML, categoryZn, tableZn, dataCadastralObject.TypeGeometry, dataCadastralObject.Description, arrayProperties)
-                                    If IsArray(arrayProperties) = True Then
-                                        newStyle.createLineStyle(arrayProperties)
-                                    End If
-                                    dictonaryStyle.Add(dataCadastralObject.Description, newStyle)
-                                Else
-                                    newStyle = dictonaryStyle.Item(dataCadastralObject.Description)
-                                End If
                                 '=============================================================================================================================
+                                PerfReport.Sw.Stop()
+                                PerfReport.Add("style_semantics_ps", PerfReport.Sw.ElapsedTicks)
                                 'рисуем контур
                                 If listPolygonCoordinates.Count > 0 Then
                                     Dim listPolygon As Dictionary(Of Object, NetTopologySuite.Geometries.Polygon) = New Dictionary(Of Object, NetTopologySuite.Geometries.Polygon)
                                     For i As Integer = 0 To listPolygonCoordinates.Count - 1
                                         Dim arrayCoord As String(,) = listPolygonCoordinates.ElementAt(i)
                                         If arrayCoord.Length > 2 Then
+                                            PerfReport.Restart() 'замер: создание примитива
                                             Dim acPolyline As Polyline = AcadFunction.createPolylineFromArrayCoordinates2(arrayCoord)
                                             If IsNothing(acPolyline) = False Then
                                                 btr.AppendEntity(acPolyline)
                                                 tr.AddNewlyCreatedDBObject(acPolyline, True)
+                                                PerfReport.Sw.Stop()
+                                                PerfReport.Add("draw_primitive", PerfReport.Sw.ElapsedTicks)
                                                 newStyle.setStyle(acPolyline)
                                                 If dataCadastralObject.TypeGeometry = typeGeometryObject.polygon Then
                                                     acPolyline.Closed = True
@@ -1105,7 +1151,431 @@ Public Class RosreestrDataImport
                         Catch ex As Autodesk.AutoCAD.Runtime.Exception
                         End Try
                     Next
+                    progressKPT.Close()
+                    PerfReport.Restart() 'замер: коммит транзакции
                     tr.Commit()
+                    PerfReport.Sw.Stop()
+                    PerfReport.Add("commit", PerfReport.Sw.ElapsedTicks)
+                    PerfReport.PrintReport(Path.Combine(Path.GetTempPath(), "rosreestr_perf_report.txt"))
+                End Using
+                If FormKPTImport.boolImportXML = True Then
+                    If nameKvartal.Trim.Length > 0 Then
+                        Dim boolKVName As Boolean = CadastralTools.SupportFiles.RenameDirectory(tempPath, nameKvartal)
+                    End If
+                End If
+            Catch ex As Autodesk.AutoCAD.Runtime.Exception
+            End Try
+        End Using
+    End Sub
+
+    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+    'кадастровый план территории (новая версия) - ОПТИМИЗИРОВАННАЯ КОПИЯ RosreestrImportKPT2
+    'отличия:
+    ' 1. кэш ObjectId таблиц PropertySet (не дергаем документ на каждый файл)
+    ' 2. все операции с примитивами (стиль, XRecords, PropertySet) выполняются во ВНЕШНЕЙ транзакции —
+    '    без DocumentLock и без отдельной транзакции на каждый примитив
+    ' 3. кадастровый номер читается напрямую из словаря, без повторного парсинга JSON
+    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+    <CommandMethod("RosreestrImportKPT")>
+    Public Sub RosreestrImportKPT3()
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        Dim Db As Database = acDoc.Database
+        Dim ed As Editor = acDoc.Editor
+        Dim categoryZn As String = "Земельный кадастр"
+        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+        'сохраняем документ
+        Try
+            Dim strDWGName As String = acDoc.Name
+            Dim objBase As Object = Application.GetSystemVariable("DWGTITLED")
+            If System.Convert.ToInt16(objBase) > 0 Then
+                Dim obj1 As Object = Application.GetSystemVariable("DBMOD")
+                If Not (System.Convert.ToInt16(obj1) = 0) Then
+                    acDoc.Database.SaveAs(strDWGName, True, DwgVersion.Current, acDoc.Database.SecurityParameters)
+                End If
+            End If
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+        End Try
+        Dim locker As Autodesk.AutoCAD.ApplicationServices.DocumentLock = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument.LockDocument
+        Using locker
+            Try
+                Dim generalDirectory As String = FuncFiles.getSupportFolderPath("Civil3DToolsUtility")
+                'передаем масштаб чертежа в форму
+                Dim nameKvartal As String = ""
+                Dim FormKPTImport As CadastralTools.FormImportKPT = New CadastralTools.FormImportKPT(generalDirectory)
+                Dim tempPath As String = Path.GetTempPath()
+                tempPath = tempPath & "rosreestr"
+                FormKPTImport.initDirectory = tempPath
+                'запускаем форму
+                FormKPTImport.ShowDialog()
+                If FormKPTImport.boolShow = False Then
+                    Exit Sub
+                End If
+                Dim templateXML As String = FormKPTImport.PutchTemlate
+                If IsNothing(templateXML) = True Then
+                    MsgBox("Шаблон оформления не найден!!! Макро прервано.")
+                    Exit Sub
+                End If
+                If File.Exists(templateXML) = False Then
+                    MsgBox("Шаблон оформления не найден!!! Макро прервано.")
+                    Exit Sub
+                End If
+
+                Dim dictCadastralNumber As List(Of String) = New List(Of String) 'список кадастровый номеров для проверки дубликатов
+                If FormKPTImport.boolImportXML = True Then
+                    If Directory.Exists(FormKPTImport.initDirectory) = True Then
+                        Try
+                            tempPath = Path.Combine(FormKPTImport.initDirectory, Guid.NewGuid().ToString())
+                            Directory.CreateDirectory(tempPath)
+                        Catch ex As Exception
+                            MsgBox("Не удалось создать папку для выходных данных.")
+                            Exit Sub
+                        End Try
+                    Else
+                        Exit Sub
+                    End If
+                    If FormKPTImport.boolDubleObject = True Then
+                        dictCadastralNumber = FuncCadastr.getNumberCadastralObject()
+                    End If
+                    Try
+                        If Directory.Exists(tempPath) = False Then
+                            Directory.CreateDirectory(tempPath)
+                        End If
+                        If Directory.Exists(tempPath) = True Then
+                            CadastralTools.ImportKPT.RosreestrImportKPT(tempPath, nameKvartal)
+                        End If
+                    Catch ex As System.Exception
+                    End Try
+                Else
+                    tempPath = FormKPTImport.initDirectory
+                End If
+                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                Dim files As String() = Directory.GetFiles(tempPath)
+                If files.Length = 0 Then
+                    MsgBox("Не удалось корректно прочитать XML. Макро прервано.")
+                    Exit Sub
+                End If
+                Dim cadastralNetSuit As CadastralTools.FuncNetTopologySuite = New CadastralTools.FuncNetTopologySuite
+                'библиотека стилей отображения
+                Dim dictonaryStyle As Dictionary(Of String, CadastralPolylineStyle) = New Dictionary(Of String, CadastralPolylineStyle)
+                'кэш свойств классификатора по Label: при попадании в кэш стиля arrayProperties/tableZn/typeGeometryObject
+                'остались бы пустыми (TablePS="", TypeGeometry=none) — поэтому кэшируем и их
+                Dim dictonaryArrayProperties As Dictionary(Of String, String(,)) = New Dictionary(Of String, String(,))
+                Dim dictonaryTableZn As Dictionary(Of String, String) = New Dictionary(Of String, String)
+                Dim dictonaryTypeGeom As Dictionary(Of String, CadastralTools.StructureElement.typeGeometryObject) = New Dictionary(Of String, CadastralTools.StructureElement.typeGeometryObject)
+                'кэш ObjectId таблиц PropertySet (имя таблицы -> ObjectId) — не дергаем документ на каждый файл
+                Dim cachePS As Dictionary(Of String, ObjectId) = New Dictionary(Of String, ObjectId)
+                Using tr As Transaction = Db.TransactionManager.StartTransaction()
+                    Dim bt As BlockTable = tr.GetObject(Db.BlockTableId, OpenMode.ForRead)
+                    Dim btr As BlockTableRecord = tr.GetObject(bt(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
+                    '========================================================================================================================================
+                    'копируем стили с файла-шаблона
+                    Dim PutchTemplateDwg As String = templateXML.Replace(".xml", ".dwg")
+                    Dim ArrayLineProperties As String(,) = Nothing
+                    Dim countArrayLineProperties As Integer = FuncListLineObjectDataTableDestDWG(PutchTemplateDwg, "Земельный кадастр", ArrayLineProperties)
+                    If System.IO.File.Exists(PutchTemplateDwg) = False Then
+                        MsgBox("Шаблон не найден (файл формата dwg. Макро прервано!!!")
+                        Exit Sub
+                    End If
+                    If IsArray(ArrayLineProperties) = True Then
+                        If ArrayLineProperties.GetUpperBound(1) > 0 Then
+                            Dim boolCopyStyle As Boolean = FuncCopyLineStylesDestDraw(PutchTemplateDwg, ArrayLineProperties, False)
+                        End If
+                    End If
+                    'загружаем в чертеж тавлицу Внутренний островок
+                    Dim NamePSSetTableOstrov As String = "CADASTRAL_OSTROV"
+                    Dim boolFindPSOstrov As Boolean = AcadFunction.FuncCopyTablePSDestDraw(PutchTemplateDwg, NamePSSetTableOstrov)
+                    Dim IDPSTableOstrov As ObjectId = FuncPropertySet.FuncReturnIDDictSetProperties("CADASTRAL_OSTROV")
+                    '===============================================================================================================================================================
+                    'выбираем внешнюю границу для отсечки лишних объектов
+                    Dim classTopo As FuncNetTopologySuite = New FuncNetTopologySuite
+                    Dim boundPolygon As NetTopologySuite.Geometries.Polygon = Nothing
+                    If FormKPTImport.boolSelectBound = True Then
+                        Dim ptResult As PromptEntityResult = ed.GetEntity("Выберите внешнюю границу:")
+                        If ptResult.Status = PromptStatus.OK Then
+                            Dim ent As Entity = tr.GetObject(ptResult.ObjectId, OpenMode.ForRead)
+                            If TypeOf ent Is Polyline Then
+                                Dim boundPline As Polyline = TryCast(ent, Polyline)
+                                If boundPline.Area > 0 Then
+                                    boundPolygon = classTopo.CreatePolygon(boundPline)
+                                End If
+                            End If
+                        End If
+                    End If
+                    'читаем земельные участки
+                    'прогресс-бар импорта
+                    Dim progressKPT As ProgressImportForm = New ProgressImportForm(files.Length, "Импорт КПТ")
+                    progressKPT.Show()
+                    PerfReport.Restart() 'замер: разбор файла (JSON + координаты + проверка дубликатов)
+                    Dim fileIndexKPT As Integer = 0
+                    For Each file As String In files
+                        fileIndexKPT += 1
+                        progressKPT.StepProgress(fileIndexKPT, files.Length)
+                        Try
+                            Dim listDictionaryData As List(Of Dictionary(Of String, Object)) = CadastralTools.JsonValidator.CreateObjectsFromJsonFile(file)
+                            If listDictionaryData.Count > 0 Then
+                                Dim dataCadastralObject As CadastralTools.StructureElement = New CadastralTools.StructureElement
+                                Dim dictLandProperties As Dictionary(Of String, String) = New Dictionary(Of String, String)
+                                Dim idStructure As String = ""
+                                Dim tableZn As String = ""
+                                Dim PSTable As String = ""
+                                Dim typeGeometryObject As CadastralTools.StructureElement.typeGeometryObject = typeGeometryObject.none
+                                Dim Label As String = ""
+                                Dim idName As Integer = 0
+                                Dim countOstrov As Integer = 1
+                                Dim listPolygonCoordinates As List(Of String(,)) = New List(Of String(,))
+                                For Each cadastralObject As Dictionary(Of String, Object) In listDictionaryData
+                                    If IsNothing(cadastralObject) = True Then Continue For
+                                    If cadastralObject.Count > 0 Then
+                                        If cadastralObject.ContainsKey("PS") = True Then
+                                            PSTable = cadastralObject.Item("PS")
+                                        End If
+                                        If cadastralObject.ContainsKey("LABEL") = True Then
+                                            Label = cadastralObject.Item("LABEL")
+                                        End If
+                                        If cadastralObject.ContainsKey("NameTypeObject") = True Then
+                                            idName = Val(cadastralObject.Item("NameTypeObject"))
+                                        End If
+                                        'читаем свойства объекта
+                                        Dim boolReadDict As Boolean = CadastralTools.DataFormatting.ConvertToDictionaryOfString(cadastralObject, dictLandProperties)
+
+                                        If cadastralObject.ContainsKey("ListCoord") Then
+                                            Dim dataCoordParcel As Dictionary(Of String, Object) = cadastralObject("ListCoord")
+
+                                            For Each kvp As KeyValuePair(Of String, Object) In dataCoordParcel
+                                                Dim dataCoordCounter As List(Of Object) = TryCast(kvp.Value, List(Of Object))
+                                                If dataCoordCounter Is Nothing OrElse dataCoordCounter.Count = 0 Then Continue For
+
+                                                For Each coordItem As Object In dataCoordCounter
+                                                    Dim listCoordinates As List(Of Object) = TryCast(coordItem, List(Of Object))
+                                                    If listCoordinates Is Nothing OrElse listCoordinates.Count < 3 Then Continue For
+
+                                                    ' Извлекаем списки координат (индексы 1 и 2)
+                                                    Dim elementCoordX As List(Of Object) = TryCast(listCoordinates(1), List(Of Object))
+                                                    Dim elementCoordY As List(Of Object) = TryCast(listCoordinates(2), List(Of Object))
+
+                                                    If elementCoordX Is Nothing OrElse elementCoordY Is Nothing Then Continue For
+                                                    If elementCoordX.Count = 0 OrElse elementCoordX.Count <> elementCoordY.Count Then Continue For
+
+                                                    ' Создаём массив координат [Точки x Y]
+                                                    Dim pointCount As Integer = elementCoordX.Count
+                                                    Dim arrayCoord(pointCount - 1, 1) As String  ' [индекс точки, 0=X, 1=Y]
+
+                                                    For k As Integer = 0 To pointCount - 1
+                                                        arrayCoord(k, 0) = elementCoordX(k).ToString()
+                                                        arrayCoord(k, 1) = elementCoordY(k).ToString()
+                                                    Next k
+
+                                                    If IsNothing(boundPolygon) = False Then
+                                                        If boundPolygon.Area > 1 Then
+                                                            If Not (PSTable Like "LAND_CADASTRAL_DIVISION") Then
+                                                                If arrayCoord.GetUpperBound(1) = 0 Then
+                                                                    'это точка
+                                                                    Dim point As NetTopologySuite.Geometries.Point = New NetTopologySuite.Geometries.Point(arrayCoord(0, 0), arrayCoord(1, 0))
+                                                                    Dim boolIntersect As Boolean = cadastralNetSuit.IsPointInsidePolygon(point, boundPolygon)
+                                                                    If boolIntersect = False Then
+                                                                        Continue For
+                                                                    End If
+                                                                Else
+                                                                    Dim lineStr As NetTopologySuite.Geometries.LineString = cadastralNetSuit.CreateLineString(arrayCoord)
+                                                                    Dim boolIntersect As Boolean = cadastralNetSuit.DoesLineIntersectPolygon(lineStr, boundPolygon)
+                                                                    If boolIntersect = False Then
+                                                                        Continue For
+                                                                    End If
+                                                                End If
+                                                            End If
+                                                        End If
+                                                    End If
+                                                    listPolygonCoordinates.Add(arrayCoord)
+                                                Next coordItem
+                                            Next kvp
+                                        End If
+                                    End If
+                                Next
+                                PerfReport.Sw.Stop()
+                                PerfReport.Add("parse_file", PerfReport.Sw.ElapsedTicks)
+                                'преобразуйм в единую строку
+                                Dim keyParam As String = CadastralTools.JsonValidator.convertDictionaryToJson(dictLandProperties)
+                                '==========================================================================================================
+                                'включена опция проверки дубликатов
+                                'кадастровый номер читаем напрямую из словаря (без повторного парсинга JSON)
+                                Dim cadNumber As String = ""
+                                If dictLandProperties.TryGetValue("Cad_number", cadNumber) = False Then
+                                    dictLandProperties.TryGetValue("Reg_numb_border", cadNumber)
+                                End If
+                                If cadNumber Is Nothing Then cadNumber = ""
+                                If dictCadastralNumber.Count > 0 Then
+                                    If dictCadastralNumber.Contains(cadNumber) = True Then
+                                        Continue For
+                                    End If
+                                End If
+                                '=========================================================================================================================
+                                'назначаем стиль
+                                PerfReport.Restart() 'замер: стиль + семантика + таблица PropertySet
+                                Dim newStyle As CadastralPolylineStyle = Nothing
+                                Dim arrayProperties As String(,) = {}
+                                If dictonaryStyle.ContainsKey(Label) = False Then
+                                    newStyle = New CadastralPolylineStyle
+                                    newStyle.TemplateXML = templateXML
+                                    newStyle.DBDrawing = Db
+                                    Dim boolFindPropertyObject As Boolean = CadastralTools.TemplateXML.FuncReadPropertiesFirstObjectToXML(templateXML, categoryZn, Label, arrayProperties, tableZn, typeGeometryObject)
+                                    If arrayProperties.Length > 0 Then
+                                        newStyle.createLineStyle(arrayProperties)
+                                    Else
+                                        'элемент в классификаторе не найден, просто создаем для него отдельный слой
+                                        Dim idCreateLayer As ObjectId = newStyle.createLayer(Label)
+                                        If IsNothing(idCreateLayer) = False Then
+                                            If idCreateLayer.IsNull = False Then
+                                                newStyle.NameLayer = Label
+                                            Else
+                                                newStyle.NameLayer = "0"
+                                            End If
+                                        Else
+                                            newStyle.NameLayer = "0"
+                                        End If
+                                    End If
+                                    dictonaryStyle.Add(Label, newStyle)
+                                    dictonaryArrayProperties.Add(Label, arrayProperties)
+                                    dictonaryTableZn.Add(Label, tableZn)
+                                    dictonaryTypeGeom.Add(Label, typeGeometryObject)
+                                Else
+                                    arrayProperties = dictonaryArrayProperties.Item(Label)
+                                    tableZn = dictonaryTableZn.Item(Label)
+                                    typeGeometryObject = dictonaryTypeGeom.Item(Label)
+                                    newStyle = dictonaryStyle.Item(Label)
+                                End If
+                                'ФОРМИРУЕМ СЕМАНТИКУ
+                                dataCadastralObject.Label = Label
+                                dataCadastralObject.NameClassObject = CadastralTools.StructureElement.classObject.LAND_CADASTRAL
+                                dataCadastralObject.NameTypeObject = CadastralTools.StructureElement.GetEnumByValue(GetType(nameObject), idName)
+                                dataCadastralObject.Description = Label
+                                dataCadastralObject.TableObject = tableZn
+                                Dim psTbl As String = CadastralTools.MathFunction.findValueToArray2d(arrayProperties, "PS")
+                                dataCadastralObject.TypeGeometry = typeGeometryObject
+                                dataCadastralObject.KeyParameter = keyParam
+                                dataCadastralObject.IdElement = Guid.NewGuid.ToString
+                                dataCadastralObject.TablePS = psTbl
+                                '======================================================================================================================
+                                'таблица PropertySet — ищем сначала в кэше, при промахе обращаемся к документу один раз
+                                Dim IDPSTable As ObjectId = ObjectId.Null
+                                Dim haveCachedPS As Boolean = False
+                                If IsNothing(dataCadastralObject.TablePS) = False Then
+                                    haveCachedPS = cachePS.TryGetValue(dataCadastralObject.TablePS, IDPSTable)
+                                End If
+                                If haveCachedPS = False Then
+                                    IDPSTable = FuncPropertySet.FuncReturnIDDictSetProperties(dataCadastralObject.TablePS)
+                                    If IDPSTable.IsNull = True Then
+                                        Dim arrayPropertiesPS As String(,) = {}
+                                        Dim boolFindPropertiesPS As Boolean = CadastralTools.TemplateXML.FuncReadTablePSToXML(templateXML, dataCadastralObject.TablePS, arrayPropertiesPS)
+                                        If arrayPropertiesPS.Length = 0 Then
+                                            Dim boolFindPS As Boolean = AcadFunction.FuncCopyTablePSDestDraw(PutchTemplateDwg, dataCadastralObject.TablePS)
+                                            IDPSTable = FuncPropertySet.FuncReturnIDDictSetProperties(dataCadastralObject.TablePS)
+                                        Else
+                                            IDPSTable = FuncPropertySet.FuncCreatedSetProperties(dataCadastralObject.TablePS, arrayPropertiesPS)
+                                        End If
+                                    End If
+                                    If IDPSTable.IsNull = False Then
+                                        cachePS(dataCadastralObject.TablePS) = IDPSTable
+                                    End If
+                                End If
+                                '=============================================================================================================================
+                                PerfReport.Sw.Stop()
+                                PerfReport.Add("style_semantics_ps", PerfReport.Sw.ElapsedTicks)
+                                'рисуем контур
+                                If listPolygonCoordinates.Count > 0 Then
+                                    Dim listPolygon As Dictionary(Of Object, NetTopologySuite.Geometries.Polygon) = New Dictionary(Of Object, NetTopologySuite.Geometries.Polygon)
+                                    For i As Integer = 0 To listPolygonCoordinates.Count - 1
+                                        Dim arrayCoord As String(,) = listPolygonCoordinates.ElementAt(i)
+                                        If arrayCoord.Length > 2 Then
+                                            PerfReport.Restart() 'замер: создание примитива
+                                            Dim acPolyline As Polyline = AcadFunction.createPolylineFromArrayCoordinates2(arrayCoord)
+                                            If IsNothing(acPolyline) = False Then
+                                                btr.AppendEntity(acPolyline)
+                                                tr.AddNewlyCreatedDBObject(acPolyline, True)
+                                                PerfReport.Sw.Stop()
+                                                PerfReport.Add("draw_primitive", PerfReport.Sw.ElapsedTicks)
+                                                newStyle.setStyle(acPolyline, tr)
+                                                If dataCadastralObject.TypeGeometry = typeGeometryObject.polygon Then
+                                                    acPolyline.Closed = True
+                                                    Dim sourcePolygon As NetTopologySuite.Geometries.Polygon = classTopo.CreatePolygon(acPolyline)
+                                                    listPolygon.Add(acPolyline, sourcePolygon)
+                                                    If listPolygon.Count > 1 Then
+                                                        Dim boolFindOstrov As Boolean = False
+                                                        For j As Integer = 0 To listPolygon.Count - 2
+                                                            Dim destPolygon As NetTopologySuite.Geometries.Polygon = listPolygon.ElementAt(j).Value
+                                                            If destPolygon.Area > sourcePolygon.Area Then
+                                                                If cadastralNetSuit.IsPolygonInside(destPolygon, sourcePolygon) = True Then
+                                                                    boolFindOstrov = True
+                                                                    Exit For
+                                                                ElseIf cadastralNetSuit.IsPolygonInside(sourcePolygon, destPolygon) = True Then
+                                                                    boolFindOstrov = True
+                                                                    Exit For
+                                                                End If
+                                                            End If
+                                                        Next j
+                                                        If boolFindOstrov = True Then
+                                                            Dim objOstrov As CadastralTools.StructureElement = New CadastralTools.StructureElement
+                                                            objOstrov.Label = dataCadastralObject.Label
+                                                            objOstrov.NameClassObject = CadastralTools.StructureElement.classObject.LAND_CADASTRAL
+                                                            dataCadastralObject.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon
+                                                            objOstrov.NameTypeObject = dataCadastralObject.NameTypeObject
+                                                            objOstrov.Description = "Внутренний островок"
+                                                            objOstrov.IdStructure = dataCadastralObject.IdElement
+                                                            objOstrov.IdElement = Guid.NewGuid.ToString
+                                                            objOstrov.TablePS = "CADASTRAL_OSTROV"
+                                                            Dim dictOstrov As Dictionary(Of String, String) = New Dictionary(Of String, String)
+                                                            dictOstrov.Add("ConditionalNumber", countOstrov)
+                                                            dictOstrov.Add("ParentNumber", cadNumber)
+                                                            Dim keyParamOstrov As String = CadastralTools.JsonValidator.convertDictionaryToJson(dictOstrov)
+                                                            objOstrov.KeyParameter = keyParamOstrov
+                                                            'записываем xdata
+                                                            Dim boolWriteXRecordsOstrov As Boolean = FuncXRecords.setXRecords(acPolyline, objOstrov, tr)
+                                                            'записываем PS
+                                                            Dim boolPSObjectOstrov As Boolean = FuncPropertySet.FuncAddDataSetProperties(acPolyline, IDPSTableOstrov, tr)
+                                                            If boolPSObjectOstrov = True Then
+                                                                Dim boolRecOstrov As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(acPolyline, objOstrov, tr)
+                                                            End If
+                                                            countOstrov += 1
+                                                            Continue For
+                                                        End If
+                                                    End If
+                                                End If
+                                                'записываем xdata
+                                                Dim boolWriteXRecords As Boolean = FuncXRecords.setXRecords(acPolyline, dataCadastralObject, tr)
+                                                'записываем PS
+                                                Dim boolPSObject As Boolean = FuncPropertySet.FuncAddDataSetProperties(acPolyline, IDPSTable, tr)
+                                                If boolPSObject = True Then
+                                                    Dim boolRec As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(acPolyline, dataCadastralObject, tr)
+                                                End If
+                                            End If
+                                        Else
+                                            Dim acCircle As Circle = New Circle()
+                                            acCircle.SetDatabaseDefaults()
+                                            acCircle.Center = New Point3d(arrayCoord(0, 0), arrayCoord(0, 1), 0)
+                                            acCircle.Radius = 0.5
+                                            btr.AppendEntity(acCircle)
+                                            tr.AddNewlyCreatedDBObject(acCircle, True)
+                                            newStyle.setStyle(acCircle, tr)
+                                            dataCadastralObject.TypeGeometry = typeGeometryObject.block
+                                            'записываем xdata
+                                            Dim boolWriteXRecordsOstrov As Boolean = FuncXRecords.setXRecords(acCircle, dataCadastralObject, tr)
+                                            'записываем PS
+                                            Dim boolPSObject As Boolean = FuncPropertySet.FuncAddDataSetProperties(acCircle, IDPSTable, tr)
+                                            If boolPSObject = True Then
+                                                Dim boolRec As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(acCircle, dataCadastralObject, tr)
+                                            End If
+                                        End If
+                                    Next i
+                                End If
+                            End If
+                        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                        End Try
+                    Next
+                    progressKPT.Close()
+                    PerfReport.Restart() 'замер: коммит транзакции
+                    tr.Commit()
+                    PerfReport.Sw.Stop()
+                    PerfReport.Add("commit", PerfReport.Sw.ElapsedTicks)
+                    PerfReport.PrintReport(Path.Combine(Path.GetTempPath(), "rosreestr_perf_report.txt"))
                 End Using
                 If FormKPTImport.boolImportXML = True Then
                     If nameKvartal.Trim.Length > 0 Then
@@ -5578,6 +6048,8 @@ LinePart1:
                                     Dim PLineObj As ObjectId = Nothing
                                     If IsArray(NXYZ) = True Then
                                         '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                                        PerfReport.Sw.Stop()
+                                        PerfReport.Add("style_semantics_ps", PerfReport.Sw.ElapsedTicks)
                                         'рисуем контур участка
                                         If IsArray(NXYZ) = True Then
                                             If NXYZ.GetUpperBound(1) > 0 Then
@@ -5823,4 +6295,103 @@ LinePart1:
         End Using
     End Sub
 
+End Class
+
+
+'\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+'Класс накопления замеров производительности (этапы импорта КПТ)
+'Использование:
+'   PerfReport.Restart()            ' перед измеряемым блоком
+'   PerfReport.Sw.Stop()
+'   PerfReport.Add("имя", PerfReport.Sw.ElapsedTicks)   ' после блока
+'   PerfReport.PrintReport(path)    ' в конце
+'\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+Public Class PerfReport
+    Public Shared Sw As System.Diagnostics.Stopwatch = New System.Diagnostics.Stopwatch()
+    Private Shared _ticks As Dictionary(Of String, Long) = New Dictionary(Of String, Long)()
+    Private Shared _count As Dictionary(Of String, Long) = New Dictionary(Of String, Long)()
+    Public Shared Sub Restart()
+        Sw.Reset()
+        Sw.Start()
+    End Sub
+    Public Shared Sub Add(ByVal name As String, ByVal ticks As Long)
+        If _ticks.ContainsKey(name) Then
+            _ticks(name) += ticks
+        Else
+            _ticks(name) = ticks
+        End If
+        If _count.ContainsKey(name) Then
+            _count(name) += 1
+        Else
+            _count(name) = 1
+        End If
+    End Sub
+    Public Shared Sub PrintReport(ByVal pathReport As String)
+        Try
+            Dim sb As System.Text.StringBuilder = New System.Text.StringBuilder()
+            sb.AppendLine("Отчет по этапам импорта КПТ: " & DateTime.Now.ToString())
+            sb.AppendLine("============================================================")
+            Dim totalMs As Double = 0
+            For Each kvp As KeyValuePair(Of String, Long) In _ticks
+                Dim ms As Double = kvp.Value * 1000.0 / System.Diagnostics.Stopwatch.Frequency
+                totalMs += ms
+                Dim cnt As Long = 0
+                If _count.ContainsKey(kvp.Key) Then cnt = _count(kvp.Key)
+                Dim avg As Double = 0
+                If cnt > 0 Then avg = ms / cnt
+                sb.AppendLine(kvp.Key.PadRight(22) & ": " & ms.ToString("F0").PadLeft(8) & " мс, вызовов " & cnt.ToString().PadLeft(6) & ", среднее " & avg.ToString("F2") & " мс")
+            Next
+            sb.AppendLine("============================================================")
+            sb.AppendLine("ИТОГО (замерено): " & totalMs.ToString("F0") & " мс")
+            System.IO.File.WriteAllText(pathReport, sb.ToString(), System.Text.Encoding.UTF8)
+            Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+            If IsNothing(acDoc) = False Then
+                acDoc.Editor.WriteMessage(vbLf & "Отчет по этапам импорта записан: " & pathReport & vbLf & sb.ToString())
+            End If
+        Catch ex As System.Exception
+        End Try
+    End Sub
+End Class
+
+
+'\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+'Простая немодальная форма прогресс-бара для длительных операций импорта
+'Форма показывается через Show(), обновление — через StepProgress (синхронный Refresh,
+'так как цикл импорта блокирует очередь сообщений)
+'\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+Public Class ProgressImportForm
+    Inherits System.Windows.Forms.Form
+    Public bar As System.Windows.Forms.ProgressBar
+    Public lbl As System.Windows.Forms.Label
+    Public Sub New(ByVal maxValue As Integer, ByVal title As String)
+        Me.Text = title
+        Me.Width = 440
+        Me.Height = 115
+        Me.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen
+        Me.TopMost = True
+        Me.ControlBox = False
+        Me.MaximizeBox = False
+        Me.MinimizeBox = False
+        bar = New System.Windows.Forms.ProgressBar()
+        bar.Minimum = 0
+        bar.Maximum = Math.Max(1, maxValue)
+        bar.Value = 0
+        bar.Dock = System.Windows.Forms.DockStyle.Bottom
+        bar.Height = 24
+        lbl = New System.Windows.Forms.Label()
+        lbl.Dock = System.Windows.Forms.DockStyle.Top
+        lbl.Height = 28
+        lbl.TextAlign = System.Drawing.ContentAlignment.MiddleCenter
+        lbl.Text = "0 / " & maxValue.ToString()
+        Me.Controls.Add(bar)
+        Me.Controls.Add(lbl)
+    End Sub
+    Public Sub StepProgress(ByVal current As Integer, ByVal total As Integer)
+        If IsDisposed Then Return
+        If current <= bar.Maximum Then
+            bar.Value = current
+        End If
+        lbl.Text = current.ToString() & " / " & total.ToString()
+        Me.Refresh()
+    End Sub
 End Class

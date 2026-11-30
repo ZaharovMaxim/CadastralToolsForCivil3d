@@ -77,8 +77,8 @@ Public Class ExportObject
             'Dim boolReadStyleDim2 As Boolean = AcadFunction.FuncReadPropertyObjectDestDWG(putchTemplate, nameDeskKM, ArrayPropertiesAlign, "Блок", "Трасса автомобильной дороги")
             Dim idTablePK As ObjectId = FuncPropertySet.FuncReturnIDDictSetProperties("Align")
 
-            Dim boolFindPK As Boolean = AcadFunction.FuncCopyBlockDestDraw(putchTemplate, "A-Пикет", False)
-            Dim boolFindKM As Boolean = AcadFunction.FuncCopyBlockDestDraw(putchTemplate, "A-Километровый знак", False)
+            Dim boolFindPK As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(putchTemplate, "A-Пикет", False)
+            Dim boolFindKM As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(putchTemplate, "A-Километровый знак", False)
             Do
                 Dim align As Alignment = Nothing
                 Dim acSSPrompt As PromptEntityResult = Ed.GetEntity(vbLf & "Выберите трассу: ")
