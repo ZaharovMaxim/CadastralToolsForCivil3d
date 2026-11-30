@@ -519,6 +519,7 @@
     </Compile>
     <Compile Include="Survey\ReplaseObject2DToCoGoPoint.vb" />
     <Compile Include="Survey\ReplaseObject3DToCoGoPoint.vb" />
+    <Compile Include="Survey\SetZFromSRTM.vb" />
     <Compile Include="Survey\TransformationCoordinates.vb" />
     <Compile Include="Survey\TransformCoordinates.Designer.vb">
       <DependentUpon>TransformCoordinates.vb</DependentUpon>
