@@ -1237,60 +1237,7 @@ Public Class TOPOSymbols
             MsgBox("Папка с установленной программой Civil3DToolsUtility, не найдена. Добавьте ее во вспомогательные файлы поддержки.")
             Exit Sub
         End If
-        '4.читаем шаблоны условных знаков
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        '1. получем доступ к пользовательскому каталогу
-        'временный каталог для автосохранения таблицы
-        'Dim TempDir As String = ""
-        'Dim NameFileTopo As FileStream = Nothing
-        'Try
-        '    TempDir = GetFolderPath(SpecialFolder.ApplicationData)
-        '    If IO.Directory.Exists(TempDir & "\Civil3DToolsUtility\TOPOTemplates") = False Then
-        '        IO.Directory.CreateDirectory(TempDir & "\Civil3DToolsUtility\TOPOTemplates")
-        '    End If
-        '    If IO.Directory.Exists(TempDir & "\Civil3DToolsUtility\TOPOTemplates") = True Then
-        '        TempDir = TempDir & "\Civil3DToolsUtility\TOPOTemplates"
-        '    End If
-        'Catch ex As System.Security.SecurityException
-        'End Try
-        '=============================================================================================
-        'читаем файлы dwg
-        'If IO.Directory.Exists(PutchTemplateDwg) = True Then
-        '    Try
-        '        'создаем дерево в TreeView
-        '        For Each fileDWG As String In Directory.GetFiles(PutchTemplateDwg)
-        '            'читаем расширение
-        '            Dim ext As String = Path.GetExtension(fileDWG)
-        '            If ext Like ".dwg" Then
-        '                Dim NameFileEx As String = Path.GetFileNameWithoutExtension(fileDWG)
-        '                'формируем текстовые файлы с шаблонами
-        '                Dim fileXml As String = TempDir & "\" & NameFileEx & ".xml"
-        '                If IO.File.Exists(fileXml) = False Then
-        '                    fileXml = createTemplateXML(fileDWG)
-        '                    Dim destCopyFileDwg As String = TempDir & "\" & NameFileEx & ".dwg"
-        '                    IO.File.Copy(fileDWG, destCopyFileDwg, True)
-        '                Else
-        '                    Dim fileCreatedDateDwg As Date = File.GetLastWriteTime(fileDWG)
-        '                    Dim fileCreatedDateXml As Date = File.GetLastWriteTime(fileXml)
-        '                    If fileCreatedDateXml < fileCreatedDateDwg Then
-        '                        fileXml = createTemplateXML(fileDWG)
-        '                        Dim destCopyFileDwg As String = TempDir & "\" & NameFileEx & ".dwg"
-        '                        IO.File.Copy(fileDWG, destCopyFileDwg, True)
-        '                    End If
-        '                End If
-        '                Dim ArrayDWG As String() = {"0", fileDWG, fileXml}
-        '                Dim node0 As TreeViewItem = New TreeViewItem
-        '                node0.Header = NameFileEx
-        '                node0.Tag = ArrayDWG
-        '                TreeView1.Items.Add(node0)
-        '                PutchFileTemplateDwg = fileDWG
-        '            End If
-        '        Next
-        '    Catch ex As IOException
-        '    Catch ex As UnauthorizedAccessException
-        '    Catch ex As ArgumentException
-        '    End Try
-        'End If
+
         Dim NameFileEx As String = Path.GetFileNameWithoutExtension(PutchFileTemplateXml)
         Dim ArrayDWG As String() = {"TopoZn", PutchFileTemplateXml}
         Dim node0 As TreeViewItem = New TreeViewItem
@@ -1643,10 +1590,17 @@ Public Class TOPOSymbols
                                     'получаем имя файла без расширения
                                     Dim NameFile = Path.GetFileNameWithoutExtension(ffile)
                                     'отделяем код знака
-                                    Dim PosZn1 As Integer = NameFile.LastIndexOf("(")
-                                    Dim PosZn2 As Integer = NameFile.LastIndexOf(")")
-                                    Dim IndZn As String = Mid(NameFile, PosZn1 + 2, PosZn2 - PosZn1 - 1) 'код знака
-                                    Dim NameGOST As String = Mid(NameFile, 4, PosZn1) 'Имя знака
+                                    Dim PosZn1 As Integer = NameFile.LastIndexOf("("c)
+                                    Dim PosZn2 As Integer = NameFile.LastIndexOf(")"c)
+                                    'скобок нет или они в неверном порядке — файл пропускаем, разбор не делаем
+                                    If PosZn1 <= 0 OrElse PosZn2 <= PosZn1 Then
+                                        Continue For
+                                    End If
+                                    Dim IndZn As String = NameFile.Substring(PosZn1 + 1, PosZn2 - PosZn1 - 1).Trim() 'код знака
+                                    'конец числового префикса (001_): если "_" нет, имя берём от начала строки
+                                    Dim posPref As Integer = NameFile.IndexOf("_"c)
+                                    Dim nameStart As Integer = If(posPref >= 0, posPref + 1, 0)
+                                    Dim NameGOST As String = NameFile.Substring(nameStart, PosZn1 - nameStart).Trim() 'Имя знака
                                     'достаем миниатюру
                                     Dim iImage As System.Windows.Controls.Image = New System.Windows.Controls.Image()
                                     iImage.Width = 30
@@ -1678,7 +1632,7 @@ Public Class TOPOSymbols
                                     listProperties.Add(IndZn)
                                     listProperties.Add(NameGOST)
                                     listProperties.Add(PutchImage)
-                                    listProperties.Add("")
+                                    listProperties.Add(PutchFileTemplateXml)
                                     listProperties.Add("")
                                     listProperties.Add("")
                                     docP.Tag = listProperties
@@ -1705,1560 +1659,1171 @@ Public Class TOPOSymbols
         Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilApplication.ActiveDocument()
         Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView()
         Try
+            Dim boolContinueProgramm As Boolean = True
             Dim docLock As DocumentLock = Application.DocumentManager.MdiActiveDocument.LockDocument()
             Using docLock
-                Try
-                    Dim ObjTreeView As Object = TreeView1.SelectedValue
-                    If TypeOf ObjTreeView Is DockPanel Then
-                        Dim dPan As DockPanel = ObjTreeView
-                        If TypeOf dPan.Tag Is List(Of Object) Then
-                            Dim listPropertiesObject As List(Of Object) = dPan.Tag
-                            Dim vidZn As String = listPropertiesObject.Item(0)
-                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                            'или топография или дорожный знак
-                            If vidZn Like "DORZN" Then
-                                Dim KodDorZn As String = listPropertiesObject.Item(1) 'код знака
-                                Dim NameDorZn As String = listPropertiesObject.Item(2) 'имя знака
-                                Dim fileDwg As String = listPropertiesObject.Item(3)
-                                Dim DeskNameDorZn As String = listPropertiesObject.Item(4) 'описание файла
-                                'ищем все настройки пример - знак дорожный на одной стойке
-                                Dim ArrayPropZn As String(,) = Nothing
-                                Dim NameGroupDorZn As String = ""
-                                Dim NameStyleLabel As String = ""
-                                Dim NameKod As String = ""
-                                Dim NameUDPClass As String = ""
-                                Dim NameTablePs As String = ""
-                                Dim LocationPointZn As Point3d = Nothing 'координаты дорожного знака
-                                Dim NameODField As String(,) = Nothing 'массив для записи расширенных данных
-                                Dim IDTablePS As ObjectId = Nothing
-                                Try
-                                    Dim TempDir As String = GetFolderPath(SpecialFolder.ApplicationData)
-                                    If IO.Directory.Exists(TempDir & "\Civil3DToolsUtility\TOPOTemplates") = True Then
-                                        TempDir = TempDir & "\Civil3DToolsUtility\TOPOTemplates"
-                                    Else
-                                        MsgBox("Директория" & TempDir & "\Civil3DToolsUtility\TOPOTemplates" & ", не найдена.")
-                                        Exit Sub
-                                    End If
-                                    For Each fileXML As String In Directory.GetFiles(TempDir)
-                                        Dim ext As String = Path.GetExtension(fileXML)
-                                        If ext Like ".xml" Then
-                                            Dim boolFindProp1 As Boolean = FuncReadPropertiesObjectToXML(fileXML, "Топография", "Объекты обустройства автомобильных дорог", "ТочкаCOGO", "Знак дорожный на одной стойке", ArrayPropZn)
-                                            If IsArray(ArrayPropZn) = True Then
-                                                Exit For
-                                            End If
-                                        End If
-                                    Next
-                                    If IsArray(ArrayPropZn) = False Then
-                                        MsgBox("Не удалось найти в файле-шаблоне, описание знака <Знак дорожный на одной стойке>. Макро прервано!!!")
-                                        Exit Sub
-                                    End If
-                                    For i As Integer = 0 To ArrayPropZn.GetUpperBound(1)
-                                        Dim NameField As String = ArrayPropZn(0, i)
-                                        If NameField Like "PointGroup" Then
-                                            NameGroupDorZn = ArrayPropZn(1, i)
-                                        ElseIf NameField Like "LabelStyle" Then
-                                            NameStyleLabel = ArrayPropZn(1, i)
-                                        ElseIf NameField Like "Name" Then
-                                            NameKod = ArrayPropZn(1, i)
-                                        ElseIf NameField.Trim Like "PS" Then
-                                            NameTablePs = ArrayPropZn(1, i)
-                                        End If
-                                    Next i
-                                    '=========================================================================================================
-                                    'находим классификацию
-                                    Dim udpClassification As UDPClassification = Nothing
-                                    If CivilDoc.PointUDPClassifications.Contains(NameTablePs) = True Then
-                                        udpClassification = CivilDoc.PointUDPClassifications.Item(NameTablePs)
-                                    Else
-                                        'копируем ключ-описатель
-                                        Dim boolCreatePG As Boolean = AcadFunction.FuncCopyDeskKeyDestDraw(PutchFileTemplateDwg, NameKod, True)
-                                    End If
-                                    If CivilDoc.PointUDPClassifications.Contains(NameTablePs) = True Then
-                                        udpClassification = CivilDoc.PointUDPClassifications.Item(NameTablePs)
-                                    Else
-                                        MsgBox("Классификация " & NameTablePs & " не найдена. Макро прервано!!!")
-                                        Exit Sub
-                                    End If
-                                    NameUDPClass = udpClassification.Name
-                                Catch ex As System.AccessViolationException
-                                    MsgBox("Память повреждена! Не удалось выполнить копирование стилей!")
+                Dim ObjTreeView As Object = TreeView1.SelectedValue
+                If TypeOf ObjTreeView Is DockPanel Then
+                    Dim dPan As DockPanel = ObjTreeView
+                    If TypeOf dPan.Tag Is List(Of Object) Then
+                        Dim listPropertiesObject As List(Of Object) = dPan.Tag
+                        Dim vidZn As String = listPropertiesObject.Item(0)
+                        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                        'или топография или дорожный знак
+                        If vidZn Like "DORZN" Then
+                            Dim KodDorZn As String = listPropertiesObject.Item(1) 'код знака
+                            Dim NameDorZn As String = listPropertiesObject.Item(2) 'имя знака
+                            Dim fileImage As String = listPropertiesObject.Item(3) 'путь к изображению
+                            Dim templateXML As String = listPropertiesObject.Item(4) 'описание файла
+                            'ищем все настройки пример - знак дорожный на одной стойке
+                            Dim ArrayPropZn As String(,) = Nothing
+                            Dim NameGroupDorZn As String = ""
+                            Dim NameStyleLabel As String = ""
+                            Dim NameKod As String = ""
+                            Dim NameUDPClass As String = ""
+                            Dim NameTablePs As String = ""
+                            Dim LocationPointZn As Point3d = Nothing 'координаты дорожного знака
+                            Dim NameODField As String(,) = Nothing 'массив для записи расширенных данных
+                            Dim IDTablePS As ObjectId = Nothing
+                            Try
+                                If IO.File.Exists(templateXML) = True Then
+                                    Dim boolFindProp1 As Boolean = FuncReadPropertiesObjectToXML(templateXML, "Топография", "Объекты обустройства автомобильных дорог", "ТочкаCOGO", "Знак дорожный на одной стойке", ArrayPropZn)
+                                End If
+                                If IsArray(ArrayPropZn) = False Then
+                                    MsgBox("Не удалось найти в файле-шаблоне, описание знака <Знак дорожный на одной стойке>. Макро прервано!!!")
                                     Exit Sub
-                                Catch ex1 As System.Exception
-                                    MsgBox("Память повреждена! Не удалось выполнить копирование стилей!")
-                                    Exit Sub
-                                End Try
-                                Try
-                                    Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
-                                        Dim bt As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForWrite)
-                                        Dim SelectObj As PromptEntityResult = acDoc.Editor.GetEntity("^C^C " & "Выберите блок или точку COGO: ")
-                                        If Not (SelectObj.Status = PromptStatus.OK) Then
-                                            Exit Sub 'если нажали ESC то выходим из программы
-                                        End If
-                                        Dim obj As Autodesk.AutoCAD.DatabaseServices.DBObject = acTrans.GetObject(SelectObj.ObjectId, OpenMode.ForWrite)
-                                        If IsNothing(obj) = False Then
-                                            'читаем расширенные данные
-                                            Dim boolTablePs As Boolean = FuncPropertySet.FuncFindPSetTable(obj, NameTablePs)
-                                            If boolTablePs = True Then
-                                                '============================================================================================
-                                                'обрабатываем точку COGO
-                                                If TypeOf obj Is Autodesk.Civil.DatabaseServices.CogoPoint Then
-                                                    Dim EntPoint As Autodesk.Civil.DatabaseServices.CogoPoint = obj
-                                                    '=======================================================================================
-                                                    'ищем классификацию
-                                                    Dim UDp1 As Autodesk.Civil.DatabaseServices.UDPString = Nothing 'код знака1
-                                                    Dim UDP2 As Autodesk.Civil.DatabaseServices.UDPString = Nothing 'код знака2
-                                                    Dim UDP3 As Autodesk.Civil.DatabaseServices.UDPString = Nothing 'код знака3
-                                                    Dim UDP4 As Autodesk.Civil.DatabaseServices.UDPString = Nothing 'код знака4
-                                                    For Each IdUdp As Autodesk.Civil.DatabaseServices.UDP In CivilApplication.ActiveDocument.PointUDPs
-                                                        If IsNothing(IdUdp) = False Then
-                                                            Dim NameUdp As String = IdUdp.Name
-                                                            If IdUdp.Name Like "GOST_NUMBER1" Then
-                                                                If TypeOf IdUdp Is Autodesk.Civil.DatabaseServices.UDPString Then 'строка
-                                                                    UDp1 = TryCast(IdUdp, Autodesk.Civil.DatabaseServices.UDPString)
-                                                                End If
-                                                            ElseIf IdUdp.Name Like "GOST_NUMBER2" Then
-                                                                If TypeOf IdUdp Is Autodesk.Civil.DatabaseServices.UDPString Then 'строка
-                                                                    UDP2 = TryCast(IdUdp, Autodesk.Civil.DatabaseServices.UDPString)
-                                                                End If
-                                                            ElseIf IdUdp.Name Like "GOST_NUMBER3" Then
-                                                                If TypeOf IdUdp Is Autodesk.Civil.DatabaseServices.UDPString Then 'строка
-                                                                    UDP3 = TryCast(IdUdp, Autodesk.Civil.DatabaseServices.UDPString)
-                                                                End If
-                                                            ElseIf IdUdp.Name Like "GOST_NUMBER4" Then
-                                                                If TypeOf IdUdp Is Autodesk.Civil.DatabaseServices.UDPString Then 'строка
-                                                                    UDP4 = TryCast(IdUdp, Autodesk.Civil.DatabaseServices.UDPString)
-                                                                End If
-                                                            End If
-                                                        End If
-                                                    Next
-                                                    '====================================================================================================
-                                                    'тело
-                                                    If IsNothing(UDp1) = False And IsNothing(UDP2) = False And IsNothing(UDP3) = False And IsNothing(UDP4) = False Then
-                                                        'читаем пользовательские свойства
-                                                        '1.читаем первое свойство
-                                                        Dim result1 As String = ""
-                                                        Dim UDpRead1 As Autodesk.Civil.DatabaseServices.UDPString = TryCast(UDp1, Autodesk.Civil.DatabaseServices.UDPString)
-                                                        Try
-                                                            result1 = EntPoint.GetUDPValue(UDpRead1).ToString
-                                                        Catch ex As System.InvalidOperationException
-                                                        End Try
-                                                        '2.читаем второе свойство
-                                                        Dim result2 As String = ""
-                                                        Dim UDpRead2 As Autodesk.Civil.DatabaseServices.UDPString = TryCast(UDP2, Autodesk.Civil.DatabaseServices.UDPString)
-                                                        Try
-                                                            result2 = EntPoint.GetUDPValue(UDpRead2).ToString
-                                                        Catch ex As System.InvalidOperationException
-                                                        End Try
-                                                        '3.читаем третье свойство
-                                                        Dim result3 As String = ""
-                                                        Dim UDpRead3 As Autodesk.Civil.DatabaseServices.UDPString = TryCast(UDP3, Autodesk.Civil.DatabaseServices.UDPString)
-                                                        Try
-                                                            result3 = EntPoint.GetUDPValue(UDpRead3).ToString
-                                                        Catch ex As System.InvalidOperationException
-                                                        End Try
-                                                        '4.Читаем четвертое свойство
-                                                        Dim result4 As String = ""
-                                                        Dim UDpRead4 As Autodesk.Civil.DatabaseServices.UDPString = TryCast(UDP4, Autodesk.Civil.DatabaseServices.UDPString)
-                                                        Try
-                                                            result4 = EntPoint.GetUDPValue(UDpRead4).ToString
-                                                        Catch ex As System.InvalidOperationException
-                                                        End Try
-                                                        'смотрим 1 свойство
-                                                        If result1 Like "" Then
-                                                            EntPoint.SetUDPValue(UDp1, KodDorZn)
-                                                            ReDim Preserve NameODField(2, 1)
-                                                            NameODField(0, 0) = NameUDPClass
-                                                            NameODField(1, 0) = "GOST_NUMBER1"
-                                                            NameODField(2, 0) = KodDorZn
-                                                            NameODField(0, 1) = NameUDPClass
-                                                            NameODField(1, 1) = "TEXT1"
-                                                            NameODField(2, 1) = DeskNameDorZn
-                                                            'смотрим 2 свойство
-                                                        ElseIf result2 Like "" Then
-                                                            EntPoint.SetUDPValue(UDP2, KodDorZn)
-                                                            ReDim Preserve NameODField(2, 1)
-                                                            NameODField(0, 0) = NameUDPClass
-                                                            NameODField(1, 0) = "GOST_NUMBER2"
-                                                            NameODField(2, 0) = KodDorZn
-                                                            NameODField(0, 1) = NameUDPClass
-                                                            NameODField(1, 1) = "TEXT2"
-                                                            NameODField(2, 1) = DeskNameDorZn
-                                                            'смотрим 3 свойство
-                                                        ElseIf result3 Like "" Then
-                                                            EntPoint.SetUDPValue(UDP3, KodDorZn)
-                                                            ReDim Preserve NameODField(2, 1)
-                                                            NameODField(0, 0) = NameUDPClass
-                                                            NameODField(1, 0) = "GOST_NUMBER3"
-                                                            NameODField(2, 0) = KodDorZn
-                                                            NameODField(0, 1) = NameUDPClass
-                                                            NameODField(1, 1) = "TEXT3"
-                                                            NameODField(2, 1) = DeskNameDorZn
-                                                            'смотрим 4 свойство
-                                                        ElseIf result4 Like "" Then
-                                                            EntPoint.SetUDPValue(UDP4, KodDorZn)
-                                                            ReDim Preserve NameODField(2, 1)
-                                                            NameODField(0, 0) = NameUDPClass
-                                                            NameODField(1, 0) = "GOST_NUMBER4"
-                                                            NameODField(2, 0) = KodDorZn
-                                                            NameODField(0, 1) = NameUDPClass
-                                                            NameODField(1, 1) = "TEXT4"
-                                                            NameODField(2, 1) = DeskNameDorZn
-                                                        Else
-                                                            EntPoint.SetUDPValue(UDp1, KodDorZn)
-                                                            ReDim Preserve NameODField(2, 1)
-                                                            NameODField(0, 0) = NameUDPClass
-                                                            NameODField(1, 0) = "GOST_NUMBER1"
-                                                            NameODField(2, 0) = KodDorZn
-                                                            NameODField(0, 1) = NameUDPClass
-                                                            NameODField(1, 1) = "TEXT1"
-                                                            NameODField(2, 1) = DeskNameDorZn
-                                                        End If
-                                                        Dim ArrayTables As String() = Nothing
-                                                        Dim boolfindTables As Boolean = FuncPropertySet.FuncFindPSetTable(EntPoint, NameTablePs)
-                                                        If boolfindTables = True Then
-                                                            Dim boolWriteData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(EntPoint, NameODField)
-                                                        End If
-                                                    End If
-                                                    '================================================================================================
-                                                    'если это блок
-                                                ElseIf TypeOf obj Is BlockReference Then
-                                                    Dim BlkObj As BlockReference = obj 'доступ к блоку
-                                                    Dim NameBlk As String = BlkObj.Name 'полное описание объекта
-                                                    Dim ArrayArrtib As String(,) = Nothing
-                                                    Dim FindBoolArrtibBlk As Boolean = AcadFunction.FuncReadAllBlockAttr(BlkObj, ArrayArrtib)
-                                                    Dim NameFieldWrite As String = "GOST_NUMBER1"
-                                                    Dim boolFindField As Boolean = False
-                                                    Dim ArrayDataBlk As String(,) = Nothing
-                                                    If IsArray(ArrayArrtib) = True Then
-                                                        For i As Integer = 0 To ArrayArrtib.GetUpperBound(1)
-                                                            Dim NameField As String = ArrayArrtib(0, i).Trim
-                                                            Dim ValZn As String = ArrayArrtib(1, i).Trim
-                                                            If IsNothing(NameField) = False Then
-                                                                If NameField.IndexOf("GOST_NUMBER1") > -1 Then
-                                                                    If ValZn.Trim.Length = 0 Or ValZn.Trim = "0" Or ValZn.Trim = "-" Then
-                                                                        boolFindField = True
-                                                                        '==========================================================================================
-                                                                        'формируем массив для записи
-                                                                        ReDim Preserve ArrayDataBlk(1, 0)
-                                                                        ArrayDataBlk(0, 0) = NameField
-                                                                        ArrayDataBlk(1, 0) = KodDorZn
-                                                                        '==========================================================================================
-                                                                        'формируем массив для расширенных данных
-                                                                        ReDim Preserve NameODField(2, 1)
-                                                                        NameODField(0, 0) = NameTablePs
-                                                                        NameODField(1, 0) = "GOST_NUMBER1"
-                                                                        NameODField(2, 0) = KodDorZn
-                                                                        NameODField(0, 1) = NameTablePs
-                                                                        NameODField(1, 1) = "TEXT1"
-                                                                        NameODField(2, 1) = DeskNameDorZn
-                                                                        boolFindField = True
-                                                                        Exit For
-                                                                    End If
-                                                                ElseIf NameField.IndexOf("GOST_NUMBER2") = 0 Then
-                                                                    If ValZn.Trim.Length = 0 Or ValZn.Trim = "0" Or ValZn.Trim = "-" Then
-                                                                        boolFindField = True
-                                                                        '==========================================================================================
-                                                                        'формируем массив для записи
-                                                                        ReDim Preserve ArrayDataBlk(1, 0)
-                                                                        ArrayDataBlk(0, 0) = NameField
-                                                                        ArrayDataBlk(1, 0) = KodDorZn
-                                                                        '==========================================================================================
-                                                                        'формируем массив для расширенных данных
-                                                                        ReDim Preserve NameODField(2, 1)
-                                                                        NameODField(0, 0) = NameTablePs
-                                                                        NameODField(1, 0) = "GOST_NUMBER2"
-                                                                        NameODField(2, 0) = KodDorZn
-                                                                        NameODField(0, 1) = NameTablePs
-                                                                        NameODField(1, 1) = "TEXT2"
-                                                                        NameODField(2, 1) = DeskNameDorZn
-                                                                        boolFindField = True
-                                                                        Exit For
-                                                                    End If
-                                                                ElseIf NameField.IndexOf("GOST_NUMBER3") = 0 Then
-                                                                    If ValZn.Trim.Length = 0 Or ValZn.Trim = "0" Or ValZn.Trim = "-" Then
-                                                                        boolFindField = True
-                                                                        '==========================================================================================
-                                                                        'формируем массив для записи
-                                                                        ReDim Preserve ArrayDataBlk(1, 0)
-                                                                        ArrayDataBlk(0, 0) = NameField
-                                                                        ArrayDataBlk(1, 0) = KodDorZn
-                                                                        '==========================================================================================
-                                                                        'формируем массив для расширенных данных
-                                                                        ReDim Preserve NameODField(2, 1)
-                                                                        NameODField(0, 0) = NameTablePs
-                                                                        NameODField(1, 0) = "GOST_NUMBER3"
-                                                                        NameODField(2, 0) = KodDorZn
-                                                                        NameODField(0, 1) = NameTablePs
-                                                                        NameODField(1, 1) = "TEXT3"
-                                                                        NameODField(2, 1) = DeskNameDorZn
-                                                                        boolFindField = True
-                                                                        Exit For
-                                                                    End If
-                                                                ElseIf NameField.IndexOf("GOST_NUMBER4") = 0 Then
-                                                                    If ValZn.Trim.Length = 0 Or ValZn.Trim = "0" Or ValZn.Trim = "-" Then
-                                                                        boolFindField = True
-                                                                        '==========================================================================================
-                                                                        'формируем массив для записи
-                                                                        ReDim Preserve ArrayDataBlk(1, 0)
-                                                                        ArrayDataBlk(0, 0) = NameField
-                                                                        ArrayDataBlk(1, 0) = KodDorZn
-                                                                        '==========================================================================================
-                                                                        'формируем массив для расширенных данных
-                                                                        ReDim Preserve NameODField(2, 1)
-                                                                        NameODField(0, 0) = NameTablePs
-                                                                        NameODField(1, 0) = "GOST_NUMBER4"
-                                                                        NameODField(2, 0) = KodDorZn
-                                                                        NameODField(0, 1) = NameTablePs
-                                                                        NameODField(1, 1) = "TEXT4"
-                                                                        NameODField(2, 1) = DeskNameDorZn
-                                                                        boolFindField = True
-                                                                        Exit For
-                                                                    End If
-                                                                End If
-                                                            End If
-                                                        Next i
-                                                    End If
-                                                    If boolFindField = True Then
-                                                        Dim BoolArrtibBlk As Boolean = AcadFunction.FuncWriteAllBlockAttr(BlkObj, ArrayDataBlk)
-                                                        Dim boolData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(BlkObj, NameODField)
-                                                    End If
+                                End If
+                                For i As Integer = 0 To ArrayPropZn.GetUpperBound(1)
+                                    Dim NameField As String = ArrayPropZn(0, i)
+                                    If NameField Like "PointGroup" Then
+                                        NameGroupDorZn = ArrayPropZn(1, i)
+                                    ElseIf NameField Like "LabelStyle" Then
+                                        NameStyleLabel = ArrayPropZn(1, i)
+                                    ElseIf NameField Like "Name" Then
+                                        NameKod = ArrayPropZn(1, i)
+                                    ElseIf NameField.Trim Like "PS" Then
+                                        NameTablePs = ArrayPropZn(1, i)
+                                    End If
+                                Next i
+                            Catch ex As System.AccessViolationException
+                                MsgBox("Память повреждена! Не удалось выполнить копирование стилей!")
+                                Exit Sub
+                            Catch ex1 As System.Exception
+                                MsgBox("Память повреждена! Не удалось выполнить копирование стилей!")
+                                Exit Sub
+                            End Try
+                            Try
+                                Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
+                                    Dim bt As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForWrite)
+                                    Dim SelectObj As PromptEntityResult = acDoc.Editor.GetEntity("^C^C " & "Выберите блок или точку COGO: ")
+                                    If Not (SelectObj.Status = PromptStatus.OK) Then
+                                        Exit Sub 'если нажали ESC то выходим из программы
+                                    End If
+                                    Dim obj As Autodesk.AutoCAD.DatabaseServices.DBObject = acTrans.GetObject(SelectObj.ObjectId, OpenMode.ForWrite)
+                                    If IsNothing(obj) = False Then
+                                        'читаем расширенные данные
+                                        Dim boolTablePs As Boolean = FuncPropertySet.FuncFindPSetTable(obj, NameTablePs)
+                                        If boolTablePs = True Then
+                                            '============================================================================================
+                                            'обрабатываем точку COGO
+                                            If TypeOf obj Is Autodesk.Civil.DatabaseServices.CogoPoint Then
+                                                Dim EntPoint As Autodesk.Civil.DatabaseServices.CogoPoint = obj
+                                                '=======================================================================================
+                                                'ищем классификацию
+                                                '=========================================================================================================
+                                                'находим классификацию
+                                                Dim udpClassification As UDPClassification = Nothing
+                                                If CivilDoc.PointUDPClassifications.Contains(NameTablePs) = True Then
+                                                    udpClassification = CivilDoc.PointUDPClassifications.Item(NameTablePs)
                                                 Else
-                                                    MsgBox("Не верный тип объекта. Выбрать можно только COGO точку или Блок. Макро прервано!!!")
+                                                    'копируем ключ-описатель
+                                                    Dim boolCreatePG As Boolean = AcadFunction.FuncCopyDeskKeyDestDraw(PutchFileTemplateDwg, NameKod, True)
+                                                End If
+                                                If CivilDoc.PointUDPClassifications.Contains(NameTablePs) = True Then
+                                                    udpClassification = CivilDoc.PointUDPClassifications.Item(NameTablePs)
+                                                Else
+                                                    MsgBox("Классификация " & NameTablePs & " не найдена. Макро прервано!!!")
                                                     Exit Sub
                                                 End If
-                                            Else
-                                                'вставляем вспомогательный блок
-                                                Dim NameBlkDesk As String = "Знак дорожный расположенный на опоре"
-                                                Dim NameBlk As String = ""
-                                                Dim ArrayPropBlk As String(,) = Nothing
-                                                Dim boolPropBlkUPK As Boolean = AcadFunction.FuncReadPropertyObjectDestDWG(PutchFileTemplateDwg, NameBlkDesk, ArrayPropBlk, "Блок")
-                                                If IsArray(ArrayPropBlk) = True Then
-                                                    For i As Integer = 0 To ArrayPropBlk.GetUpperBound(1)
-                                                        Dim NameField As String = ArrayPropBlk(0, i)
-                                                        If NameField.Trim Like "Имя объекта" Then
-                                                            NameBlk = ArrayPropBlk(1, i)
-                                                            If IsNothing(NameBlk) = False Then
-                                                                If NameBlk.Trim.Length > 0 Then
-                                                                    Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PutchFileTemplateDwg, NameBlk)
+                                                NameUDPClass = udpClassification.Name
+                                                'поля классификации
+                                                Dim UDp1 As Autodesk.Civil.DatabaseServices.UDPString = Nothing 'код знака1
+                                                Dim UDP2 As Autodesk.Civil.DatabaseServices.UDPString = Nothing 'код знака2
+                                                Dim UDP3 As Autodesk.Civil.DatabaseServices.UDPString = Nothing 'код знака3
+                                                Dim UDP4 As Autodesk.Civil.DatabaseServices.UDPString = Nothing 'код знака4
+                                                For Each IdUdp As Autodesk.Civil.DatabaseServices.UDP In CivilApplication.ActiveDocument.PointUDPs
+                                                    If IsNothing(IdUdp) = False Then
+                                                        Dim NameUdp As String = IdUdp.Name
+                                                        If IdUdp.Name Like "GOST_NUMBER1" Then
+                                                            If TypeOf IdUdp Is Autodesk.Civil.DatabaseServices.UDPString Then 'строка
+                                                                UDp1 = TryCast(IdUdp, Autodesk.Civil.DatabaseServices.UDPString)
+                                                            End If
+                                                        ElseIf IdUdp.Name Like "GOST_NUMBER2" Then
+                                                            If TypeOf IdUdp Is Autodesk.Civil.DatabaseServices.UDPString Then 'строка
+                                                                UDP2 = TryCast(IdUdp, Autodesk.Civil.DatabaseServices.UDPString)
+                                                            End If
+                                                        ElseIf IdUdp.Name Like "GOST_NUMBER3" Then
+                                                            If TypeOf IdUdp Is Autodesk.Civil.DatabaseServices.UDPString Then 'строка
+                                                                UDP3 = TryCast(IdUdp, Autodesk.Civil.DatabaseServices.UDPString)
+                                                            End If
+                                                        ElseIf IdUdp.Name Like "GOST_NUMBER4" Then
+                                                            If TypeOf IdUdp Is Autodesk.Civil.DatabaseServices.UDPString Then 'строка
+                                                                UDP4 = TryCast(IdUdp, Autodesk.Civil.DatabaseServices.UDPString)
+                                                            End If
+                                                        End If
+                                                    End If
+                                                Next
+                                                '====================================================================================================
+                                                'тело
+                                                If IsNothing(UDp1) = False And IsNothing(UDP2) = False And IsNothing(UDP3) = False And IsNothing(UDP4) = False Then
+                                                    'читаем пользовательские свойства
+                                                    '1.читаем первое свойство
+                                                    Dim result1 As String = ""
+                                                    Dim UDpRead1 As Autodesk.Civil.DatabaseServices.UDPString = TryCast(UDp1, Autodesk.Civil.DatabaseServices.UDPString)
+                                                    Try
+                                                        result1 = EntPoint.GetUDPValue(UDpRead1).ToString
+                                                    Catch ex As System.InvalidOperationException
+                                                    End Try
+                                                    '2.читаем второе свойство
+                                                    Dim result2 As String = ""
+                                                    Dim UDpRead2 As Autodesk.Civil.DatabaseServices.UDPString = TryCast(UDP2, Autodesk.Civil.DatabaseServices.UDPString)
+                                                    Try
+                                                        result2 = EntPoint.GetUDPValue(UDpRead2).ToString
+                                                    Catch ex As System.InvalidOperationException
+                                                    End Try
+                                                    '3.читаем третье свойство
+                                                    Dim result3 As String = ""
+                                                    Dim UDpRead3 As Autodesk.Civil.DatabaseServices.UDPString = TryCast(UDP3, Autodesk.Civil.DatabaseServices.UDPString)
+                                                    Try
+                                                        result3 = EntPoint.GetUDPValue(UDpRead3).ToString
+                                                    Catch ex As System.InvalidOperationException
+                                                    End Try
+                                                    '4.Читаем четвертое свойство
+                                                    Dim result4 As String = ""
+                                                    Dim UDpRead4 As Autodesk.Civil.DatabaseServices.UDPString = TryCast(UDP4, Autodesk.Civil.DatabaseServices.UDPString)
+                                                    Try
+                                                        result4 = EntPoint.GetUDPValue(UDpRead4).ToString
+                                                    Catch ex As System.InvalidOperationException
+                                                    End Try
+                                                    'смотрим 1 свойство
+                                                    If result1 Like "" Then
+                                                        EntPoint.SetUDPValue(UDp1, KodDorZn)
+                                                        ReDim Preserve NameODField(2, 1)
+                                                        NameODField(0, 0) = NameUDPClass
+                                                        NameODField(1, 0) = "GOST_NUMBER1"
+                                                        NameODField(2, 0) = KodDorZn
+                                                        NameODField(0, 1) = NameUDPClass
+                                                        NameODField(1, 1) = "TEXT1"
+                                                        NameODField(2, 1) = NameDorZn
+                                                        'смотрим 2 свойство
+                                                    ElseIf result2 Like "" Then
+                                                        EntPoint.SetUDPValue(UDP2, KodDorZn)
+                                                        ReDim Preserve NameODField(2, 1)
+                                                        NameODField(0, 0) = NameUDPClass
+                                                        NameODField(1, 0) = "GOST_NUMBER2"
+                                                        NameODField(2, 0) = KodDorZn
+                                                        NameODField(0, 1) = NameUDPClass
+                                                        NameODField(1, 1) = "TEXT2"
+                                                        NameODField(2, 1) = NameDorZn
+                                                        'смотрим 3 свойство
+                                                    ElseIf result3 Like "" Then
+                                                        EntPoint.SetUDPValue(UDP3, KodDorZn)
+                                                        ReDim Preserve NameODField(2, 1)
+                                                        NameODField(0, 0) = NameUDPClass
+                                                        NameODField(1, 0) = "GOST_NUMBER3"
+                                                        NameODField(2, 0) = KodDorZn
+                                                        NameODField(0, 1) = NameUDPClass
+                                                        NameODField(1, 1) = "TEXT3"
+                                                        NameODField(2, 1) = NameDorZn
+                                                        'смотрим 4 свойство
+                                                    ElseIf result4 Like "" Then
+                                                        EntPoint.SetUDPValue(UDP4, KodDorZn)
+                                                        ReDim Preserve NameODField(2, 1)
+                                                        NameODField(0, 0) = NameUDPClass
+                                                        NameODField(1, 0) = "GOST_NUMBER4"
+                                                        NameODField(2, 0) = KodDorZn
+                                                        NameODField(0, 1) = NameUDPClass
+                                                        NameODField(1, 1) = "TEXT4"
+                                                        NameODField(2, 1) = NameDorZn
+                                                    Else
+                                                        EntPoint.SetUDPValue(UDp1, KodDorZn)
+                                                        ReDim Preserve NameODField(2, 1)
+                                                        NameODField(0, 0) = NameUDPClass
+                                                        NameODField(1, 0) = "GOST_NUMBER1"
+                                                        NameODField(2, 0) = KodDorZn
+                                                        NameODField(0, 1) = NameUDPClass
+                                                        NameODField(1, 1) = "TEXT1"
+                                                        NameODField(2, 1) = NameDorZn
+                                                    End If
+                                                    Dim ArrayTables As String() = Nothing
+                                                    Dim boolfindTables As Boolean = FuncPropertySet.FuncFindPSetTable(EntPoint, NameTablePs)
+                                                    If boolfindTables = True Then
+                                                        Dim boolWriteData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(EntPoint, NameODField)
+                                                    End If
+                                                End If
+                                                '================================================================================================
+                                                'если это блок
+                                            ElseIf TypeOf obj Is BlockReference Then
+                                                Dim BlkObj As BlockReference = obj 'доступ к блоку
+                                                'считываем данные
+                                                Dim dataElement As StructureElement = Nothing
+                                                Dim boolReadXData As Boolean = FuncXRecords.getXRecords(BlkObj, dataElement)
+                                                Dim keyParam As String = ""
+                                                If IsNothing(dataElement) = False Then
+                                                    keyParam = dataElement.KeyParameter
+                                                End If
+                                                'данные для блока
+                                                Dim ArrayArrtib As String(,) = {}
+                                                Dim FindBoolArrtibBlk As Boolean = AcadFunction.FuncReadAllBlockAttr(BlkObj, ArrayArrtib)
+                                                Dim NameFieldWrite As String = "GOST_NUMBER1"
+                                                Dim boolFindField As Boolean = False
+                                                Dim ArrayDataBlk As String(,) = {}
+                                                If ArrayArrtib.Length > 0 Then
+                                                    For i As Integer = 0 To ArrayArrtib.GetUpperBound(1)
+                                                        Dim NameField As String = ArrayArrtib(0, i).Trim
+                                                        Dim ValZn As String = ArrayArrtib(1, i).Trim
+                                                        If IsNothing(NameField) = False Then
+                                                            If NameField.IndexOf("GOST_NUMBER1") > -1 Then
+                                                                If ValZn.Trim.Length = 0 Or ValZn.Trim = "0" Or ValZn.Trim = "-" Then
+                                                                    boolFindField = True
+                                                                    '==========================================================================================
+                                                                    'формируем массив для записи
+                                                                    ReDim Preserve ArrayDataBlk(1, 0)
+                                                                    ArrayDataBlk(0, 0) = NameField
+                                                                    ArrayDataBlk(1, 0) = KodDorZn
+                                                                    '==========================================================================================
+                                                                    'формируем массив для расширенных данных
+                                                                    ReDim Preserve NameODField(2, 1)
+                                                                    NameODField(0, 0) = NameTablePs
+                                                                    NameODField(1, 0) = "GOST_NUMBER1"
+                                                                    NameODField(2, 0) = KodDorZn
+                                                                    NameODField(0, 1) = NameTablePs
+                                                                    NameODField(1, 1) = "TEXT1"
+                                                                    NameODField(2, 1) = NameDorZn
+                                                                    boolFindField = True
+                                                                    keyParam = CadastralTools.JsonValidator.SetJsonFieldValue(keyParam, "GOST_NUMBER1", KodDorZn)
+                                                                    keyParam = CadastralTools.JsonValidator.SetJsonFieldValue(keyParam, "TEXT1", NameDorZn)
+                                                                    Exit For
+                                                                End If
+                                                            ElseIf NameField.IndexOf("GOST_NUMBER2") = 0 Then
+                                                                If ValZn.Trim.Length = 0 Or ValZn.Trim = "0" Or ValZn.Trim = "-" Then
+                                                                    boolFindField = True
+                                                                    '==========================================================================================
+                                                                    'формируем массив для записи
+                                                                    ReDim Preserve ArrayDataBlk(1, 0)
+                                                                    ArrayDataBlk(0, 0) = NameField
+                                                                    ArrayDataBlk(1, 0) = KodDorZn
+                                                                    '==========================================================================================
+                                                                    'формируем массив для расширенных данных
+                                                                    ReDim Preserve NameODField(2, 1)
+                                                                    NameODField(0, 0) = NameTablePs
+                                                                    NameODField(1, 0) = "GOST_NUMBER2"
+                                                                    NameODField(2, 0) = KodDorZn
+                                                                    NameODField(0, 1) = NameTablePs
+                                                                    NameODField(1, 1) = "TEXT2"
+                                                                    NameODField(2, 1) = NameDorZn
+                                                                    boolFindField = True
+                                                                    keyParam = CadastralTools.JsonValidator.SetJsonFieldValue(keyParam, "GOST_NUMBER2", KodDorZn)
+                                                                    keyParam = CadastralTools.JsonValidator.SetJsonFieldValue(keyParam, "TEXT2", NameDorZn)
+                                                                    Exit For
+                                                                End If
+                                                            ElseIf NameField.IndexOf("GOST_NUMBER3") = 0 Then
+                                                                If ValZn.Trim.Length = 0 Or ValZn.Trim = "0" Or ValZn.Trim = "-" Then
+                                                                    boolFindField = True
+                                                                    '==========================================================================================
+                                                                    'формируем массив для записи
+                                                                    ReDim Preserve ArrayDataBlk(1, 0)
+                                                                    ArrayDataBlk(0, 0) = NameField
+                                                                    ArrayDataBlk(1, 0) = KodDorZn
+                                                                    '==========================================================================================
+                                                                    'формируем массив для расширенных данных
+                                                                    ReDim Preserve NameODField(2, 1)
+                                                                    NameODField(0, 0) = NameTablePs
+                                                                    NameODField(1, 0) = "GOST_NUMBER3"
+                                                                    NameODField(2, 0) = KodDorZn
+                                                                    NameODField(0, 1) = NameTablePs
+                                                                    NameODField(1, 1) = "TEXT3"
+                                                                    NameODField(2, 1) = NameDorZn
+                                                                    boolFindField = True
+                                                                    keyParam = CadastralTools.JsonValidator.SetJsonFieldValue(keyParam, "GOST_NUMBER3", KodDorZn)
+                                                                    keyParam = CadastralTools.JsonValidator.SetJsonFieldValue(keyParam, "TEXT3", NameDorZn)
+                                                                    Exit For
+                                                                End If
+                                                            ElseIf NameField.IndexOf("GOST_NUMBER4") = 0 Then
+                                                                If ValZn.Trim.Length = 0 Or ValZn.Trim = "0" Or ValZn.Trim = "-" Then
+                                                                    boolFindField = True
+                                                                    '==========================================================================================
+                                                                    'формируем массив для записи
+                                                                    ReDim Preserve ArrayDataBlk(1, 0)
+                                                                    ArrayDataBlk(0, 0) = NameField
+                                                                    ArrayDataBlk(1, 0) = KodDorZn
+                                                                    '==========================================================================================
+                                                                    'формируем массив для расширенных данных
+                                                                    ReDim Preserve NameODField(2, 1)
+                                                                    NameODField(0, 0) = NameTablePs
+                                                                    NameODField(1, 0) = "GOST_NUMBER4"
+                                                                    NameODField(2, 0) = KodDorZn
+                                                                    NameODField(0, 1) = NameTablePs
+                                                                    NameODField(1, 1) = "TEXT4"
+                                                                    NameODField(2, 1) = NameDorZn
+                                                                    boolFindField = True
+                                                                    keyParam = CadastralTools.JsonValidator.SetJsonFieldValue(keyParam, "GOST_NUMBER4", KodDorZn)
+                                                                    keyParam = CadastralTools.JsonValidator.SetJsonFieldValue(keyParam, "TEXT4", NameDorZn)
                                                                     Exit For
                                                                 End If
                                                             End If
                                                         End If
                                                     Next i
                                                 End If
-                                                If bt.Has(NameBlk) = True Then
-                                                    'вставляем блок
-                                                    If TypeOf obj Is Autodesk.Civil.DatabaseServices.CogoPoint Then
-                                                        Dim EntPoint As Autodesk.Civil.DatabaseServices.CogoPoint = obj
-                                                        LocationPointZn = EntPoint.Location
-                                                    ElseIf TypeOf obj Is BlockReference Then
-                                                        Dim BlkObj As BlockReference = obj 'доступ к блоку
-                                                        LocationPointZn = BlkObj.Position
-                                                    Else
-                                                        MsgBox("Не верный тип объекта. Выбрать можно только COGO точку или Блок. Макро прервано!!!")
-                                                        Exit Sub
-                                                    End If
-                                                    Dim blkZn As BlockReference = AcadFunction.FuncInsBlkByArrayProperties(LocationPointZn, ArrayPropBlk, 0)
-                                                    If IsNothing(blkZn) = False Then
-                                                        If blkZn.Id.IsNull = False Then
-                                                            Dim arrayDataBlk As String(,) = Nothing
-                                                            ReDim Preserve arrayDataBlk(1, 0)
-                                                            arrayDataBlk(0, 0) = "GOST_NUMBER1"
-                                                            arrayDataBlk(1, 0) = KodDorZn
-                                                            Dim BoolwriteArrtibBlk As Boolean = AcadFunction.FuncWriteAllBlockAttr(blkZn, arrayDataBlk)
+                                                If boolFindField = True Then
+                                                    Dim BoolArrtibBlk As Boolean = AcadFunction.FuncWriteAllBlockAttr(BlkObj, ArrayDataBlk)
+                                                    Dim boolData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(BlkObj, NameODField)
+                                                End If
+                                                If IsNothing(dataElement) = False Then
+                                                    dataElement.KeyParameter = keyParam
+                                                    Dim recData As Boolean = FuncXRecords.setXRecords(BlkObj, dataElement)
+                                                End If
+                                            Else
+                                                MsgBox("Не верный тип объекта. Выбрать можно только COGO точку или Блок. Макро прервано!!!")
+                                                Exit Sub
+                                            End If
+                                        Else
+                                            'вставляем вспомогательный блок
+                                            Dim NameBlkDesk As String = "Знак дорожный расположенный на опоре"
+                                            Dim NameBlk As String = ""
+                                            Dim ArrayPropBlk As String(,) = Nothing
+                                            Dim boolPropBlkUPK As Boolean = AcadFunction.FuncReadPropertyObjectDestDWG(PutchFileTemplateDwg, NameBlkDesk, ArrayPropBlk, "Блок")
+                                            If IsArray(ArrayPropBlk) = True Then
+                                                For i As Integer = 0 To ArrayPropBlk.GetUpperBound(1)
+                                                    Dim NameField As String = ArrayPropBlk(0, i)
+                                                    If NameField.Trim Like "Имя объекта" Then
+                                                        NameBlk = ArrayPropBlk(1, i)
+                                                        If IsNothing(NameBlk) = False Then
+                                                            If NameBlk.Trim.Length > 0 Then
+                                                                Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PutchFileTemplateDwg, NameBlk)
+                                                                Exit For
+                                                            End If
                                                         End If
                                                     End If
-                                                    If IsNothing(blkZn) = False Then
-                                                        If blkZn.Id.IsNull = False Then
-                                                            'находим таблицу PS по имени (IDTablePS не заполнялся)
-                                                            Dim idPsTableDor As ObjectId = Nothing
-                                                            Dim dictPsDor As Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions = New Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(acCurDb)
-                                                            If dictPsDor.Has(NameTablePs, acTrans) = True Then
-                                                                idPsTableDor = dictPsDor.GetAt(NameTablePs)
-                                                            End If
-                                                            If idPsTableDor.IsNull = False Then
-                                                                Dim boolInsTable As Boolean = FuncPropertySet.FuncAddDataSetProperties(blkZn, idPsTableDor)
-                                                                If boolInsTable = True Then
-                                                                    Dim boolData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(blkZn, NameODField)
-                                                                End If
+                                                Next i
+                                            End If
+                                            If bt.Has(NameBlk) = True Then
+                                                'вставляем блок
+                                                If TypeOf obj Is Autodesk.Civil.DatabaseServices.CogoPoint Then
+                                                    Dim EntPoint As Autodesk.Civil.DatabaseServices.CogoPoint = obj
+                                                    LocationPointZn = EntPoint.Location
+                                                ElseIf TypeOf obj Is BlockReference Then
+                                                    Dim BlkObj As BlockReference = obj 'доступ к блоку
+                                                    LocationPointZn = BlkObj.Position
+                                                Else
+                                                    MsgBox("Не верный тип объекта. Выбрать можно только COGO точку или Блок. Макро прервано!!!")
+                                                    Exit Sub
+                                                End If
+                                                Dim blkZn As BlockReference = AcadFunction.FuncInsBlkByArrayProperties(LocationPointZn, ArrayPropBlk, 0)
+                                                If IsNothing(blkZn) = False Then
+                                                    If blkZn.Id.IsNull = False Then
+                                                        Dim arrayDataBlk As String(,) = Nothing
+                                                        ReDim Preserve arrayDataBlk(1, 0)
+                                                        arrayDataBlk(0, 0) = "GOST_NUMBER1"
+                                                        arrayDataBlk(1, 0) = KodDorZn
+                                                        Dim BoolwriteArrtibBlk As Boolean = AcadFunction.FuncWriteAllBlockAttr(blkZn, arrayDataBlk)
+                                                    End If
+                                                End If
+                                                If IsNothing(blkZn) = False Then
+                                                    If blkZn.Id.IsNull = False Then
+                                                        'находим таблицу PS по имени (IDTablePS не заполнялся)
+                                                        Dim idPsTableDor As ObjectId = Nothing
+                                                        Dim dictPsDor As Autodesk.Aec.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions = New Autodesk.Aec.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(acCurDb)
+                                                        If dictPsDor.Has(NameTablePs, acTrans) = True Then
+                                                            idPsTableDor = dictPsDor.GetAt(NameTablePs)
+                                                        End If
+                                                        If idPsTableDor.IsNull = False Then
+                                                            Dim boolInsTable As Boolean = FuncPropertySet.FuncAddDataSetProperties(blkZn, idPsTableDor)
+                                                            If boolInsTable = True Then
+                                                                Dim boolData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(blkZn, NameODField)
                                                             End If
                                                         End If
                                                     End If
                                                 End If
                                             End If
-line6:
                                         End If
-                                        acTrans.Commit()
-                                    End Using
-                                Catch ex As System.AccessViolationException
-                                Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                                Catch ex As System.Exception
-                                End Try
-                            Else
-                                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                                'рисование условных знаков
-                                Dim categoryZn As String = listPropertiesObject.Item(1)
-                                Dim tableZn As String = listPropertiesObject.Item(2)
-                                'Dim typeZn As StructureElement.typeGeometryObject? = StructureElement.GetEnumByDescription(Of StructureElement.typeGeometryObject)(listPropertiesObject.Item(3))
-                                Dim typeZn As StructureElement.typeGeometryObject = listPropertiesObject.Item(3)
-                                Dim deskObject As String = listPropertiesObject.Item(4)
-                                Dim tablePs As String = If(IsNothing(DataGrid.Tag), "", DataGrid.Tag.ToString)
-                                Dim putchFileXML As String = listPropertiesObject.Item(5)
-                                Dim putchFileDWG As String = putchFileXML.Replace(".xml", ".dwg")
-                                Dim ArrayParametrZn As String(,) = listPropertiesObject.Item(6)
-                                DataGrid.CommitEdit()
-                                'делаем словарь из датагрид
-                                Dim dictPropertiesGridVal As Dictionary(Of String, String) = CadastralTools.WPFDataGrid.convertCustomerDataToDictonary(DirectCast(DataGrid.ItemsSource, ObservableCollection(Of CadastralTools.WPFDataGrid)))
-                                'Dim keyParameters As String = CadastralTools.WPFDataGrid.serializeCustomerDataToJson(DirectCast(DataGrid.ItemsSource, ObservableCollection(Of CadastralTools.WPFDataGrid)))
-                                Dim ArrayODRec As String(,) = {}
-                                'Dim dataStructyres As StructureElement = StructureElement.createStructureElement(categoryZn, tableZn, If(typeZn.HasValue, typeZn.Value, StructureElement.typeGeometryObject.block), deskObject, tablePs, "", keyParameters, "")
+line6:
+                                    End If
+                                    acTrans.Commit()
+                                End Using
+                            Catch ex As System.AccessViolationException
+                            Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                            Catch ex As System.Exception
+                            End Try
+                        Else
+                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                            'рисование условных знаков
+                            Dim categoryZn As String = listPropertiesObject.Item(1)
+                            Dim tableZn As String = listPropertiesObject.Item(2)
+                            'Dim typeZn As StructureElement.typeGeometryObject? = StructureElement.GetEnumByDescription(Of StructureElement.typeGeometryObject)(listPropertiesObject.Item(3))
+                            Dim typeZn As StructureElement.typeGeometryObject = listPropertiesObject.Item(3)
+                            Dim deskObject As String = listPropertiesObject.Item(4)
+                            Dim tablePs As String = If(IsNothing(DataGrid.Tag), "", DataGrid.Tag.ToString)
+                            Dim putchFileXML As String = listPropertiesObject.Item(5)
+                            Dim putchFileDWG As String = putchFileXML.Replace(".xml", ".dwg")
+                            Dim ArrayParametrZn As String(,) = listPropertiesObject.Item(6)
+                            DataGrid.CommitEdit()
+                            'делаем словарь из датагрид
+                            Dim dictPropertiesGridVal As Dictionary(Of String, String) = CadastralTools.WPFDataGrid.convertCustomerDataToDictonary(DirectCast(DataGrid.ItemsSource, ObservableCollection(Of CadastralTools.WPFDataGrid)))
+                            'Dim keyParameters As String = CadastralTools.WPFDataGrid.serializeCustomerDataToJson(DirectCast(DataGrid.ItemsSource, ObservableCollection(Of CadastralTools.WPFDataGrid)))
+                            Dim ArrayODRec As String(,) = {}
+                            'Dim dataStructyres As StructureElement = StructureElement.createStructureElement(categoryZn, tableZn, If(typeZn.HasValue, typeZn.Value, StructureElement.typeGeometryObject.block), deskObject, tablePs, "", keyParameters, "")
 
-                                Dim acSurf As TinSurface = Nothing
-                                Dim acAlign As Alignment = Nothing
-                                Dim offset As Double = 0
-                                'достаем масштаб файла-шаблона
-                                Dim MDest As Double = AcadFunction.FuncReadCurrentAnnoDestDraw(putchFileDWG)
-                                'определяем масштаб целевого чертежа
-                                Dim NameAnno As String = comboBox.Text
-                                Dim annoScale As AnnotationScale = AcadFunction.FuncReadAnnotativeScaleDWGByName(NameAnno)
-                                Dim M As Double = 1
-                                If IsNothing(annoScale) = False Then
-                                    Dim MDraw As Double = (annoScale.PaperUnits / annoScale.Scale) * 1000
-                                    M = MDraw / MDest
-                                End If
-                                '==========================================================================================================================
-                                'имя объекта
-                                Dim NameObject As String = ""
-                                Dim IDNameObject As ObjectId = Nothing
-                                'слой
-                                Dim NameLayer As String = "0"
-                                Dim IDNameLayer As ObjectId = Nothing
-                                Dim NameLayerIsh As String = ""
-                                'цвет
-                                Dim IndColor As Integer = 256
-                                'вес линии
-                                Dim LineWidth As Integer = 20
-                                'масштаб объекта
-                                Dim Scale As Double = 1
-                                'масштаб линии
-                                Dim LineScale As Double = 1
-                                'тип линии для блоков и т.п.
-                                Dim LineTypeName As String = "ПоСлою"
-                                Dim IDLineTypeName As ObjectId = Nothing
-                                'глобальная ширина
-                                Dim GScale As Double = 0
-                                'PS
-                                Dim PSTable As String = ""
-                                Dim idPsTable As ObjectId = Nothing
-                                'группа точек
-                                Dim PointGroup As String = ""
-                                Dim idPointGroup As ObjectId = Nothing
-                                'стиль маркера
-                                Dim styleMarker As String = ""
-                                Dim idStyleMarker As ObjectId = Nothing
-                                'площадка
-                                Dim nameSite As String = ""
-                                Dim IdSite As ObjectId = Nothing
-                                'высота ячейки таблицы
-                                Dim rowheight As Double = 4
-                                'высота текста
-                                Dim textheight As Double = 2.5
-                                'цвет текста
-                                Dim textColor As Integer = 256
-                                'стиль текста
-                                Dim TextStyle As String = ""
-                                Dim idTextStyle As ObjectId = Nothing
-                                'высота стрелки для мультивыноски
-                                Dim arrowSize As Double = 2
-                                'примечание
-                                Dim Note As String = ""
-                                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                                'копирование объектов их внешнего файла
-                                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                                Dim cadastralStyle As StyleCadastralObject = New StyleCadastralObject()
-                                cadastralStyle.DBDrawing = acCurDb
-                                cadastralStyle.TemplateDWG = putchFileDWG
-                                cadastralStyle.TemplateXML = putchFileXML
-                                Dim cadastralLineStyle As CadastralPolylineStyle = Nothing
-                                Dim cadastralBlockStyle As CadastralBlockStyle = Nothing
-                                Dim cadastralLeaderStyle As CadastralLeaderStyle = Nothing
-                                Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
-                                    If IsArray(ArrayParametrZn) = True Then
-                                        For i As Integer = 0 To ArrayParametrZn.GetUpperBound(1)
-                                            Dim dataField As String = ArrayParametrZn(0, i)
-                                            Dim val As String = ArrayParametrZn(1, i)
-                                            If IsNothing(val) = False Then
-                                                If val.Trim.Length > 0 Then
-                                                    If dataField Like "Name" Then
-                                                        If typeZn = typeGeometryObject.line Or typeZn = typeGeometryObject.polygon Or typeZn = typeGeometryObject.polyline Then
-                                                            'копируем тип линии
-                                                            cadastralLineStyle = New CadastralPolylineStyle()
-                                                            cadastralLineStyle.DBDrawing = acCurDb
-                                                            cadastralLineStyle.TemplateDWG = putchFileDWG
-                                                            cadastralLineStyle.TemplateXML = putchFileXML
-                                                            Dim boolTypeline As Boolean = cadastralLineStyle.createLineStyle(ArrayParametrZn)
-                                                            Dim acLineTypTbl As LinetypeTable = acTrans.GetObject(acCurDb.LinetypeTableId, OpenMode.ForRead)
-                                                            If acLineTypTbl.Has(val) = False Then
-                                                                If UserProperties.CheboxStyle.IsChecked = False Then
-                                                                    'создаем стили из xml
-                                                                    Dim arrayPropertiesLine As String(,) = {}
-                                                                    Dim boolReadTypeLine As Boolean = CadastralTools.TemplateXML.FuncReadLineTypeInfoToXML(putchFileXML, val, arrayPropertiesLine)
-                                                                    If arrayPropertiesLine.Length > 0 Then
-                                                                        Dim nameTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "NameLineType")
-                                                                        Dim deskTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "DeskLineType")
-                                                                        Dim codeTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "CodeLineType")
-                                                                        If IsNothing(nameTypeLine) = False And IsNothing(deskTypeLine) = False Then
-                                                                            If nameTypeLine.Trim.Length > 0 And codeTypeLine.Trim.Length > 0 Then
-                                                                                If IsNothing(deskTypeLine) = True Then deskTypeLine = nameTypeLine
-                                                                                If deskTypeLine.Trim.Length = 0 Then deskTypeLine = nameTypeLine
-                                                                                Dim recTypeline As LinetypeTableRecord = cadastralLineStyle.createTypeLineByCode(nameTypeLine, deskTypeLine, codeTypeLine)
-                                                                            End If
+                            Dim acSurf As TinSurface = Nothing
+                            Dim acAlign As Alignment = Nothing
+                            Dim offset As Double = 0
+                            'достаем масштаб файла-шаблона
+                            Dim MDest As Double = AcadFunction.FuncReadCurrentAnnoDestDraw(putchFileDWG)
+                            'определяем масштаб целевого чертежа
+                            Dim NameAnno As String = comboBox.Text
+                            Dim annoScale As AnnotationScale = AcadFunction.FuncReadAnnotativeScaleDWGByName(NameAnno)
+                            Dim M As Double = 1
+                            If IsNothing(annoScale) = False Then
+                                Dim MDraw As Double = (annoScale.PaperUnits / annoScale.Scale) * 1000
+                                M = MDraw / MDest
+                            End If
+                            '==========================================================================================================================
+                            'имя объекта
+                            Dim NameObject As String = ""
+                            Dim IDNameObject As ObjectId = Nothing
+                            'слой
+                            Dim NameLayer As String = "0"
+                            Dim IDNameLayer As ObjectId = Nothing
+                            Dim NameLayerIsh As String = ""
+                            'цвет
+                            Dim IndColor As Integer = 256
+                            'вес линии
+                            Dim LineWidth As Integer = 20
+                            'масштаб объекта
+                            Dim Scale As Double = 1
+                            'масштаб линии
+                            Dim LineScale As Double = 1
+                            'тип линии для блоков и т.п.
+                            Dim LineTypeName As String = "ПоСлою"
+                            Dim IDLineTypeName As ObjectId = Nothing
+                            'глобальная ширина
+                            Dim GScale As Double = 0
+                            'PS
+                            Dim PSTable As String = ""
+                            Dim idPsTable As ObjectId = Nothing
+                            'группа точек
+                            Dim PointGroup As String = ""
+                            Dim idPointGroup As ObjectId = Nothing
+                            'стиль маркера
+                            Dim styleMarker As String = ""
+                            Dim idStyleMarker As ObjectId = Nothing
+                            'площадка
+                            Dim nameSite As String = ""
+                            Dim IdSite As ObjectId = Nothing
+                            'высота ячейки таблицы
+                            Dim rowheight As Double = 4
+                            'высота текста
+                            Dim textheight As Double = 2.5
+                            'цвет текста
+                            Dim textColor As Integer = 256
+                            'стиль текста
+                            Dim TextStyle As String = ""
+                            Dim idTextStyle As ObjectId = Nothing
+                            'высота стрелки для мультивыноски
+                            Dim arrowSize As Double = 2
+                            'примечание
+                            Dim Note As String = ""
+                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                            'копирование объектов их внешнего файла
+                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                            Dim cadastralStyle As StyleCadastralObject = New StyleCadastralObject()
+                            cadastralStyle.DBDrawing = acCurDb
+                            cadastralStyle.TemplateDWG = putchFileDWG
+                            cadastralStyle.TemplateXML = putchFileXML
+                            Dim cadastralLineStyle As CadastralPolylineStyle = Nothing
+                            Dim cadastralBlockStyle As CadastralBlockStyle = Nothing
+                            Dim cadastralLeaderStyle As CadastralLeaderStyle = Nothing
+                            Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
+                                If IsArray(ArrayParametrZn) = True Then
+                                    For i As Integer = 0 To ArrayParametrZn.GetUpperBound(1)
+                                        Dim dataField As String = ArrayParametrZn(0, i)
+                                        Dim val As String = ArrayParametrZn(1, i)
+                                        If IsNothing(val) = False Then
+                                            If val.Trim.Length > 0 Then
+                                                If dataField Like "Name" Then
+                                                    If typeZn = typeGeometryObject.line Or typeZn = typeGeometryObject.polygon Or typeZn = typeGeometryObject.polyline Then
+                                                        'копируем тип линии
+                                                        cadastralLineStyle = New CadastralPolylineStyle()
+                                                        cadastralLineStyle.DBDrawing = acCurDb
+                                                        cadastralLineStyle.TemplateDWG = putchFileDWG
+                                                        cadastralLineStyle.TemplateXML = putchFileXML
+                                                        Dim boolTypeline As Boolean = cadastralLineStyle.createLineStyle(ArrayParametrZn)
+                                                        Dim acLineTypTbl As LinetypeTable = acTrans.GetObject(acCurDb.LinetypeTableId, OpenMode.ForRead)
+                                                        If acLineTypTbl.Has(val) = False Then
+                                                            If UserProperties.CheboxStyle.IsChecked = False Then
+                                                                'создаем стили из xml
+                                                                Dim arrayPropertiesLine As String(,) = {}
+                                                                Dim boolReadTypeLine As Boolean = CadastralTools.TemplateXML.FuncReadLineTypeInfoToXML(putchFileXML, val, arrayPropertiesLine)
+                                                                If arrayPropertiesLine.Length > 0 Then
+                                                                    Dim nameTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "NameLineType")
+                                                                    Dim deskTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "DeskLineType")
+                                                                    Dim codeTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "CodeLineType")
+                                                                    If IsNothing(nameTypeLine) = False And IsNothing(deskTypeLine) = False Then
+                                                                        If nameTypeLine.Trim.Length > 0 And codeTypeLine.Trim.Length > 0 Then
+                                                                            If IsNothing(deskTypeLine) = True Then deskTypeLine = nameTypeLine
+                                                                            If deskTypeLine.Trim.Length = 0 Then deskTypeLine = nameTypeLine
+                                                                            Dim recTypeline As LinetypeTableRecord = cadastralLineStyle.createTypeLineByCode(nameTypeLine, deskTypeLine, codeTypeLine)
                                                                         End If
                                                                     End If
-                                                                Else
-                                                                    Dim boolCreateTypeLine As Boolean = StyleCadastralObject.copyTypeLineDestDraw(putchFileDWG, val)
                                                                 End If
-                                                            End If
-                                                        ElseIf typeZn = typeGeometryObject.block Then
-                                                            'копируем определение блока
-                                                            Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
-                                                            If acBlkTbl.Has(val) = False Then
-                                                                Dim boolinsBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(putchFileDWG, val)
-                                                            End If
-                                                        ElseIf typeZn = typeGeometryObject.leader Then
-                                                            'копируем стиль мультилинии
-                                                            Dim mlDict As DBDictionary = acTrans.GetObject(acCurDb.MLStyleDictionaryId, OpenMode.ForRead)
-                                                            If mlDict.Contains(val) = False Then
-                                                                Dim boolStyleMLine As Boolean = AcadFunction.FuncCreateTypeMLineDestDraw(putchFileDWG, val)
-                                                            End If
-                                                        ElseIf typeZn = typeGeometryObject.mLine Then
-                                                            'копируем стиль мультивыноски
-                                                            Dim IDMLeaderStyles As ObjectId = CadastralLeaderStyle.getStyleId(acCurDb, val)
-                                                            If IsNothing(IDMLeaderStyles) = True Then
-                                                                Dim boolStyleMLeader As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(putchFileDWG, val)
-                                                            ElseIf IDMLeaderStyles.IsNull = True Then
-                                                                Dim boolStyleMLeader As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(putchFileDWG, val)
                                                             Else
-                                                                If UserProperties.CheboxStyle.IsChecked = True Then
-                                                                    Dim boolStyleMLeader As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(putchFileDWG, val, True)
-                                                                End If
+                                                                Dim boolCreateTypeLine As Boolean = StyleCadastralObject.copyTypeLineDestDraw(putchFileDWG, val)
                                                             End If
-                                                        ElseIf typeZn = typeGeometryObject.table Then
-                                                            'копируем стиль таблицы
-                                                            Dim acTableStyleTbl As DBDictionary = acTrans.GetObject(acCurDb.TableStyleDictionaryId, OpenMode.ForRead)
-                                                            Dim findTable As Boolean = False
-                                                            For Each id As DBDictionaryEntry In acTableStyleTbl
-                                                                If id.Key Like val Then
-                                                                    findTable = True
-                                                                    Exit For
-                                                                End If
-                                                            Next
-                                                            If findTable = False Then
+                                                        End If
+                                                    ElseIf typeZn = typeGeometryObject.block Then
+                                                        'копируем определение блока
+                                                        Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
+                                                        If acBlkTbl.Has(val) = False Then
+                                                            Dim boolinsBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(putchFileDWG, val)
+                                                        End If
+                                                    ElseIf typeZn = typeGeometryObject.leader Then
+                                                        'копируем стиль мультилинии
+                                                        Dim mlDict As DBDictionary = acTrans.GetObject(acCurDb.MLStyleDictionaryId, OpenMode.ForRead)
+                                                        If mlDict.Contains(val) = False Then
+                                                            Dim boolStyleMLine As Boolean = AcadFunction.FuncCreateTypeMLineDestDraw(putchFileDWG, val)
+                                                        End If
+                                                    ElseIf typeZn = typeGeometryObject.mLine Then
+                                                        'копируем стиль мультивыноски
+                                                        Dim IDMLeaderStyles As ObjectId = CadastralLeaderStyle.getStyleId(acCurDb, val)
+                                                        If IsNothing(IDMLeaderStyles) = True Then
+                                                            Dim boolStyleMLeader As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(putchFileDWG, val)
+                                                        ElseIf IDMLeaderStyles.IsNull = True Then
+                                                            Dim boolStyleMLeader As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(putchFileDWG, val)
+                                                        Else
+                                                            If UserProperties.CheboxStyle.IsChecked = True Then
+                                                                Dim boolStyleMLeader As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(putchFileDWG, val, True)
+                                                            End If
+                                                        End If
+                                                    ElseIf typeZn = typeGeometryObject.table Then
+                                                        'копируем стиль таблицы
+                                                        Dim acTableStyleTbl As DBDictionary = acTrans.GetObject(acCurDb.TableStyleDictionaryId, OpenMode.ForRead)
+                                                        Dim findTable As Boolean = False
+                                                        For Each id As DBDictionaryEntry In acTableStyleTbl
+                                                            If id.Key Like val Then
+                                                                findTable = True
+                                                                Exit For
+                                                            End If
+                                                        Next
+                                                        If findTable = False Then
+                                                            Dim boolCopyTable As Boolean = AcadFunction.FuncCopyTablePSDestDraw(putchFileDWG, val)
+                                                        Else
+                                                            If UserProperties.CheboxStyle.IsChecked = True Then
                                                                 Dim boolCopyTable As Boolean = AcadFunction.FuncCopyTablePSDestDraw(putchFileDWG, val)
                                                             Else
-                                                                If UserProperties.CheboxStyle.IsChecked = True Then
-                                                                    Dim boolCopyTable As Boolean = AcadFunction.FuncCopyTablePSDestDraw(putchFileDWG, val)
-                                                                Else
-                                                                    Dim boolCopyTable As Boolean = True
-                                                                End If
+                                                                Dim boolCopyTable As Boolean = True
                                                             End If
-                                                        ElseIf typeZn = typeGeometryObject.dimension Then
-                                                            'копируем стиль таблицы
-                                                            Dim acDimStyleTbl As DimStyleTable = acTrans.GetObject(acCurDb.DimStyleTableId, OpenMode.ForRead)
-                                                            If acDimStyleTbl.Has(val) = False Then
-                                                                Dim boolinsBlk As Boolean = AcadFunction.FuncCreateDimStyleDestDraw(putchFileDWG, val)
+                                                        End If
+                                                    ElseIf typeZn = typeGeometryObject.dimension Then
+                                                        'копируем стиль таблицы
+                                                        Dim acDimStyleTbl As DimStyleTable = acTrans.GetObject(acCurDb.DimStyleTableId, OpenMode.ForRead)
+                                                        If acDimStyleTbl.Has(val) = False Then
+                                                            Dim boolinsBlk As Boolean = AcadFunction.FuncCreateDimStyleDestDraw(putchFileDWG, val)
+                                                        Else
+                                                            If UserProperties.CheboxStyle.IsChecked = True Then
+                                                                Dim boolinsBlk As Boolean = AcadFunction.FuncCreateDimStyleDestDraw(putchFileDWG, val, True)
+                                                            Else
+                                                                Dim boolinsBlk As Boolean = True
+                                                            End If
+                                                        End If
+                                                    ElseIf typeZn = typeGeometryObject.featureLine Then
+                                                        'копируем стиль характерной линии
+                                                        Dim idFeatureLineStyle As ObjectId = Nothing
+                                                        Try
+                                                            idFeatureLineStyle = CivilDoc.Styles.FeatureLineStyles.Item(val)
+                                                        Catch ex As System.ArgumentException
+                                                        End Try
+                                                        If IsNothing(idFeatureLineStyle) = False Then
+                                                            If idFeatureLineStyle.IsNull = True Then
+                                                                Dim boolCreateFeatyreLineStyle As Boolean = AcadFunction.FuncCopyFeatureLineStyleDestDraw(putchFileDWG, val)
                                                             Else
                                                                 If UserProperties.CheboxStyle.IsChecked = True Then
-                                                                    Dim boolinsBlk As Boolean = AcadFunction.FuncCreateDimStyleDestDraw(putchFileDWG, val, True)
-                                                                Else
-                                                                    Dim boolinsBlk As Boolean = True
-                                                                End If
-                                                            End If
-                                                        ElseIf typeZn = typeGeometryObject.featureLine Then
-                                                            'копируем стиль характерной линии
-                                                            Dim idFeatureLineStyle As ObjectId = Nothing
-                                                            Try
-                                                                idFeatureLineStyle = CivilDoc.Styles.FeatureLineStyles.Item(val)
-                                                            Catch ex As System.ArgumentException
-                                                            End Try
-                                                            If IsNothing(idFeatureLineStyle) = False Then
-                                                                If idFeatureLineStyle.IsNull = True Then
-                                                                    Dim boolCreateFeatyreLineStyle As Boolean = AcadFunction.FuncCopyFeatureLineStyleDestDraw(putchFileDWG, val)
-                                                                Else
-                                                                    If UserProperties.CheboxStyle.IsChecked = True Then
-                                                                        Dim boolCreateFeatyreLineStyle As Boolean = AcadFunction.FuncCopyFeatureLineStyleDestDraw(putchFileDWG, val, True)
-                                                                    End If
-                                                                End If
-                                                            Else
-                                                                If UserProperties.CheboxFeatureLine.IsChecked = True Then
                                                                     Dim boolCreateFeatyreLineStyle As Boolean = AcadFunction.FuncCopyFeatureLineStyleDestDraw(putchFileDWG, val, True)
                                                                 End If
                                                             End If
-                                                        ElseIf typeZn = typeGeometryObject.pointCOGO Then
-                                                            'копируем ключ-описатель
-                                                            Dim pdKeySetIds As ObjectIdCollection = Autodesk.Civil.DatabaseServices.PointDescriptionKeySetCollection.GetPointDescriptionKeySets(acCurDb).SearchOrder
-                                                            Dim boolKey As Boolean = False
-                                                            If pdKeySetIds.Count > 0 Then
-                                                                For Each idKeySet As ObjectId In pdKeySetIds
-                                                                    Dim DeskKeySet As Autodesk.Civil.DatabaseServices.PointDescriptionKeySet = acTrans.GetObject(idKeySet, OpenMode.ForRead)
-                                                                    Dim idDesk As ObjectId = Nothing
-                                                                    Try
+                                                        Else
+                                                            If UserProperties.CheboxFeatureLine.IsChecked = True Then
+                                                                Dim boolCreateFeatyreLineStyle As Boolean = AcadFunction.FuncCopyFeatureLineStyleDestDraw(putchFileDWG, val, True)
+                                                            End If
+                                                        End If
+                                                    ElseIf typeZn = typeGeometryObject.pointCOGO Then
+                                                        'копируем ключ-описатель
+                                                        Dim pdKeySetIds As ObjectIdCollection = Autodesk.Civil.DatabaseServices.PointDescriptionKeySetCollection.GetPointDescriptionKeySets(acCurDb).SearchOrder
+                                                        Dim boolKey As Boolean = False
+                                                        If pdKeySetIds.Count > 0 Then
+                                                            For Each idKeySet As ObjectId In pdKeySetIds
+                                                                Dim DeskKeySet As Autodesk.Civil.DatabaseServices.PointDescriptionKeySet = acTrans.GetObject(idKeySet, OpenMode.ForRead)
+                                                                Dim idDesk As ObjectId = Nothing
+                                                                Try
+                                                                    If DeskKeySet.Contains(val) = True Then
                                                                         idDesk = DeskKeySet.Item(val)
-                                                                    Catch ex As System.ArgumentException
-                                                                    End Try
-                                                                    If IsNothing(idDesk) = False Then
-                                                                        If idDesk.IsNull = False Then
-                                                                            boolKey = True
-                                                                            Exit For
-                                                                        Else
-                                                                            boolKey = False
-                                                                        End If
+                                                                    End If
+                                                                Catch ex As System.ArgumentException
+                                                                End Try
+                                                                If IsNothing(idDesk) = False Then
+                                                                    If idDesk.IsNull = False Then
+                                                                        boolKey = True
+                                                                        Exit For
                                                                     Else
                                                                         boolKey = False
                                                                     End If
-                                                                Next
-                                                            End If
-                                                            If boolKey = False Then
-                                                                Dim boolCreatePG As Boolean = AcadFunction.FuncCopyDeskKeyDestDraw(putchFileDWG, val)
-                                                            Else
-                                                                If UserProperties.CheboxStyle.IsChecked = True Then
-                                                                    Dim boolCreatePG As Boolean = AcadFunction.FuncCopyDeskKeyDestDraw(putchFileDWG, val, True)
-                                                                End If
-                                                            End If
-                                                        ElseIf typeZn = typeGeometryObject.notelineLabel Then
-                                                            'копируем стиль метки линии
-                                                            Dim idGeneralLineLabel As ObjectId = Nothing
-                                                            Try
-                                                                idGeneralLineLabel = CivilDoc.Styles.LabelStyles.GeneralLineLabelStyles.Item(val)
-                                                            Catch ex As System.ArgumentException
-                                                            End Try
-                                                            If IsNothing(idGeneralLineLabel) = False Then
-                                                                If idGeneralLineLabel.IsNull = True Then
-                                                                    Dim boolCreateLabelLineStyle As Boolean = AcadFunction.FuncCopyLabelLineStyleDestDraw(putchFileDWG, val)
                                                                 Else
-                                                                    If UserProperties.CheboxStyle.IsChecked = True Then
-                                                                        Dim boolCreateLabelLineStyle As Boolean = AcadFunction.FuncCopyLabelLineStyleDestDraw(putchFileDWG, val, True)
-                                                                    End If
+                                                                    boolKey = False
                                                                 End If
+                                                            Next
+                                                        End If
+                                                        If boolKey = False Then
+                                                            Dim boolCreatePG As Boolean = AcadFunction.FuncCopyDeskKeyDestDraw(putchFileDWG, val)
+                                                        Else
+                                                            If UserProperties.CheboxStyle.IsChecked = True Then
+                                                                Dim boolCreatePG As Boolean = AcadFunction.FuncCopyDeskKeyDestDraw(putchFileDWG, val, True)
+                                                            End If
+                                                        End If
+                                                    ElseIf typeZn = typeGeometryObject.notelineLabel Then
+                                                        'копируем стиль метки линии
+                                                        Dim idGeneralLineLabel As ObjectId = Nothing
+                                                        Try
+                                                            idGeneralLineLabel = CivilDoc.Styles.LabelStyles.GeneralLineLabelStyles.Item(val)
+                                                        Catch ex As System.ArgumentException
+                                                        End Try
+                                                        If IsNothing(idGeneralLineLabel) = False Then
+                                                            If idGeneralLineLabel.IsNull = True Then
+                                                                Dim boolCreateLabelLineStyle As Boolean = AcadFunction.FuncCopyLabelLineStyleDestDraw(putchFileDWG, val)
                                                             Else
                                                                 If UserProperties.CheboxStyle.IsChecked = True Then
                                                                     Dim boolCreateLabelLineStyle As Boolean = AcadFunction.FuncCopyLabelLineStyleDestDraw(putchFileDWG, val, True)
                                                                 End If
                                                             End If
+                                                        Else
+                                                            If UserProperties.CheboxStyle.IsChecked = True Then
+                                                                Dim boolCreateLabelLineStyle As Boolean = AcadFunction.FuncCopyLabelLineStyleDestDraw(putchFileDWG, val, True)
+                                                            End If
                                                         End If
-                                                        '======================================================================================================================
-                                                        'копируем слой
-                                                    ElseIf dataField Like "Layer" Then
-                                                        Dim acLyrTbl As LayerTable = acTrans.GetObject(acCurDb.LayerTableId, OpenMode.ForRead)
-                                                        If acLyrTbl.Has(val) = False Then
-                                                            If Not (Mid(val, 1, 1) Like "_") Then
-                                                                Dim arrayPropertiesLayer As String(,) = {}
-                                                                Dim boolReadPropertiesLayer As Boolean = CadastralTools.TemplateXML.FuncReadLayerPropertiesInfoToXML(putchFileXML, val, arrayPropertiesLayer)
-                                                                If arrayPropertiesLayer.Length > 0 Then
-                                                                    Dim recL As LayerTableRecord = cadastralStyle.createLayerRyArrayProperties(arrayPropertiesLayer)
-                                                                    If IsNothing(recL) = False Then
-                                                                        If recL.Id.IsNull = False Then
-                                                                            cadastralStyle.NameLayer = val
-                                                                        Else
-                                                                            cadastralStyle.NameLayer = "0"
-                                                                        End If
+                                                    End If
+                                                    '======================================================================================================================
+                                                    'копируем слой
+                                                ElseIf dataField Like "Layer" Then
+                                                    Dim acLyrTbl As LayerTable = acTrans.GetObject(acCurDb.LayerTableId, OpenMode.ForRead)
+                                                    If acLyrTbl.Has(val) = False Then
+                                                        If Not (Mid(val, 1, 1) Like "_") Then
+                                                            Dim arrayPropertiesLayer As String(,) = {}
+                                                            Dim boolReadPropertiesLayer As Boolean = CadastralTools.TemplateXML.FuncReadLayerPropertiesInfoToXML(putchFileXML, val, arrayPropertiesLayer)
+                                                            If arrayPropertiesLayer.Length > 0 Then
+                                                                Dim recL As LayerTableRecord = cadastralStyle.createLayerRyArrayProperties(arrayPropertiesLayer)
+                                                                If IsNothing(recL) = False Then
+                                                                    If recL.Id.IsNull = False Then
+                                                                        cadastralStyle.NameLayer = val
+                                                                    Else
+                                                                        cadastralStyle.NameLayer = "0"
                                                                     End If
                                                                 End If
                                                             End If
                                                         End If
-                                                        '======================================================================================================================
-                                                        'копируем тип линии для блоков и т.п.
-                                                    ElseIf dataField Like "LineType" Then
-                                                        If val Like "ПоСлою" = True Then
-                                                            LineTypeName = "ByLayer"
-                                                            cadastralStyle.TypeLine = "ByLayer"
-                                                        ElseIf val Like "ПоБлоку" Then
-                                                            LineTypeName = "ByBlock"
-                                                            cadastralStyle.TypeLine = "ByLayer"
-                                                        Else
-                                                            'создаем стили из xml
-                                                            Dim arrayPropertiesLine As String(,) = {}
-                                                            Dim boolReadTypeLine As Boolean = CadastralTools.TemplateXML.FuncReadLineTypeInfoToXML(putchFileXML, val, arrayPropertiesLine)
-                                                            If arrayPropertiesLine.Length > 0 Then
-                                                                Dim nameTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "NameLineType")
-                                                                Dim deskTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "DeskLineType")
-                                                                Dim codeTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "CodeLineType")
-                                                                If IsNothing(nameTypeLine) = False And IsNothing(deskTypeLine) = False Then
-                                                                    If nameTypeLine.Trim.Length > 0 And codeTypeLine.Trim.Length > 0 Then
-                                                                        If IsNothing(deskTypeLine) = True Then deskTypeLine = nameTypeLine
-                                                                        If deskTypeLine.Trim.Length = 0 Then deskTypeLine = nameTypeLine
-                                                                        Dim recTypeline As LinetypeTableRecord = cadastralLineStyle.createTypeLineByCode(nameTypeLine, deskTypeLine, codeTypeLine)
-                                                                        If IsNothing(recTypeline) = True Then
-                                                                            cadastralStyle.TypeLine = "ByLayer"
-                                                                        ElseIf recTypeline.Id.IsNull = True Then
-                                                                            cadastralStyle.TypeLine = "ByLayer"
-                                                                        Else
-                                                                            cadastralStyle.TypeLine = val
-                                                                        End If
+                                                    End If
+                                                    '======================================================================================================================
+                                                    'копируем тип линии для блоков и т.п.
+                                                ElseIf dataField Like "LineType" Then
+                                                    If val Like "ПоСлою" = True Then
+                                                        LineTypeName = "ByLayer"
+                                                        cadastralStyle.TypeLine = "ByLayer"
+                                                    ElseIf val Like "ПоБлоку" Then
+                                                        LineTypeName = "ByBlock"
+                                                        cadastralStyle.TypeLine = "ByLayer"
+                                                    Else
+                                                        'создаем стили из xml
+                                                        Dim arrayPropertiesLine As String(,) = {}
+                                                        Dim boolReadTypeLine As Boolean = CadastralTools.TemplateXML.FuncReadLineTypeInfoToXML(putchFileXML, val, arrayPropertiesLine)
+                                                        If arrayPropertiesLine.Length > 0 Then
+                                                            Dim nameTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "NameLineType")
+                                                            Dim deskTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "DeskLineType")
+                                                            Dim codeTypeLine As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLine, "CodeLineType")
+                                                            If IsNothing(nameTypeLine) = False And IsNothing(deskTypeLine) = False Then
+                                                                If nameTypeLine.Trim.Length > 0 And codeTypeLine.Trim.Length > 0 Then
+                                                                    If IsNothing(deskTypeLine) = True Then deskTypeLine = nameTypeLine
+                                                                    If deskTypeLine.Trim.Length = 0 Then deskTypeLine = nameTypeLine
+                                                                    Dim recTypeline As LinetypeTableRecord = cadastralLineStyle.createTypeLineByCode(nameTypeLine, deskTypeLine, codeTypeLine)
+                                                                    If IsNothing(recTypeline) = True Then
+                                                                        cadastralStyle.TypeLine = "ByLayer"
+                                                                    ElseIf recTypeline.Id.IsNull = True Then
+                                                                        cadastralStyle.TypeLine = "ByLayer"
+                                                                    Else
+                                                                        cadastralStyle.TypeLine = val
                                                                     End If
                                                                 End If
                                                             End If
                                                         End If
-                                                        '=============================================================================================================
-                                                        'копируем стиль текста
-                                                    ElseIf dataField Like "TextStyle" Then
-                                                        idTextStyle = StyleCadastralObject.getIDTextStyleByName(acCurDb, val)
-                                                        If IsNothing(idTextStyle) = True Then
-                                                            Dim boolCopyStyleText As Boolean = AcadFunction.FuncCreateTextStyleDestDraw(putchFileDWG, val)
-                                                        ElseIf idTextStyle.IsNull = True Then
-                                                            Dim boolCopyStyleText As Boolean = AcadFunction.FuncCreateTextStyleDestDraw(putchFileDWG, val)
-                                                        End If
-                                                        '======================================================================================================================
-                                                        'копируем таблицу PS
-                                                    ElseIf dataField Like "PS" Then
-                                                        Dim dictPropSetDef As Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions = New Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(acCurDb)
-                                                        If dictPropSetDef.Has(val, acTrans) = False Then
-                                                            Dim idPs As ObjectId = FuncPropertySet.FuncCreateTablePSByXML(putchFileXML, val)
-                                                            'Dim boolInsPs As Boolean = AcadFunction.FuncCopyTablePSDestDraw(putchFileDWG, val)
-                                                        End If
-                                                        '======================================================================================================================
-                                                        'копируем группу точек
-                                                    ElseIf dataField Like "PointGroup" Then
-                                                        Dim idGroupPoint As ObjectId = Nothing
-                                                        Try
-                                                            idGroupPoint = CivilDoc.PointGroups.Item(val)
-                                                        Catch ex As System.ArgumentException
-                                                        End Try
-                                                        If IsNothing(idGroupPoint) = False Then
-                                                            If idGroupPoint.IsNull = True Then
-                                                                Dim boolCreatePG As Boolean = AcadFunction.FuncCopyGroupPointsDestDraw(putchFileDWG, val)
-                                                            End If
-                                                        Else
+                                                    End If
+                                                    '=============================================================================================================
+                                                    'копируем стиль текста
+                                                ElseIf dataField Like "TextStyle" Then
+                                                    idTextStyle = StyleCadastralObject.getIDTextStyleByName(acCurDb, val)
+                                                    If IsNothing(idTextStyle) = True Then
+                                                        Dim boolCopyStyleText As Boolean = AcadFunction.FuncCreateTextStyleDestDraw(putchFileDWG, val)
+                                                    ElseIf idTextStyle.IsNull = True Then
+                                                        Dim boolCopyStyleText As Boolean = AcadFunction.FuncCreateTextStyleDestDraw(putchFileDWG, val)
+                                                    End If
+                                                    '======================================================================================================================
+                                                    'копируем таблицу PS
+                                                ElseIf dataField Like "PS" Then
+                                                    Dim dictPropSetDef As Autodesk.Aec.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions = New Autodesk.Aec.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(acCurDb)
+                                                    If dictPropSetDef.Has(val, acTrans) = False Then
+                                                        Dim idPs As ObjectId = FuncPropertySet.FuncCreateTablePSByXML(putchFileXML, val)
+                                                        'Dim boolInsPs As Boolean = AcadFunction.FuncCopyTablePSDestDraw(putchFileDWG, val)
+                                                    End If
+                                                    '======================================================================================================================
+                                                    'копируем группу точек
+                                                ElseIf dataField Like "PointGroup" Then
+                                                    Dim idGroupPoint As ObjectId = Nothing
+                                                    Try
+                                                        idGroupPoint = CivilDoc.PointGroups.Item(val)
+                                                    Catch ex As System.ArgumentException
+                                                    End Try
+                                                    If IsNothing(idGroupPoint) = False Then
+                                                        If idGroupPoint.IsNull = True Then
                                                             Dim boolCreatePG As Boolean = AcadFunction.FuncCopyGroupPointsDestDraw(putchFileDWG, val)
                                                         End If
-                                                        '======================================================================================================================
-                                                        'копируем площадку
-                                                    ElseIf dataField Like "Site" Then
-                                                        Dim idcolsite As ObjectIdCollection = CivilDoc.GetSiteIds
-                                                        If idcolsite.Count > 0 Then
-                                                            For j As Integer = 0 To idcolsite.Count - 1
-                                                                Dim SiteObj As Autodesk.Civil.DatabaseServices.Site = acTrans.GetObject(idcolsite.Item(j), OpenMode.ForRead)
-                                                                If SiteObj.Name Like val Then
-                                                                    IdSite = SiteObj.Id
-                                                                    Exit For
-                                                                End If
-                                                            Next j
+                                                    Else
+                                                        Dim boolCreatePG As Boolean = AcadFunction.FuncCopyGroupPointsDestDraw(putchFileDWG, val)
+                                                    End If
+                                                    '======================================================================================================================
+                                                    'копируем площадку
+                                                ElseIf dataField Like "Site" Then
+                                                    Dim idcolsite As ObjectIdCollection = CivilDoc.GetSiteIds
+                                                    If idcolsite.Count > 0 Then
+                                                        For j As Integer = 0 To idcolsite.Count - 1
+                                                            Dim SiteObj As Autodesk.Civil.DatabaseServices.Site = acTrans.GetObject(idcolsite.Item(j), OpenMode.ForRead)
+                                                            If SiteObj.Name Like val Then
+                                                                IdSite = SiteObj.Id
+                                                                Exit For
+                                                            End If
+                                                        Next j
+                                                    End If
+                                                    If IsNothing(IdSite) = True Then
+                                                        If IdSite.IsNull = True Then
+                                                            Try
+                                                                IdSite = Autodesk.Civil.DatabaseServices.Site.Create(CivilDoc, val)
+                                                            Catch ex As System.ArgumentException
+                                                            End Try
                                                         End If
-                                                        If IsNothing(IdSite) = True Then
-                                                            If IdSite.IsNull = True Then
-                                                                Try
-                                                                    IdSite = Autodesk.Civil.DatabaseServices.Site.Create(CivilDoc, val)
-                                                                Catch ex As System.ArgumentException
-                                                                End Try
+                                                    End If
+                                                End If
+                                                '======================================================================================================================
+                                                'копируем стиль маркера
+                                            ElseIf dataField Like "MarkerStyle" Then
+                                                Dim idMarkerStyle As ObjectId = Nothing
+                                                Try
+                                                    idMarkerStyle = CivilDoc.Styles.MarkerStyles.Item(val)
+                                                Catch ex As System.ArgumentException
+                                                End Try
+                                                If IsNothing(idMarkerStyle) = False Then
+                                                    If idMarkerStyle.IsNull = True Then
+                                                        Dim boolCreateLabelLineStyle As Boolean = AcadFunction.FuncCopyLabelLineStyleDestDraw(putchFileDWG, val)
+                                                    Else
+                                                        If UserProperties.CheboxStyle.IsChecked = True Then
+                                                            Dim boolCreateLabelLineStyle As Boolean = AcadFunction.FuncCopyLabelLineStyleDestDraw(putchFileDWG, val, True)
+                                                        End If
+                                                    End If
+                                                Else
+                                                    If UserProperties.CheboxStyle.IsChecked = True Then
+                                                        Dim boolCreateLabelLineStyle As Boolean = AcadFunction.FuncCopyLabelLineStyleDestDraw(putchFileDWG, val, True)
+                                                    End If
+                                                End If
+                                            End If
+                                        End If
+                                    Next i
+                                End If
+                                acTrans.Commit()
+                            End Using
+                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                            'назначаем характеристики объекту
+                            Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
+                                Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
+                                If IsArray(ArrayParametrZn) = True Then
+                                    For i As Integer = 0 To ArrayParametrZn.GetUpperBound(1)
+                                        Dim dataField As String = ArrayParametrZn(0, i)
+                                        Dim val As String = ArrayParametrZn(1, i)
+                                        If IsNothing(val) = False Then
+                                            If val.Trim.Length > 0 Then
+                                                If dataField Like "Name" Then
+                                                    If typeZn = typeGeometryObject.line Or typeZn = typeGeometryObject.polygon Or typeZn = typeGeometryObject.polyline Then
+                                                        'копируем тип линии
+                                                        Dim acLineTypTbl As LinetypeTable = acTrans.GetObject(acCurDb.LinetypeTableId, OpenMode.ForRead)
+                                                        If acLineTypTbl.Has(val) = True Then
+                                                            IDNameObject = acLineTypTbl.Item(val)
+                                                            NameObject = val
+                                                        Else
+                                                            MsgBox("Не удалось скопировать стиль линии из шаблона!!! Макро прервано.")
+                                                            Exit Sub
+                                                        End If
+                                                    ElseIf typeZn = typeGeometryObject.block Then
+                                                        'копируем определение блока
+                                                        If acBlkTbl.Has(val) = True Then
+                                                            IDNameObject = acBlkTbl.Item(val)
+                                                            NameObject = val
+                                                        Else
+                                                            MsgBox("Не удалось скопировать определение блока из шаблона!!! Макро прервано.")
+                                                            Exit Sub
+                                                        End If
+                                                    ElseIf typeZn = typeGeometryObject.mLine Then
+                                                        'копируем стиль мультилинии
+                                                        Dim mlDict As DBDictionary = acTrans.GetObject(acCurDb.MLStyleDictionaryId, OpenMode.ForRead)
+                                                        If mlDict.Contains(val) = True Then
+                                                            IDNameObject = mlDict.Item(val)
+                                                            NameObject = val
+                                                        Else
+                                                            MsgBox("Не удалось скопировать стиль мультилинии из шаблона!!! Макро прервано.")
+                                                            Exit Sub
+                                                        End If
+                                                    ElseIf typeZn = typeGeometryObject.leader Then
+                                                        'копируем стиль мультивыноски
+                                                        IDNameObject = AcadFunction.FuncReturnIDMLeaderStylebyName(val)
+                                                        If IsNothing(IDNameObject) = False Then
+                                                            If IDNameObject.IsNull = False Then
+                                                                NameObject = val
+                                                            Else
+                                                                MsgBox("Не удалось скопировать стиль мультивыноски из шаблона!!! Макро прервано.")
+                                                                Exit Sub
                                                             End If
                                                         End If
+                                                    ElseIf typeZn = typeGeometryObject.table Then
+                                                        'копируем стиль таблицы
+                                                        Dim acTableStyleTbl As DBDictionary = acTrans.GetObject(acCurDb.TableStyleDictionaryId, OpenMode.ForRead)
+                                                        Dim findTable As Boolean = False
+                                                        For Each id As DBDictionaryEntry In acTableStyleTbl
+                                                            If id.Key Like val Then
+                                                                findTable = True
+                                                                IDNameObject = acTableStyleTbl.GetAt(val)
+                                                                NameObject = val
+                                                                Exit For
+                                                            End If
+                                                        Next
+                                                        If findTable = False Then
+                                                            MsgBox("Не удалось скопировать стиль Таблицы из шаблона!!! Макро прервано.")
+                                                            Exit Sub
+                                                        End If
+                                                    ElseIf typeZn = typeGeometryObject.dimension Then
+                                                        'копируем размерный стиль
+                                                        Dim acDimStyleTbl As DimStyleTable = acTrans.GetObject(acCurDb.DimStyleTableId, OpenMode.ForRead)
+                                                        If acDimStyleTbl.Has(val) = True Then
+                                                            IDNameObject = acDimStyleTbl.Item(val)
+                                                            NameObject = val
+                                                        Else
+                                                            MsgBox("Не удалось скопировать Размерный стиль из шаблона!!! Макро прервано.")
+                                                            Exit Sub
+                                                        End If
+                                                    ElseIf typeZn = typeGeometryObject.featureLine Then
+                                                        'копируем стиль характерной линии
+                                                        Try
+                                                            IDNameObject = CivilDoc.Styles.FeatureLineStyles.Item(val)
+                                                            NameObject = val
+                                                        Catch ex As System.ArgumentException
+                                                            MsgBox("Не удалось скопировать стиль Характерной линии из шаблона!!! Макро прервано.")
+                                                            Exit Sub
+                                                        End Try
+                                                    ElseIf typeZn = typeGeometryObject.pointCOGO Then
+                                                        'копируем ключ-описатель
+                                                        Dim pdKeySetIds As ObjectIdCollection = Autodesk.Civil.DatabaseServices.PointDescriptionKeySetCollection.GetPointDescriptionKeySets(acCurDb).SearchOrder
+                                                        Dim boolKey As Boolean = False
+                                                        If pdKeySetIds.Count > 0 Then
+                                                            For Each idKeySet As ObjectId In pdKeySetIds
+                                                                Try
+                                                                    Dim DeskKeySet As Autodesk.Civil.DatabaseServices.PointDescriptionKeySet = acTrans.GetObject(idKeySet, OpenMode.ForRead)
+                                                                    If DeskKeySet.Contains(val) = True Then
+                                                                        IDNameObject = DeskKeySet.Item(val)
+                                                                        NameObject = val
+                                                                        Exit For
+                                                                    End If
+                                                                Catch ex As System.ArgumentException
+                                                                End Try
+                                                            Next
+                                                            If IsNothing(IDNameObject) = True Then
+                                                                MsgBox("Не удалось скопировать ключ-описатель из шаблона!!! Макро прервано.")
+                                                                Exit Sub
+                                                            End If
+                                                            If IDNameObject.IsNull = True Then
+                                                                MsgBox("Не удалось скопировать ключ-описатель из шаблона!!! Макро прервано.")
+                                                                Exit Sub
+                                                            End If
+                                                        End If
+                                                    ElseIf typeZn = typeGeometryObject.notelineLabel Then
+                                                        'копируем стиль метки линии
+                                                        Try
+                                                            IDNameObject = CivilDoc.Styles.LabelStyles.GeneralLineLabelStyles.Item(val)
+                                                            NameObject = val
+                                                        Catch ex As System.ArgumentException
+                                                            MsgBox("Не удалось скопировать стиль Примечания из шаблона!!! Макро прервано.")
+                                                            Exit Sub
+                                                        End Try
+                                                        '======================================================================================================================
+                                                        'копируем слой
+                                                    End If
+                                                ElseIf dataField Like "Description" Then
+                                                    deskObject = val
+                                                ElseIf dataField Like "Layer" Then
+                                                    Dim acLyrTbl As LayerTable = acTrans.GetObject(acCurDb.LayerTableId, OpenMode.ForRead)
+                                                    If acLyrTbl.Has(val) = True Then
+                                                        IDNameLayer = acLyrTbl.Item(val)
+                                                        NameLayer = val
+                                                    Else
+                                                        NameLayer = "0"
+                                                        IDNameLayer = acLyrTbl.Item("0")
+                                                        NameLayerIsh = val
+                                                    End If
+                                                    '=============================================================================================================
+                                                    '7.копируем стиль текста
+                                                ElseIf dataField Like "TextStyle" Then
+                                                    idTextStyle = AcadFunction.FuncReturnIDTextStylebyName(val)
+                                                    If IsNothing(idTextStyle) = False Then
+                                                        If idTextStyle.IsNull = True Then
+                                                            TextStyle = val
+                                                        Else
+                                                            idTextStyle = acCurDb.Textstyle
+                                                        End If
+                                                    End If
+                                                    '======================================================================================================================
+                                                    'копируем таблицу PS
+                                                ElseIf dataField Like "PS" Then
+                                                    Dim dictPropSetDef As Autodesk.Aec.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions = New Autodesk.Aec.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(acCurDb)
+                                                    If dictPropSetDef.Has(val, acTrans) = True Then
+                                                        idPsTable = dictPropSetDef.GetAt(val)
+                                                        PSTable = val
+                                                        Dim boolReadFields As Boolean = FuncPropertySet.FuncReadAllValueFieldSetTables(PSTable, ArrayODRec)
+                                                    Else
+                                                        PSTable = ""
+                                                    End If
+                                                    '======================================================================================================================
+                                                    'копируем группу точек
+                                                ElseIf dataField Like "PointGroup" Then
+                                                    Dim idGroupPoint As ObjectId = Nothing
+                                                    Try
+                                                        idPointGroup = CivilDoc.PointGroups.Item(val)
+                                                        PointGroup = val
+                                                    Catch ex As System.ArgumentException
+                                                        PointGroup = ""
+                                                    End Try
+                                                    '======================================================================================================================
+                                                    'копируем площадку
+                                                ElseIf dataField Like "Site" Then
+                                                    Dim idcolsite As ObjectIdCollection = CivilDoc.GetSiteIds
+                                                    If idcolsite.Count > 0 Then
+                                                        For j As Integer = 0 To idcolsite.Count - 1
+                                                            Dim SiteObj As Autodesk.Civil.DatabaseServices.Site = acTrans.GetObject(idcolsite.Item(j), OpenMode.ForRead)
+                                                            If SiteObj.Name Like val Then
+                                                                IdSite = SiteObj.Id
+                                                                nameSite = val
+                                                                Exit For
+                                                            End If
+                                                        Next j
+                                                    Else
+                                                        nameSite = ""
                                                     End If
                                                     '======================================================================================================================
                                                     'копируем стиль маркера
                                                 ElseIf dataField Like "MarkerStyle" Then
                                                     Dim idMarkerStyle As ObjectId = Nothing
                                                     Try
-                                                        idMarkerStyle = CivilDoc.Styles.MarkerStyles.Item(val)
+                                                        idStyleMarker = CivilDoc.Styles.MarkerStyles.Item(val)
+                                                        styleMarker = val
                                                     Catch ex As System.ArgumentException
                                                     End Try
-                                                    If IsNothing(idMarkerStyle) = False Then
-                                                        If idMarkerStyle.IsNull = True Then
-                                                            Dim boolCreateLabelLineStyle As Boolean = AcadFunction.FuncCopyLabelLineStyleDestDraw(putchFileDWG, val)
-                                                        Else
-                                                            If UserProperties.CheboxStyle.IsChecked = True Then
-                                                                Dim boolCreateLabelLineStyle As Boolean = AcadFunction.FuncCopyLabelLineStyleDestDraw(putchFileDWG, val, True)
+                                                    '========================================================================================================
+                                                    'масштаб 
+                                                ElseIf dataField Like "LineScale" Then
+                                                    LineScale = CDbl(val)
+                                                    If LineScale Then LineScale = Math.Abs(LineScale)
+                                                    If LineScale = 0 Then LineScale = 1
+                                                    Dim PLTSCAle As Integer = Application.GetSystemVariable("PSLTSCALE") 'маштаб автоматически подстраивается под видовой экран
+                                                    Dim LTSCAle As Double = Application.GetSystemVariable("LTSCALE") 'коэффициент глобального масштаба
+                                                    LineScale = LineScale / LTSCAle 'делаем поправку за глобальный масштаб
+                                                    If PLTSCAle = 0 Then 'если опция одинакового показа линии для любого масштаба отключена
+                                                        Dim ScaleLocal As Double = M
+                                                        LineScale = LineScale * ScaleLocal
+                                                    End If
+                                                    '==========================================================================================================
+                                                    '4. цвет линии
+                                                ElseIf dataField Like "Color" Then
+                                                    If val Like "ПоСлою" Then
+                                                        IndColor = 256
+                                                    ElseIf val Like "ПоБлоку" Then
+                                                        IndColor = 0
+                                                    ElseIf val Like "ByLayer" Then
+                                                        IndColor = 256
+                                                    ElseIf val Like "ByBlock" Then
+                                                        IndColor = 0
+                                                    Else
+                                                        If IsNumeric(val) = True Then
+                                                            Dim indexColor As Integer = CInt(val)
+                                                            If indexColor < 1 Then
+                                                                IndColor = 0
+                                                            ElseIf indexColor > 255 Then
+                                                                IndColor = 256
+                                                            Else
+                                                                IndColor = indexColor
                                                             End If
                                                         End If
-                                                    Else
-                                                        If UserProperties.CheboxStyle.IsChecked = True Then
-                                                            Dim boolCreateLabelLineStyle As Boolean = AcadFunction.FuncCopyLabelLineStyleDestDraw(putchFileDWG, val, True)
-                                                        End If
                                                     End If
+                                                ElseIf dataField Like "LineWidth" Then
+                                                    '=========================================================================================================
+                                                    '5. толщина линии
+                                                    If val Like "ПоСлою" Then
+                                                        LineWidth = LineWeight.ByLayer
+                                                    ElseIf val Like "ПоБлоку" Then
+                                                        LineWidth = LineWeight.ByBlock
+                                                    ElseIf val Like "ByLayer" Then
+                                                        LineWidth = LineWeight.ByLayer
+                                                    ElseIf val Like "ByBlock" Then
+                                                        LineWidth = LineWeight.ByBlock
+                                                    Else
+                                                        Try
+                                                            LineWidth = CInt(val)
+                                                        Catch ex As ArgumentException
+                                                            LineWidth = 20
+                                                        End Try
+                                                    End If
+                                                ElseIf dataField Like "Note" Then
+                                                    Note = val
                                                 End If
                                             End If
-                                        Next i
-                                    End If
-                                    acTrans.Commit()
-                                End Using
-                                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                                'назначаем характеристики объекту
-                                Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
-                                    Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
-                                    If IsArray(ArrayParametrZn) = True Then
-                                        For i As Integer = 0 To ArrayParametrZn.GetUpperBound(1)
-                                            Dim dataField As String = ArrayParametrZn(0, i)
-                                            Dim val As String = ArrayParametrZn(1, i)
-                                            If IsNothing(val) = False Then
-                                                If val.Trim.Length > 0 Then
-                                                    If dataField Like "Name" Then
-                                                        If typeZn = typeGeometryObject.line Or typeZn = typeGeometryObject.polygon Or typeZn = typeGeometryObject.polyline Then
-                                                            'копируем тип линии
-                                                            Dim acLineTypTbl As LinetypeTable = acTrans.GetObject(acCurDb.LinetypeTableId, OpenMode.ForRead)
-                                                            If acLineTypTbl.Has(val) = True Then
-                                                                IDNameObject = acLineTypTbl.Item(val)
-                                                                NameObject = val
-                                                            Else
-                                                                MsgBox("Не удалось скопировать стиль линии из шаблона!!! Макро прервано.")
-                                                                Exit Sub
-                                                            End If
-                                                        ElseIf typeZn = typeGeometryObject.block Then
-                                                            'копируем определение блока
-                                                            If acBlkTbl.Has(val) = True Then
-                                                                IDNameObject = acBlkTbl.Item(val)
-                                                                NameObject = val
-                                                            Else
-                                                                MsgBox("Не удалось скопировать определение блока из шаблона!!! Макро прервано.")
-                                                                Exit Sub
-                                                            End If
-                                                        ElseIf typeZn = typeGeometryObject.mLine Then
-                                                            'копируем стиль мультилинии
-                                                            Dim mlDict As DBDictionary = acTrans.GetObject(acCurDb.MLStyleDictionaryId, OpenMode.ForRead)
-                                                            If mlDict.Contains(val) = True Then
-                                                                IDNameObject = mlDict.Item(val)
-                                                                NameObject = val
-                                                            Else
-                                                                MsgBox("Не удалось скопировать стиль мультилинии из шаблона!!! Макро прервано.")
-                                                                Exit Sub
-                                                            End If
-                                                        ElseIf typeZn = typeGeometryObject.leader Then
-                                                            'копируем стиль мультивыноски
-                                                            IDNameObject = AcadFunction.FuncReturnIDMLeaderStylebyName(val)
-                                                            If IsNothing(IDNameObject) = False Then
-                                                                If IDNameObject.IsNull = False Then
-                                                                    NameObject = val
-                                                                Else
-                                                                    MsgBox("Не удалось скопировать стиль мультивыноски из шаблона!!! Макро прервано.")
-                                                                    Exit Sub
-                                                                End If
-                                                            End If
-                                                        ElseIf typeZn = typeGeometryObject.table Then
-                                                            'копируем стиль таблицы
-                                                            Dim acTableStyleTbl As DBDictionary = acTrans.GetObject(acCurDb.TableStyleDictionaryId, OpenMode.ForRead)
-                                                            Dim findTable As Boolean = False
-                                                            For Each id As DBDictionaryEntry In acTableStyleTbl
-                                                                If id.Key Like val Then
-                                                                    findTable = True
-                                                                    IDNameObject = acTableStyleTbl.GetAt(val)
-                                                                    NameObject = val
-                                                                    Exit For
-                                                                End If
-                                                            Next
-                                                            If findTable = False Then
-                                                                MsgBox("Не удалось скопировать стиль Таблицы из шаблона!!! Макро прервано.")
-                                                                Exit Sub
-                                                            End If
-                                                        ElseIf typeZn = typeGeometryObject.dimension Then
-                                                            'копируем размерный стиль
-                                                            Dim acDimStyleTbl As DimStyleTable = acTrans.GetObject(acCurDb.DimStyleTableId, OpenMode.ForRead)
-                                                            If acDimStyleTbl.Has(val) = True Then
-                                                                IDNameObject = acDimStyleTbl.Item(val)
-                                                                NameObject = val
-                                                            Else
-                                                                MsgBox("Не удалось скопировать Размерный стиль из шаблона!!! Макро прервано.")
-                                                                Exit Sub
-                                                            End If
-                                                        ElseIf typeZn = typeGeometryObject.featureLine Then
-                                                            'копируем стиль характерной линии
-                                                            Try
-                                                                IDNameObject = CivilDoc.Styles.FeatureLineStyles.Item(val)
-                                                                NameObject = val
-                                                            Catch ex As System.ArgumentException
-                                                                MsgBox("Не удалось скопировать стиль Характерной линии из шаблона!!! Макро прервано.")
-                                                                Exit Sub
-                                                            End Try
-                                                        ElseIf typeZn = typeGeometryObject.pointCOGO Then
-                                                            'копируем ключ-описатель
-                                                            Dim pdKeySetIds As ObjectIdCollection = Autodesk.Civil.DatabaseServices.PointDescriptionKeySetCollection.GetPointDescriptionKeySets(acCurDb).SearchOrder
-                                                            Dim boolKey As Boolean = False
-                                                            If pdKeySetIds.Count > 0 Then
-                                                                For Each idKeySet As ObjectId In pdKeySetIds
-                                                                    Dim DeskKeySet As Autodesk.Civil.DatabaseServices.PointDescriptionKeySet = acTrans.GetObject(idKeySet, OpenMode.ForRead)
-                                                                    Try
-                                                                        IDNameObject = DeskKeySet.Item(val)
-                                                                        NameObject = val
-                                                                        Exit For
-                                                                    Catch ex As System.ArgumentException
-                                                                    End Try
-                                                                Next
-                                                                If IsNothing(IDNameObject) = True Then
-                                                                    MsgBox("Не удалось скопировать ключ-описатель из шаблона!!! Макро прервано.")
-                                                                    Exit Sub
-                                                                End If
-                                                                If IDNameObject.IsNull = True Then
-                                                                    MsgBox("Не удалось скопировать ключ-описатель из шаблона!!! Макро прервано.")
-                                                                    Exit Sub
-                                                                End If
-                                                            End If
-                                                        ElseIf typeZn = typeGeometryObject.notelineLabel Then
-                                                            'копируем стиль метки линии
-                                                            Try
-                                                                IDNameObject = CivilDoc.Styles.LabelStyles.GeneralLineLabelStyles.Item(val)
-                                                                NameObject = val
-                                                            Catch ex As System.ArgumentException
-                                                                MsgBox("Не удалось скопировать стиль Примечания из шаблона!!! Макро прервано.")
-                                                                Exit Sub
-                                                            End Try
-                                                            '======================================================================================================================
-                                                            'копируем слой
-                                                        End If
-                                                    ElseIf dataField Like "Description" Then
-                                                        deskObject = val
-                                                    ElseIf dataField Like "Layer" Then
-                                                        Dim acLyrTbl As LayerTable = acTrans.GetObject(acCurDb.LayerTableId, OpenMode.ForRead)
-                                                        If acLyrTbl.Has(val) = True Then
-                                                            IDNameLayer = acLyrTbl.Item(val)
-                                                            NameLayer = val
-                                                        Else
-                                                            NameLayer = "0"
-                                                            IDNameLayer = acLyrTbl.Item("0")
-                                                            NameLayerIsh = val
-                                                        End If
-                                                        '=============================================================================================================
-                                                        '7.копируем стиль текста
-                                                    ElseIf dataField Like "TextStyle" Then
-                                                        idTextStyle = AcadFunction.FuncReturnIDTextStylebyName(val)
-                                                        If IsNothing(idTextStyle) = False Then
-                                                            If idTextStyle.IsNull = True Then
-                                                                TextStyle = val
-                                                            Else
-                                                                idTextStyle = acCurDb.Textstyle
-                                                            End If
-                                                        End If
-                                                        '======================================================================================================================
-                                                        'копируем таблицу PS
-                                                    ElseIf dataField Like "PS" Then
-                                                        Dim dictPropSetDef As Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions = New Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(acCurDb)
-                                                        If dictPropSetDef.Has(val, acTrans) = True Then
-                                                            idPsTable = dictPropSetDef.GetAt(val)
-                                                            PSTable = val
-                                                            Dim boolReadFields As Boolean = FuncPropertySet.FuncReadAllValueFieldSetTables(PSTable, ArrayODRec)
-                                                        Else
-                                                            PSTable = ""
-                                                        End If
-                                                        '======================================================================================================================
-                                                        'копируем группу точек
-                                                    ElseIf dataField Like "PointGroup" Then
-                                                        Dim idGroupPoint As ObjectId = Nothing
-                                                        Try
-                                                            idPointGroup = CivilDoc.PointGroups.Item(val)
-                                                            PointGroup = val
-                                                        Catch ex As System.ArgumentException
-                                                            PointGroup = ""
-                                                        End Try
-                                                        '======================================================================================================================
-                                                        'копируем площадку
-                                                    ElseIf dataField Like "Site" Then
-                                                        Dim idcolsite As ObjectIdCollection = CivilDoc.GetSiteIds
-                                                        If idcolsite.Count > 0 Then
-                                                            For j As Integer = 0 To idcolsite.Count - 1
-                                                                Dim SiteObj As Autodesk.Civil.DatabaseServices.Site = acTrans.GetObject(idcolsite.Item(j), OpenMode.ForRead)
-                                                                If SiteObj.Name Like val Then
-                                                                    IdSite = SiteObj.Id
-                                                                    nameSite = val
-                                                                    Exit For
-                                                                End If
-                                                            Next j
-                                                        Else
-                                                            nameSite = ""
-                                                        End If
-                                                        '======================================================================================================================
-                                                        'копируем стиль маркера
-                                                    ElseIf dataField Like "MarkerStyle" Then
-                                                        Dim idMarkerStyle As ObjectId = Nothing
-                                                        Try
-                                                            idStyleMarker = CivilDoc.Styles.MarkerStyles.Item(val)
-                                                            styleMarker = val
-                                                        Catch ex As System.ArgumentException
-                                                        End Try
-                                                        '========================================================================================================
-                                                        'масштаб 
-                                                    ElseIf dataField Like "LineScale" Then
-                                                        LineScale = CDbl(val)
-                                                        If LineScale Then LineScale = Math.Abs(LineScale)
-                                                        If LineScale = 0 Then LineScale = 1
-                                                        Dim PLTSCAle As Integer = Application.GetSystemVariable("PSLTSCALE") 'маштаб автоматически подстраивается под видовой экран
-                                                        Dim LTSCAle As Double = Application.GetSystemVariable("LTSCALE") 'коэффициент глобального масштаба
-                                                        LineScale = LineScale / LTSCAle 'делаем поправку за глобальный масштаб
-                                                        If PLTSCAle = 0 Then 'если опция одинакового показа линии для любого масштаба отключена
-                                                            Dim ScaleLocal As Double = M
-                                                            LineScale = LineScale * ScaleLocal
-                                                        End If
-                                                        '==========================================================================================================
-                                                        '4. цвет линии
-                                                    ElseIf dataField Like "Color" Then
-                                                        If val Like "ПоСлою" Then
-                                                            IndColor = 256
-                                                        ElseIf val Like "ПоБлоку" Then
-                                                            IndColor = 0
-                                                        ElseIf val Like "ByLayer" Then
-                                                            IndColor = 256
-                                                        ElseIf val Like "ByBlock" Then
-                                                            IndColor = 0
-                                                        Else
-                                                            If IsNumeric(val) = True Then
-                                                                Dim indexColor As Integer = CInt(val)
-                                                                If indexColor < 1 Then
-                                                                    IndColor = 0
-                                                                ElseIf indexColor > 255 Then
-                                                                    IndColor = 256
-                                                                Else
-                                                                    IndColor = indexColor
-                                                                End If
-                                                            End If
-                                                        End If
-                                                    ElseIf dataField Like "LineWidth" Then
-                                                        '=========================================================================================================
-                                                        '5. толщина линии
-                                                        If val Like "ПоСлою" Then
-                                                            LineWidth = LineWeight.ByLayer
-                                                        ElseIf val Like "ПоБлоку" Then
-                                                            LineWidth = LineWeight.ByBlock
-                                                        ElseIf val Like "ByLayer" Then
-                                                            LineWidth = LineWeight.ByLayer
-                                                        ElseIf val Like "ByBlock" Then
-                                                            LineWidth = LineWeight.ByBlock
-                                                        Else
-                                                            Try
-                                                                LineWidth = CInt(val)
-                                                            Catch ex As ArgumentException
-                                                                LineWidth = 20
-                                                            End Try
-                                                        End If
-                                                    ElseIf dataField Like "Note" Then
-                                                        Note = val
-                                                    End If
-                                                End If
-                                            End If
-                                        Next i
-                                    End If
-                                    '=========================================================================================================
-                                    'ищем поверхность
-                                    Dim collSurf As ObjectIdCollection = CivilDoc.GetSurfaceIds
-                                    acSurf = Nothing
-                                    If collSurf.Count > 0 Then
-                                        For Each idSurf As ObjectId In collSurf
-                                            Dim acSurfTemp As TinSurface = acTrans.GetObject(idSurf, OpenMode.ForRead)
-                                            If acSurfTemp.Name Like UserProperties.ComboSurface.Text Then
-                                                acSurf = acSurfTemp
-                                                Exit For
-                                            End If
-                                        Next
-                                    End If
-                                    '============================================================================================================
-                                    'ищем трассу
-                                    Dim collAlign As ObjectIdCollection = CivilDoc.GetAlignmentIds
-                                    acAlign = Nothing
-                                    If collAlign.Count > 0 Then
-                                        For Each idAlign As ObjectId In collAlign
-                                            Dim acAlignTemp As Alignment = acTrans.GetObject(idAlign, OpenMode.ForRead)
-                                            If acAlignTemp.Name Like UserProperties.ComboAlign.Text Then
-                                                acAlign = acAlignTemp
-                                                Exit For
-                                            End If
-                                        Next
-                                    End If
-                                    acTrans.Commit()
-                                End Using
-                                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                                'начинаем выбирать полилинии
-                                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                                If typeZn = typeGeometryObject.line Or typeZn = typeGeometryObject.polygon Or typeZn = typeGeometryObject.polyline Then
-                                    Do
-                                        Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
-                                            Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
-                                            Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
-                                            '===========================================================================================================================
-                                            Dim acSSPrompt As PromptEntityResult = ed1.GetEntity("^C^C " & vbLf & "Выберите полилинию: ")
-                                            If Not (acSSPrompt.Status = PromptStatus.OK) Then
-                                                Exit Do
-                                            End If
-                                            Dim acObjIdColl As ObjectIdCollection = New ObjectIdCollection()
-                                            Try
-                                                Dim ent As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForWrite)
-                                                '=======================================================================================================================================================
-                                                'оставить полилинию
-                                                If UserProperties.CheboxFeatureLine.IsChecked = False Then
-                                                    If TypeOf ent Is Line Or TypeOf ent Is Polyline Or TypeOf ent Is Polyline2d Or TypeOf ent Is Spline Or TypeOf ent Is Arc Or TypeOf ent Is Circle Then
-                                                        'присваиваем тип линии
-                                                        ent.Linetype = NameObject
-                                                        'присваиваем слой
-                                                        ent.Layer = NameLayer
-                                                        'присваиваем цвет
-                                                        ent.ColorIndex = IndColor
-                                                        'присваиваем масштаб
-                                                        ent.LinetypeScale = LineScale
-                                                        'присваиваем вес линии
-                                                        ent.LineWeight = LineWidth
-                                                        '======================================================================================================================================
-                                                        'далее все индивидуально
-                                                        If TypeOf ent Is Autodesk.AutoCAD.DatabaseServices.Polyline Then
-                                                            Dim Poly As Autodesk.AutoCAD.DatabaseServices.Polyline = ent
-                                                            If GScale >= 0 Then
-                                                                Poly.ConstantWidth = GScale
-                                                            End If
-                                                        ElseIf TypeOf ent Is Autodesk.AutoCAD.DatabaseServices.Polyline2d Then
-                                                            Dim Poly As Autodesk.AutoCAD.DatabaseServices.Polyline2d = ent
-                                                            If GScale >= 0 Then
-                                                                Poly.ConstantWidth = GScale
-                                                            End If
-                                                        End If
-                                                        acDoc.Editor.Regen()
-                                                        'записываем новые  данные
-                                                        createCadastralData(ent, listPropertiesObject)
-                                                    End If
-                                                Else
-                                                    '==============================================================================================================
-                                                    'создаем характерную линию
-                                                    '===============================================================================================
-                                                    'создаем стиль для характерной линии
-                                                    If CivilDoc.Styles.FeatureLineStyles.Contains(NameObject) = False Then
-                                                        Dim boolCopyFeatureLine As Boolean = AcadFunction.FuncCopyFeatureLineStyleDestDraw(putchFileDWG, NameObject)
-                                                        If boolCopyFeatureLine = False Then
-                                                            IDNameObject = CivilDoc.Styles.FeatureLineStyles.ElementAt(0)
-                                                        End If
-                                                    Else
-                                                        IDNameObject = CivilDoc.Styles.FeatureLineStyles.Item(NameObject)
-                                                    End If
-                                                    '======================================================================================================
-                                                    'создаем площадку
-                                                    Dim idSitesCollection As ObjectIdCollection = CivilDoc.GetSiteIds()
-                                                    If idSitesCollection.Count > 0 Then
-                                                        For Each idSiteTemp As ObjectId In idSitesCollection
-                                                            Dim acSite As Site = acTrans.GetObject(idSiteTemp, OpenMode.ForRead)
-                                                            If acSite.Name.Trim Like NameLayer Then
-                                                                IdSite = acSite.Id
-                                                            End If
-                                                        Next
-                                                    End If
-                                                    If IsNothing(IdSite) = True Then
-                                                        Try
-                                                            IdSite = Autodesk.Civil.DatabaseServices.Site.Create(CivilDoc, NameLayer)
-                                                        Catch ex As System.ArgumentException
-                                                        End Try
-                                                    End If
-                                                    If IdSite.IsNull = True Then
-                                                        Try
-                                                            IdSite = Autodesk.Civil.DatabaseServices.Site.Create(CivilDoc, NameLayer)
-                                                        Catch ex As System.ArgumentException
-                                                        End Try
-                                                    End If
-                                                    '=============================================================================================================
-                                                    'если это уже характерная линия
-                                                    If TypeOf ent Is FeatureLine Then
-                                                        Dim featLine As FeatureLine = ent
-                                                        featLine.StyleId = IDNameObject
-                                                        featLine.Layer = NameLayer
-                                                        '=============================================================================================================
-                                                        'переносим на площадку
-                                                        If IsNothing(IdSite) = False Then
-                                                            If IdSite.IsNull = False Then
-                                                                Try
-                                                                    FeatureLine.MoveToSite(ent.Id, IdSite)
-                                                                Catch ex As System.ArgumentException
-                                                                End Try
-                                                            End If
-                                                        End If
-                                                        acDoc.Editor.Regen()
-                                                        'записываем новые  данные
-                                                        If IsNothing(idPsTable) = False Then
-                                                            If idPsTable.IsNull = False Then
-                                                                Dim boolAddTLB As Boolean = FuncPropertySet.FuncAddDataSetProperties(ent, idPsTable)
-                                                                Dim boolWriteData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(ent, ArrayODRec)
-                                                            End If
-                                                        End If
-                                                    Else
-                                                        'преобразовываем полилинию
-                                                        If TypeOf ent Is Line Or TypeOf ent Is Polyline Or TypeOf ent Is Polyline2d Or TypeOf ent Is Arc Then
-                                                            Dim IDFeatureLine As ObjectId = Nothing
-                                                            Dim FeatObject As FeatureLine = Nothing
-                                                            If TypeOf ent Is Polyline2d Then
-                                                                Dim Pline2d As Polyline2d = ent
-                                                                Dim PolyTypeUser As Integer = Pline2d.PolyType
-                                                                If PolyTypeUser > 0 Then
-                                                                    Pline2d.ConvertToPolyType(Poly2dType.SimplePoly)
-                                                                End If
-                                                            End If
-                                                            Try
-                                                                If IsNothing(IdSite) = False Then
-                                                                    If IdSite.IsNull = False Then
-                                                                        IDFeatureLine = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", ent.Id, IdSite)
-                                                                    Else
-                                                                        IDFeatureLine = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", ent.Id)
-                                                                    End If
-                                                                Else
-                                                                    IDFeatureLine = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", ent.Id)
-                                                                End If
-                                                            Catch ex As ArgumentException
-                                                                MsgBox("Невозможно преобразовать объект в Характерную линию!!!")
-                                                                Continue Do
-                                                            End Try
-                                                            '=================================================================================================
-                                                            'заносим в нужный слой
-                                                            If IsNothing(IDFeatureLine) = False Then
-                                                                If IDFeatureLine.IsNull = False Then
-                                                                    FeatObject = acTrans.GetObject(IDFeatureLine, OpenMode.ForWrite)
-                                                                    FeatObject.Layer = NameLayer
-                                                                    If IsNothing(IDNameObject) = False Then
-                                                                        If IDNameObject.IsNull = False Then
-                                                                            FeatObject.StyleId = IDNameObject
-                                                                        End If
-                                                                    End If
-                                                                    FeatObject.Description = deskObject
-                                                                    '===================================================================================================
-                                                                    'делаем интерполяцию высот
-                                                                    '============================================================================================================
-                                                                    'ищем cogo точки вдоль характерной линии
-                                                                    Dim ArrayPoint As Integer() = Nothing
-                                                                    'создаем габаритный контейнер полилинии для фильтрации точек
-                                                                    Dim MinCoord As Point3d = FeatObject.GeometricExtents.MinPoint
-                                                                    Dim MaxCoord As Point3d = FeatObject.GeometricExtents.MaxPoint
-                                                                    Dim Count1 As Integer = 0
-                                                                    Dim CountPoint As Integer = CivilDoc.CogoPoints.Count
-                                                                    If CountPoint > 0 Then
-                                                                        For Each PointId As ObjectId In CivilDoc.CogoPoints
-                                                                            Dim PointCOGO1 As CogoPoint = PointId.GetObject(OpenMode.ForRead)
-                                                                            If PointCOGO1.Northing >= MinCoord.Y - 10 And PointCOGO1.Easting >= MinCoord.X - 10 Then
-                                                                                If PointCOGO1.Northing <= MaxCoord.Y + 10 And PointCOGO1.Easting <= MaxCoord.X + 10 Then
-                                                                                    ReDim Preserve ArrayPoint(Count1)
-                                                                                    ArrayPoint(Count1) = PointCOGO1.PointNumber
-                                                                                    Count1 += 1
-                                                                                End If
-                                                                            End If
-                                                                        Next
-                                                                    End If
-                                                                    '==========================================================================================================
-                                                                    'забираем узлы характерной линии в массив
-                                                                    Dim PointColl As Point3dCollection = New Point3dCollection
-                                                                    Dim ftype As Autodesk.Civil.FeatureLinePointType = Autodesk.Civil.FeatureLinePointType.PIPoint
-                                                                    PointColl = FeatObject.GetPoints(ftype)
-                                                                    Dim ArrayPointFeatureLine As Double(,) = Nothing
-                                                                    Dim CountArrayPointFeatureLine As Integer = 0
-                                                                    Dim boolFindCogo As Boolean = False
-                                                                    If PointColl.Count > 1 Then
-                                                                        If IsArray(ArrayPoint) = True Then
-                                                                            For Each pt3d As Point3d In PointColl
-                                                                                Dim PointCogoFind As CogoPoint = FuncSurvey.FuncFindCogoPointByCoordinates(pt3d, ArrayPoint, 0.05)
-                                                                                ReDim Preserve ArrayPointFeatureLine(2, CountArrayPointFeatureLine)
-                                                                                ArrayPointFeatureLine(0, CountArrayPointFeatureLine) = pt3d.X
-                                                                                ArrayPointFeatureLine(1, CountArrayPointFeatureLine) = pt3d.Y
-                                                                                If IsNothing(PointCogoFind) = False Then
-                                                                                    If PointCogoFind.Id.IsNull = False Then
-                                                                                        If PointCogoFind.IsPlanar = False Then
-                                                                                            ArrayPointFeatureLine(2, CountArrayPointFeatureLine) = PointCogoFind.Elevation
-                                                                                            boolFindCogo = True
-                                                                                        End If
-                                                                                    End If
-                                                                                End If
-                                                                                CountArrayPointFeatureLine += 1
-                                                                            Next
-                                                                        End If
-                                                                    End If
-                                                                    '================================================================================================
-                                                                    'назначаем высоты первой и последней точкам
-                                                                    If IsArray(ArrayPointFeatureLine) = True And boolFindCogo = True Then
-                                                                        For i As Integer = 0 To ArrayPointFeatureLine.GetUpperBound(1)
-                                                                            Dim TempH As Double = ArrayPointFeatureLine(2, i)
-                                                                            If TempH <> 0 Then
-                                                                                ArrayPointFeatureLine(2, 0) = TempH
-                                                                                Exit For
-                                                                            End If
-                                                                        Next i
-                                                                        For i As Integer = ArrayPointFeatureLine.GetUpperBound(1) To 0 Step -1
-                                                                            Dim TempH As Double = ArrayPointFeatureLine(2, i)
-                                                                            If TempH <> 0 Then
-                                                                                ArrayPointFeatureLine(2, ArrayPointFeatureLine.GetUpperBound(1)) = TempH
-                                                                                Exit For
-                                                                            End If
-                                                                        Next i
-                                                                        '=====================================================================================
-                                                                        'интерполируем высоты на остальные точки
-                                                                        Dim startElevPoint As Double = 0
-                                                                        Dim endElevPoint As Double = 0
-                                                                        Dim dist As Double = 0
-                                                                        For i As Integer = 1 To ArrayPointFeatureLine.GetUpperBound(1) - 1
-                                                                            Dim fPoint As Double = ArrayPointFeatureLine(2, i)
-                                                                            If fPoint = 0 Then
-                                                                                'смотрим предыдущий пикет
-                                                                                startElevPoint = ArrayPointFeatureLine(2, i - 1)
-                                                                                Dim pt1 As Point2d = New Point2d(ArrayPointFeatureLine(0, i - 1), ArrayPointFeatureLine(1, i - 1))
-                                                                                Dim pt2 As Point2d = New Point2d(ArrayPointFeatureLine(0, i), ArrayPointFeatureLine(1, i))
-                                                                                dist = pt1.GetVectorTo(pt2).Length
-                                                                                For j As Integer = i + 1 To ArrayPointFeatureLine.GetUpperBound(1)
-                                                                                    Dim ftempPoint As Double = ArrayPointFeatureLine(2, j)
-                                                                                    If ftempPoint = 0 Then
-                                                                                        Dim pt3 As Point2d = New Point2d(ArrayPointFeatureLine(0, j - 1), ArrayPointFeatureLine(1, j - 1))
-                                                                                        Dim pt4 As Point2d = New Point2d(ArrayPointFeatureLine(0, j), ArrayPointFeatureLine(1, j))
-                                                                                        dist = dist + pt3.GetVectorTo(pt4).Length
-                                                                                    Else
-                                                                                        endElevPoint = ArrayPointFeatureLine(2, j)
-                                                                                        Dim temppt1 As Point2d = New Point2d(ArrayPointFeatureLine(0, j - 1), ArrayPointFeatureLine(1, j - 1))
-                                                                                        Dim temppt2 As Point2d = New Point2d(ArrayPointFeatureLine(0, j), ArrayPointFeatureLine(1, j))
-                                                                                        dist = dist + temppt1.GetVectorTo(temppt2).Length
-                                                                                        Exit For
-                                                                                    End If
-                                                                                Next j
-                                                                                '===========================================
-                                                                                'делаем расчет
-                                                                                Dim deltaH As Double = endElevPoint - startElevPoint
-                                                                                Dim ddist As Double = pt1.GetVectorTo(pt2).Length / dist
-                                                                                Dim rez1 As Double = ddist * deltaH
-                                                                                ArrayPointFeatureLine(2, i) = startElevPoint + rez1
-                                                                            End If
-                                                                        Next i
-                                                                        '==============================================================================================================
-                                                                        'переносим высоты на характерную линию
-                                                                        For i As Integer = 0 To ArrayPointFeatureLine.GetUpperBound(1)
-                                                                            Dim H As Double = ArrayPointFeatureLine(2, i)
-                                                                            Try
-                                                                                FeatObject.SetPointElevation(i, H)
-                                                                            Catch ex As System.ArgumentOutOfRangeException
-                                                                            End Try
-                                                                        Next
-                                                                        If ent.IsWriteEnabled = True Then
-                                                                            ent.Erase()
-                                                                        End If
-                                                                    Else
-                                                                        '================================================================================================================
-                                                                        'назначаем высоты из поверхности
-                                                                        If IsNothing(acSurf) = False Then
-                                                                            If acSurf.Id.IsNull = False Then
-                                                                                Try
-                                                                                    FeatObject.AssignElevationsFromSurface(acSurf.Id, False)
-                                                                                Catch ex As System.ArgumentException
-                                                                                End Try
-                                                                            End If
-                                                                        End If
-                                                                    End If
-                                                                    '==============================================================================================================
-                                                                    'вставляем расширенные данные
-                                                                    If IsNothing(idPsTable) = False Then
-                                                                        If idPsTable.IsNull = False Then
-                                                                            Dim boolAddTLB As Boolean = FuncPropertySet.FuncAddDataSetProperties(FeatObject, idPsTable)
-                                                                            Dim boolWriteData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(FeatObject, ArrayODRec)
-                                                                        End If
-                                                                    End If
-                                                                    '====================================================================================================================
-                                                                    'добавляем как структурную линию
-                                                                    If UserProperties.CheboxAddSurface.IsChecked = True Then
-                                                                        If IsNothing(acSurf) = False Then
-                                                                            If acSurf.Id.IsNull = False Then
-                                                                                Dim idObjColl As ObjectIdCollection = New ObjectIdCollection
-                                                                                idObjColl.Add(FeatObject.Id)
-                                                                                Dim opS As SurfaceOperationAddBreakline = acSurf.BreaklinesDefinition.AddStandardBreaklines(idObjColl, 0.2, 50, 1, 0.01745)
-                                                                                opS.Description = deskObject
-                                                                            End If
-                                                                        End If
-                                                                    End If
-                                                                End If
-                                                            End If
-                                                        End If
-                                                    End If
-                                                End If
-                                            Catch ex As System.Exception
-                                            End Try
-                                            acTrans.Commit()
-                                        End Using
-                                    Loop
-                                    '==============================================================================================================
-                                    'выбран тип линии - полилиния
-                                ElseIf typeZn = typeGeometryObject.mLine Then
-                                    Do
-                                        Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
-                                            Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
-                                            Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
-                                            Dim acSSPrompt As PromptEntityResult = ed1.GetEntity("^C^C " & vbLf & "Выберите мультилинию или полилинию для преобразования: ")
-                                            If Not (acSSPrompt.Status = PromptStatus.OK) Then
-                                                acTrans.Commit()
-                                                Exit Do
-                                            End If
-                                            Try
-                                                Dim ent As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForWrite)
-                                                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                                                Dim ArrayVertex As Double(,) = Nothing
-                                                Dim CountArrayVertex As Integer = 0
-                                                Dim acMline As Mline = Nothing
-                                                If TypeOf ent Is Line Or TypeOf ent Is Polyline Or TypeOf ent Is Polyline2d Then
-                                                    Dim acLineTypTbl As LinetypeTable = acTrans.GetObject(acCurDb.LinetypeTableId, OpenMode.ForRead)
+                                        End If
+                                    Next i
+                                End If
+                                '=========================================================================================================
+                                'ищем поверхность
+                                Dim collSurf As ObjectIdCollection = CivilDoc.GetSurfaceIds
+                                acSurf = Nothing
+                                If collSurf.Count > 0 Then
+                                    For Each idSurf As ObjectId In collSurf
+                                        Dim acSurfTemp As TinSurface = acTrans.GetObject(idSurf, OpenMode.ForRead)
+                                        If acSurfTemp.Name Like UserProperties.ComboSurface.Text Then
+                                            acSurf = acSurfTemp
+                                            Exit For
+                                        End If
+                                    Next
+                                End If
+                                '============================================================================================================
+                                'ищем трассу
+                                Dim collAlign As ObjectIdCollection = CivilDoc.GetAlignmentIds
+                                acAlign = Nothing
+                                If collAlign.Count > 0 Then
+                                    For Each idAlign As ObjectId In collAlign
+                                        Dim acAlignTemp As Alignment = acTrans.GetObject(idAlign, OpenMode.ForRead)
+                                        If acAlignTemp.Name Like UserProperties.ComboAlign.Text Then
+                                            acAlign = acAlignTemp
+                                            Exit For
+                                        End If
+                                    Next
+                                End If
+                                acTrans.Commit()
+                            End Using
+                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                            'начинаем выбирать полилинии
+                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                            If typeZn = typeGeometryObject.line Or typeZn = typeGeometryObject.polygon Or typeZn = typeGeometryObject.polyline Then
+                                Do
+                                    Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
+                                        Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
+                                        Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
+                                        '===========================================================================================================================
+                                        Dim acSSPrompt As PromptEntityResult = ed1.GetEntity("^C^C " & vbLf & "Выберите полилинию: ")
+                                        If Not (acSSPrompt.Status = PromptStatus.OK) Then
+                                            Exit Do
+                                        End If
+                                        Dim acObjIdColl As ObjectIdCollection = New ObjectIdCollection()
+                                        Try
+                                            Dim ent As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForWrite)
+                                            '=======================================================================================================================================================
+                                            'оставить полилинию
+                                            If UserProperties.CheboxFeatureLine.IsChecked = False Then
+                                                If TypeOf ent Is Line Or TypeOf ent Is Polyline Or TypeOf ent Is Polyline2d Or TypeOf ent Is Spline Or TypeOf ent Is Arc Or TypeOf ent Is Circle Then
+                                                    'присваиваем тип линии
+                                                    ent.Linetype = NameObject
+                                                    'присваиваем слой
+                                                    ent.Layer = NameLayer
+                                                    'присваиваем цвет
+                                                    ent.ColorIndex = IndColor
+                                                    'присваиваем масштаб
+                                                    ent.LinetypeScale = LineScale
+                                                    'присваиваем вес линии
+                                                    ent.LineWeight = LineWidth
+                                                    '======================================================================================================================================
+                                                    'далее все индивидуально
                                                     If TypeOf ent Is Autodesk.AutoCAD.DatabaseServices.Polyline Then
                                                         Dim Poly As Autodesk.AutoCAD.DatabaseServices.Polyline = ent
-                                                        For i As Integer = 0 To Poly.NumberOfVertices - 1
-                                                            ReDim Preserve ArrayVertex(1, CountArrayVertex)
-                                                            ArrayVertex(0, CountArrayVertex) = Poly.GetPoint2dAt(i).X
-                                                            ArrayVertex(1, CountArrayVertex) = Poly.GetPoint2dAt(i).Y
-                                                            CountArrayVertex += 1
-                                                        Next i
-                                                        If Poly.Closed = True Then
-                                                            ReDim Preserve ArrayVertex(1, CountArrayVertex)
-                                                            ArrayVertex(0, CountArrayVertex) = Poly.StartPoint.X
-                                                            ArrayVertex(1, CountArrayVertex) = Poly.StartPoint.Y
+                                                        If GScale >= 0 Then
+                                                            Poly.ConstantWidth = GScale
                                                         End If
                                                     ElseIf TypeOf ent Is Autodesk.AutoCAD.DatabaseServices.Polyline2d Then
                                                         Dim Poly As Autodesk.AutoCAD.DatabaseServices.Polyline2d = ent
-                                                        Try
-                                                            For Each vid As ObjectId In Poly
-                                                                Dim v2d As Autodesk.AutoCAD.DatabaseServices.Vertex2d = acTrans.GetObject(vid, OpenMode.ForRead)
-                                                                ReDim Preserve ArrayVertex(1, CountArrayVertex)
-                                                                ArrayVertex(0, CountArrayVertex) = v2d.Position.X
-                                                                ArrayVertex(1, CountArrayVertex) = v2d.Position.Y
-                                                                CountArrayVertex += 1
-                                                            Next
-                                                        Catch ex As Exception
-                                                        End Try
-                                                        If Poly.Closed = True Then
-                                                            ReDim Preserve ArrayVertex(1, CountArrayVertex)
-                                                            ArrayVertex(0, CountArrayVertex) = Poly.StartPoint.X
-                                                            ArrayVertex(1, CountArrayVertex) = Poly.StartPoint.Y
+                                                        If GScale >= 0 Then
+                                                            Poly.ConstantWidth = GScale
                                                         End If
-                                                    ElseIf TypeOf ent Is Autodesk.AutoCAD.DatabaseServices.Line Then
-                                                        Dim Poly As Autodesk.AutoCAD.DatabaseServices.Line = ent
-                                                        ReDim Preserve ArrayVertex(1, CountArrayVertex)
-                                                        ArrayVertex(0, CountArrayVertex) = Poly.StartPoint.X
-                                                        ArrayVertex(1, CountArrayVertex) = Poly.StartPoint.Y
-                                                        CountArrayVertex += 1
-                                                        ReDim Preserve ArrayVertex(1, CountArrayVertex)
-                                                        ArrayVertex(0, CountArrayVertex) = Poly.EndPoint.X
-                                                        ArrayVertex(1, CountArrayVertex) = Poly.EndPoint.Y
                                                     End If
-                                                    '===============================================================
-                                                    Dim IDMlLine As ObjectId = AcadFunction.FuncDrawMLine(ArrayVertex, NameLayer, IndColor, LineWidth, LineScale, NameObject)
-                                                    acMline = acTrans.GetObject(IDMlLine, OpenMode.ForWrite)
-                                                ElseIf TypeOf ent Is Mline Then
-                                                    acMline = ent
-                                                    If acMline.IsWriteEnabled = False Then
-                                                        acMline.UpgradeOpen()
+                                                    acDoc.Editor.Regen()
+                                                    'записываем новые  данные
+                                                    createCadastralData(ent, listPropertiesObject)
+                                                End If
+                                            Else
+                                                '==============================================================================================================
+                                                'создаем характерную линию
+                                                '===============================================================================================
+                                                'создаем стиль для характерной линии
+                                                If CivilDoc.Styles.FeatureLineStyles.Contains(NameObject) = False Then
+                                                    Dim boolCopyFeatureLine As Boolean = AcadFunction.FuncCopyFeatureLineStyleDestDraw(putchFileDWG, NameObject)
+                                                    If boolCopyFeatureLine = False Then
+                                                        IDNameObject = CivilDoc.Styles.FeatureLineStyles.ElementAt(0)
                                                     End If
-                                                    '==================================================
-                                                    'цвет
-                                                    acMline.ColorIndex = IndColor
-                                                    '==================================================
-                                                    'слой
-                                                    acMline.Layer = NameLayer
-                                                    '=================================================
-                                                    'масштаб
-                                                    acMline.Scale = LineScale
-                                                    'стиль мультилинии
-                                                    acMline.Style = IDNameObject
-                                                    '================================================
-                                                    'вес линиии
-                                                    acMline.LineWeight = LineWidth
+                                                Else
+                                                    IDNameObject = CivilDoc.Styles.FeatureLineStyles.Item(NameObject)
                                                 End If
-                                                acDoc.Editor.Regen()
-                                                'записываем новые  данные
-                                                createCadastralData(acMline, listPropertiesObject)
-                                                ent.Erase()
-                                            Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                                            End Try
-                                            acTrans.Commit()
-                                        End Using
-                                    Loop
-                                    '=========================================================================
-                                    'вставка блока
-                                ElseIf typeZn = typeGeometryObject.block Then
-                                    Do
-                                        Try
-                                            Dim acSSPrompt As PromptPointResult = ed1.GetPoint("^C^C " & vbLf & "Укажите точку вставки блока: ")
-                                            If Not (acSSPrompt.Status = PromptStatus.OK) Then
-                                                Exit Do
-                                            End If
-                                            'вставляем блок
-                                            Dim acBlkObj As BlockReference = AcadFunction.FuncInsertDrawingBlk(acSSPrompt.Value, NameObject, NameLayer, IndColor, Scale * M, LineWidth, 0, 0)
-                                            If IsNothing(acBlkObj) = False Then
-                                                If acBlkObj.Id.IsNull = False Then
-                                                    createCadastralData(acBlkObj, listPropertiesObject)
-                                                    Dim dictAttrib As Dictionary(Of String, String) = CadastralTools.WPFDataGrid.convertCustomerDataToDictonary(DirectCast(DataGrid.ItemsSource, ObservableCollection(Of CadastralTools.WPFDataGrid)))
-                                                    Dim boolUpdateAttrib As Boolean = AttributeCadastralBlock.UpdateAttributesInBlockReference(acCurDb, acBlkObj, dictAttrib)
-                                                    If dictAttrib.ContainsKey("NUMBER") = True Then
-
-                                                    End If
-                                                End If
-                                            End If
-                                        Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                                        End Try
-                                    Loop
-                                    '=====================================================================================================================
-                                    'точка COGO
-                                ElseIf typeZn = typeGeometryObject.pointCOGO Then
-                                    Do
-                                        Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
-                                            Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
-                                            Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
-                                            Try
-                                                Dim acSSPrompt As PromptEntityResult = ed1.GetEntity("^C^C " & vbLf & "Выберите точку COGO: ")
-                                                If Not (acSSPrompt.Status = PromptStatus.OK) Then
-                                                    Exit Do
-                                                End If
-                                                Dim ent As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForRead, False) 'открываем объект на чтение
-                                                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                                                'считываем поля из PS Таблицы и заносим данные
-                                                If IsArray(ArrayODRec) = True Then
-                                                    For i As Integer = 0 To ArrayODRec.GetUpperBound(1)
-                                                        Dim TempField As String = ArrayODRec(1, i)
-                                                        If TempField.Trim Like "LOCALID" Then
-                                                            Dim rng As Random = New Random
-                                                            ArrayODRec(2, i) = rng.Next
-                                                        ElseIf TempField.Trim Like "LABEL" Then
-                                                            ArrayODRec(2, i) = tableZn
-                                                        ElseIf TempField.Trim Like "PURPOSE" Then
-                                                            ArrayODRec(2, i) = deskObject
-                                                        ElseIf TempField.Trim Like "NAME" Then
-                                                            ArrayODRec(2, i) = deskObject
+                                                '======================================================================================================
+                                                'создаем площадку
+                                                Dim idSitesCollection As ObjectIdCollection = CivilDoc.GetSiteIds()
+                                                If idSitesCollection.Count > 0 Then
+                                                    For Each idSiteTemp As ObjectId In idSitesCollection
+                                                        Dim acSite As Site = acTrans.GetObject(idSiteTemp, OpenMode.ForRead)
+                                                        If acSite.Name.Trim Like NameLayer Then
+                                                            IdSite = acSite.Id
                                                         End If
-                                                    Next i
-                                                    'считываем прежние характеристики
-                                                    Dim ArrayPSTableObj As String(,) = Nothing
-                                                    Dim boolArrayTablePS As Boolean = FuncPropertySet.FuncReadAllDataSetProperties(ent, ArrayPSTableObj)
-                                                    If IsArray(ArrayPSTableObj) = True Then
-                                                        For i As Integer = 0 To ArrayODRec.GetUpperBound(1)
-                                                            Dim TempField1 As String = ArrayODRec(1, i)
-                                                            For j As Integer = 0 To ArrayPSTableObj.GetUpperBound(1)
-                                                                Dim TempField2 As String = ArrayPSTableObj(1, j)
-                                                                If TempField1 Like TempField2 Then
-                                                                    If Not (TempField1 Like "NAME" Or TempField1 Like "PURPOSE") Then
-                                                                        If ArrayPSTableObj(2, j).Trim.Length > 0 Then
-                                                                            ArrayODRec(2, i) = ArrayPSTableObj(2, j)
-                                                                        End If
-                                                                    End If
-                                                                End If
-                                                            Next
-                                                        Next
-                                                    End If
-                                                    'записываем данные с поля NOTE
-                                                    Dim ArrayNote As String() = Note.Split(";")
-                                                    If IsArray(ArrayNote) = True Then
-                                                        For i As Integer = 0 To ArrayNote.Length - 1
-                                                            Dim str As String = ArrayNote(i)
-                                                            Dim pos As Integer = str.IndexOf("=")
-                                                            If pos > 0 Then
-                                                                Dim NameField As String = Mid(str, 1, pos)
-                                                                Dim valStr As String = Mid(str, pos + 2)
-                                                                For j As Integer = 0 To ArrayODRec.GetUpperBound(1)
-                                                                    Dim TempField1 As String = ArrayODRec(1, j)
-                                                                    If TempField1.Trim Like NameField.Trim Then
-                                                                        ArrayODRec(2, j) = valStr
-                                                                    End If
-                                                                Next
-                                                            End If
-                                                        Next
-                                                    End If
-                                                    'удаляем лишние таблицы
-                                                    Dim ArrayTables As String() = Nothing
-                                                    Dim boolFindTables As Boolean = FuncPropertySet.FuncReadAllDataSetTables(ent, ArrayTables)
-                                                    If IsArray(ArrayTables) = True Then
-                                                        Dim boolDelPS As Boolean = FuncPropertySet.FuncDeleteDataSetTables1(ent, ArrayTables)
-                                                    End If
+                                                    Next
                                                 End If
-                                                If TypeOf ent Is Autodesk.Civil.DatabaseServices.CogoPoint Then
-                                                    If ent.IsWriteEnabled = False Then
-                                                        ent.UpgradeOpen()
+                                                If IsNothing(IdSite) = True Then
+                                                    Try
+                                                        IdSite = Autodesk.Civil.DatabaseServices.Site.Create(CivilDoc, NameLayer)
+                                                    Catch ex As System.ArgumentException
+                                                    End Try
+                                                End If
+                                                If IdSite.IsNull = True Then
+                                                    Try
+                                                        IdSite = Autodesk.Civil.DatabaseServices.Site.Create(CivilDoc, NameLayer)
+                                                    Catch ex As System.ArgumentException
+                                                    End Try
+                                                End If
+                                                '=============================================================================================================
+                                                'если это уже характерная линия
+                                                If TypeOf ent Is FeatureLine Then
+                                                    Dim featLine As FeatureLine = ent
+                                                    featLine.StyleId = IDNameObject
+                                                    featLine.Layer = NameLayer
+                                                    '=============================================================================================================
+                                                    'переносим на площадку
+                                                    If IsNothing(IdSite) = False Then
+                                                        If IdSite.IsNull = False Then
+                                                            Try
+                                                                FeatureLine.MoveToSite(ent.Id, IdSite)
+                                                            Catch ex As System.ArgumentException
+                                                            End Try
+                                                        End If
                                                     End If
-                                                    Dim Blk As Autodesk.Civil.DatabaseServices.CogoPoint = ent
-                                                    Blk.RawDescription = NameObject
-                                                    Blk.ColorIndex = IndColor
-                                                    'Blk.Linetype = NameTypeLine
-                                                    Blk.LineWeight = LineWidth
-                                                    Blk.ScaleXY = Scale
-                                                    Blk.ApplyDescriptionKeys()
-
+                                                    acDoc.Editor.Regen()
                                                     'записываем новые  данные
                                                     If IsNothing(idPsTable) = False Then
                                                         If idPsTable.IsNull = False Then
@@ -3266,530 +2831,928 @@ line6:
                                                             Dim boolWriteData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(ent, ArrayODRec)
                                                         End If
                                                     End If
-                                                End If
-                                            Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                                            End Try
-                                            acTrans.Commit()
-                                        End Using
-                                    Loop
-                                    '=======================================================================================================================
-                                    'Характерная линия                            
-                                ElseIf typeZn = typeGeometryObject.featureLine Then
-                                    Do
-                                        Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
-                                            Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
-                                            Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
-                                            Try
-                                                '===================================================================================================================
-                                                Dim acSSPrompt As PromptEntityResult = ed1.GetEntity("^C^C " & vbLf & "Выберите объект: ")
-                                                If acSSPrompt.Status = PromptStatus.Cancel Then
-                                                    Exit Do
-                                                End If
-                                                Dim obj As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForWrite, True) 'открываем объект на чтение
-                                                '==============================================================================================================================
-                                                'выбрана харакрерная линия
-                                                Dim FeatLine As Autodesk.Civil.DatabaseServices.FeatureLine = Nothing
-                                                If TypeOf obj Is Autodesk.Civil.DatabaseServices.FeatureLine Then
-                                                    FeatLine = obj
-                                                    '=======================================================================================================
-                                                    'меняем стиль линии
-                                                    FeatLine.StyleName = NameObject
-                                                    Dim idTempStyle As ObjectId = Nothing
-                                                    'Слой меняем
-                                                    FeatLine.Layer = NameLayer
-                                                    '=======================================================================================================
-                                                    'новое описание
-                                                    FeatLine.Description = deskObject
-                                                    '========================================================================================================
-                                                    'переносим на площадку
-                                                    If IsNothing(IdSite) = False Then
-                                                        If IdSite.IsNull = False Then
-                                                            Try
-                                                                FeatureLine.MoveToSite(FeatLine.Id, IdSite)
-                                                            Catch ex As System.ArgumentException
-                                                            End Try
-                                                        End If
-                                                    End If
-                                                    '===========================================================================================================================================================
-                                                    'Объект автокада
-                                                ElseIf TypeOf obj Is Autodesk.AutoCAD.DatabaseServices.Polyline Or TypeOf obj Is Autodesk.AutoCAD.DatabaseServices.Polyline2d Or TypeOf obj Is Autodesk.AutoCAD.DatabaseServices.Polyline3d Or TypeOf obj Is Autodesk.AutoCAD.DatabaseServices.Line Then
-                                                    Try
-                                                        Dim idFeat As ObjectId = Nothing
-                                                        If IsNothing(IdSite) = False Then
-                                                            If IdSite.IsNull = False Then
-                                                                idFeat = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", obj.Id, IdSite)
-                                                            Else
-                                                                idFeat = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", obj.Id)
+                                                Else
+                                                    'преобразовываем полилинию
+                                                    If TypeOf ent Is Line Or TypeOf ent Is Polyline Or TypeOf ent Is Polyline2d Or TypeOf ent Is Arc Then
+                                                        Dim IDFeatureLine As ObjectId = Nothing
+                                                        Dim FeatObject As FeatureLine = Nothing
+                                                        If TypeOf ent Is Polyline2d Then
+                                                            Dim Pline2d As Polyline2d = ent
+                                                            Dim PolyTypeUser As Integer = Pline2d.PolyType
+                                                            If PolyTypeUser > 0 Then
+                                                                Pline2d.ConvertToPolyType(Poly2dType.SimplePoly)
                                                             End If
-                                                        Else
-                                                            idFeat = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", obj.Id)
                                                         End If
-                                                        FeatLine = acTrans.GetObject(idFeat, OpenMode.ForWrite)
-                                                        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                                                        'удаляем лишние отметки
-                                                        Dim pt As Point3dCollection = FeatLine.GetPoints(Autodesk.Civil.FeatureLinePointType.ElevationPoint)
-                                                        If pt.Count > 0 Then
-                                                            For Each pttemp As Point3d In pt
-                                                                FeatLine.DeleteElevationPoint(pttemp)
-                                                            Next
-                                                        End If
-                                                        '================================================================================================================
-                                                        'вводим описание объекта
-                                                        FeatLine.Description = deskObject
-                                                        'меняем слой
-                                                        FeatLine.Layer = NameLayer
-                                                        '===============================================================================================================
-                                                        'применяем стиль Характерной линии
-                                                        Dim idTempStyle As ObjectId = Nothing
                                                         Try
-                                                            idTempStyle = CivilDoc.Styles.FeatureLineStyles.Item(NameObject)
-                                                        Catch ex As System.ArgumentException
+                                                            If IsNothing(IdSite) = False Then
+                                                                If IdSite.IsNull = False Then
+                                                                    IDFeatureLine = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", ent.Id, IdSite)
+                                                                Else
+                                                                    IDFeatureLine = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", ent.Id)
+                                                                End If
+                                                            Else
+                                                                IDFeatureLine = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", ent.Id)
+                                                            End If
+                                                        Catch ex As ArgumentException
+                                                            MsgBox("Невозможно преобразовать объект в Характерную линию!!!")
+                                                            Continue Do
                                                         End Try
-                                                        If IsNothing(idTempStyle) = False Then
-                                                            If idTempStyle.IsNull = False Then
-                                                                FeatLine.StyleName = NameObject
+                                                        '=================================================================================================
+                                                        'заносим в нужный слой
+                                                        If IsNothing(IDFeatureLine) = False Then
+                                                            If IDFeatureLine.IsNull = False Then
+                                                                FeatObject = acTrans.GetObject(IDFeatureLine, OpenMode.ForWrite)
+                                                                FeatObject.Layer = NameLayer
+                                                                If IsNothing(IDNameObject) = False Then
+                                                                    If IDNameObject.IsNull = False Then
+                                                                        FeatObject.StyleId = IDNameObject
+                                                                    End If
+                                                                End If
+                                                                FeatObject.Description = deskObject
+                                                                '===================================================================================================
+                                                                'делаем интерполяцию высот
+                                                                '============================================================================================================
+                                                                'ищем cogo точки вдоль характерной линии
+                                                                Dim ArrayPoint As Integer() = Nothing
+                                                                'создаем габаритный контейнер полилинии для фильтрации точек
+                                                                Dim MinCoord As Point3d = FeatObject.GeometricExtents.MinPoint
+                                                                Dim MaxCoord As Point3d = FeatObject.GeometricExtents.MaxPoint
+                                                                Dim Count1 As Integer = 0
+                                                                Dim CountPoint As Integer = CivilDoc.CogoPoints.Count
+                                                                If CountPoint > 0 Then
+                                                                    For Each PointId As ObjectId In CivilDoc.CogoPoints
+                                                                        Dim PointCOGO1 As CogoPoint = PointId.GetObject(OpenMode.ForRead)
+                                                                        If PointCOGO1.Northing >= MinCoord.Y - 10 And PointCOGO1.Easting >= MinCoord.X - 10 Then
+                                                                            If PointCOGO1.Northing <= MaxCoord.Y + 10 And PointCOGO1.Easting <= MaxCoord.X + 10 Then
+                                                                                ReDim Preserve ArrayPoint(Count1)
+                                                                                ArrayPoint(Count1) = PointCOGO1.PointNumber
+                                                                                Count1 += 1
+                                                                            End If
+                                                                        End If
+                                                                    Next
+                                                                End If
+                                                                '==========================================================================================================
+                                                                'забираем узлы характерной линии в массив
+                                                                Dim PointColl As Point3dCollection = New Point3dCollection
+                                                                Dim ftype As Autodesk.Civil.FeatureLinePointType = Autodesk.Civil.FeatureLinePointType.PIPoint
+                                                                PointColl = FeatObject.GetPoints(ftype)
+                                                                Dim ArrayPointFeatureLine As Double(,) = Nothing
+                                                                Dim CountArrayPointFeatureLine As Integer = 0
+                                                                Dim boolFindCogo As Boolean = False
+                                                                If PointColl.Count > 1 Then
+                                                                    If IsArray(ArrayPoint) = True Then
+                                                                        For Each pt3d As Point3d In PointColl
+                                                                            Dim PointCogoFind As CogoPoint = FuncSurvey.FuncFindCogoPointByCoordinates(pt3d, ArrayPoint, 0.05)
+                                                                            ReDim Preserve ArrayPointFeatureLine(2, CountArrayPointFeatureLine)
+                                                                            ArrayPointFeatureLine(0, CountArrayPointFeatureLine) = pt3d.X
+                                                                            ArrayPointFeatureLine(1, CountArrayPointFeatureLine) = pt3d.Y
+                                                                            If IsNothing(PointCogoFind) = False Then
+                                                                                If PointCogoFind.Id.IsNull = False Then
+                                                                                    If PointCogoFind.IsPlanar = False Then
+                                                                                        ArrayPointFeatureLine(2, CountArrayPointFeatureLine) = PointCogoFind.Elevation
+                                                                                        boolFindCogo = True
+                                                                                    End If
+                                                                                End If
+                                                                            End If
+                                                                            CountArrayPointFeatureLine += 1
+                                                                        Next
+                                                                    End If
+                                                                End If
+                                                                '================================================================================================
+                                                                'назначаем высоты первой и последней точкам
+                                                                If IsArray(ArrayPointFeatureLine) = True And boolFindCogo = True Then
+                                                                    For i As Integer = 0 To ArrayPointFeatureLine.GetUpperBound(1)
+                                                                        Dim TempH As Double = ArrayPointFeatureLine(2, i)
+                                                                        If TempH <> 0 Then
+                                                                            ArrayPointFeatureLine(2, 0) = TempH
+                                                                            Exit For
+                                                                        End If
+                                                                    Next i
+                                                                    For i As Integer = ArrayPointFeatureLine.GetUpperBound(1) To 0 Step -1
+                                                                        Dim TempH As Double = ArrayPointFeatureLine(2, i)
+                                                                        If TempH <> 0 Then
+                                                                            ArrayPointFeatureLine(2, ArrayPointFeatureLine.GetUpperBound(1)) = TempH
+                                                                            Exit For
+                                                                        End If
+                                                                    Next i
+                                                                    '=====================================================================================
+                                                                    'интерполируем высоты на остальные точки
+                                                                    Dim startElevPoint As Double = 0
+                                                                    Dim endElevPoint As Double = 0
+                                                                    Dim dist As Double = 0
+                                                                    For i As Integer = 1 To ArrayPointFeatureLine.GetUpperBound(1) - 1
+                                                                        Dim fPoint As Double = ArrayPointFeatureLine(2, i)
+                                                                        If fPoint = 0 Then
+                                                                            'смотрим предыдущий пикет
+                                                                            startElevPoint = ArrayPointFeatureLine(2, i - 1)
+                                                                            Dim pt1 As Point2d = New Point2d(ArrayPointFeatureLine(0, i - 1), ArrayPointFeatureLine(1, i - 1))
+                                                                            Dim pt2 As Point2d = New Point2d(ArrayPointFeatureLine(0, i), ArrayPointFeatureLine(1, i))
+                                                                            dist = pt1.GetVectorTo(pt2).Length
+                                                                            For j As Integer = i + 1 To ArrayPointFeatureLine.GetUpperBound(1)
+                                                                                Dim ftempPoint As Double = ArrayPointFeatureLine(2, j)
+                                                                                If ftempPoint = 0 Then
+                                                                                    Dim pt3 As Point2d = New Point2d(ArrayPointFeatureLine(0, j - 1), ArrayPointFeatureLine(1, j - 1))
+                                                                                    Dim pt4 As Point2d = New Point2d(ArrayPointFeatureLine(0, j), ArrayPointFeatureLine(1, j))
+                                                                                    dist = dist + pt3.GetVectorTo(pt4).Length
+                                                                                Else
+                                                                                    endElevPoint = ArrayPointFeatureLine(2, j)
+                                                                                    Dim temppt1 As Point2d = New Point2d(ArrayPointFeatureLine(0, j - 1), ArrayPointFeatureLine(1, j - 1))
+                                                                                    Dim temppt2 As Point2d = New Point2d(ArrayPointFeatureLine(0, j), ArrayPointFeatureLine(1, j))
+                                                                                    dist = dist + temppt1.GetVectorTo(temppt2).Length
+                                                                                    Exit For
+                                                                                End If
+                                                                            Next j
+                                                                            '===========================================
+                                                                            'делаем расчет
+                                                                            Dim deltaH As Double = endElevPoint - startElevPoint
+                                                                            Dim ddist As Double = pt1.GetVectorTo(pt2).Length / dist
+                                                                            Dim rez1 As Double = ddist * deltaH
+                                                                            ArrayPointFeatureLine(2, i) = startElevPoint + rez1
+                                                                        End If
+                                                                    Next i
+                                                                    '==============================================================================================================
+                                                                    'переносим высоты на характерную линию
+                                                                    For i As Integer = 0 To ArrayPointFeatureLine.GetUpperBound(1)
+                                                                        Dim H As Double = ArrayPointFeatureLine(2, i)
+                                                                        Try
+                                                                            FeatObject.SetPointElevation(i, H)
+                                                                        Catch ex As System.ArgumentOutOfRangeException
+                                                                        End Try
+                                                                    Next
+                                                                    If ent.IsWriteEnabled = True Then
+                                                                        ent.Erase()
+                                                                    End If
+                                                                Else
+                                                                    '================================================================================================================
+                                                                    'назначаем высоты из поверхности
+                                                                    If IsNothing(acSurf) = False Then
+                                                                        If acSurf.Id.IsNull = False Then
+                                                                            Try
+                                                                                FeatObject.AssignElevationsFromSurface(acSurf.Id, False)
+                                                                            Catch ex As System.ArgumentException
+                                                                            End Try
+                                                                        End If
+                                                                    End If
+                                                                End If
+                                                                '==============================================================================================================
+                                                                'вставляем расширенные данные
+                                                                If IsNothing(idPsTable) = False Then
+                                                                    If idPsTable.IsNull = False Then
+                                                                        Dim boolAddTLB As Boolean = FuncPropertySet.FuncAddDataSetProperties(FeatObject, idPsTable)
+                                                                        Dim boolWriteData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(FeatObject, ArrayODRec)
+                                                                    End If
+                                                                End If
+                                                                '====================================================================================================================
+                                                                'добавляем как структурную линию
+                                                                If UserProperties.CheboxAddSurface.IsChecked = True Then
+                                                                    If IsNothing(acSurf) = False Then
+                                                                        If acSurf.Id.IsNull = False Then
+                                                                            Dim idObjColl As ObjectIdCollection = New ObjectIdCollection
+                                                                            idObjColl.Add(FeatObject.Id)
+                                                                            Dim opS As SurfaceOperationAddBreakline = acSurf.BreaklinesDefinition.AddStandardBreaklines(idObjColl, 0.2, 50, 1, 0.01745)
+                                                                            opS.Description = deskObject
+                                                                        End If
+                                                                    End If
+                                                                End If
                                                             End If
                                                         End If
-                                                        '====================================================================================================================
-                                                        'назначаем отметки характерной линии
-                                                        If IsNothing(acSurf) = False Then
-                                                            Try
-                                                                FeatLine.AssignElevationsFromSurface(acSurf.Id, False)
-                                                            Catch ex As System.ArgumentException
-                                                            End Try
-                                                        End If
-                                                        '=======================================================================================================================
-                                                        'стираем старый объект
-                                                        obj.Erase()
-                                                    Catch ex As System.ArgumentException
-                                                    End Try
-                                                End If
-                                                'записываем новые  данные
-                                                If IsNothing(FeatLine) = False Then
-                                                    If IsNothing(idPsTable) = False Then
-                                                        If idPsTable.IsNull = False Then
-                                                            Dim boolAddTLB As Boolean = FuncPropertySet.FuncAddDataSetProperties(FeatLine, idPsTable)
-                                                            Dim boolWriteData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(FeatLine, ArrayODRec)
-                                                        End If
                                                     End If
                                                 End If
-                                            Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                                            End Try
+                                            End If
+                                        Catch ex As System.Exception
+                                        End Try
+                                        acTrans.Commit()
+                                    End Using
+                                Loop
+                                '==============================================================================================================
+                                'выбран тип линии - полилиния
+                            ElseIf typeZn = typeGeometryObject.mLine Then
+                                Do
+                                    Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
+                                        Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
+                                        Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
+                                        Dim acSSPrompt As PromptEntityResult = ed1.GetEntity("^C^C " & vbLf & "Выберите мультилинию или полилинию для преобразования: ")
+                                        If Not (acSSPrompt.Status = PromptStatus.OK) Then
                                             acTrans.Commit()
-                                        End Using
-                                    Loop
-                                    '=======================================================================================================================
-                                    'метка на линии
-                                ElseIf typeZn = typeGeometryObject.notelineLabel Then
-                                    '=======================================================================================
-                                    'выбираем объекты
-                                    Do
-                                        Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
-                                            Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
-                                            Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
-                                            Try
-                                                Dim acSSPrompt As PromptEntityResult = ed1.GetEntity("^C^C " & vbLf & "Выберите объект линейного типа: ")
-                                                If acSSPrompt.Status = PromptStatus.Cancel Then
-                                                    acTrans.Commit()
-                                                    Exit Do
-                                                End If
-                                                Dim obj As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForWrite, True) 'открываем объект на чтение
-                                                Dim IdLabelLineStyle As ObjectId = Nothing
-                                                Dim IdLabelCurvStyle As ObjectId = Nothing
-
-                                                If CivilDoc.Styles.LabelStyles.GeneralLineLabelStyles.Contains(NameObject) = True Then
-                                                    IdLabelLineStyle = CivilDoc.Styles.LabelStyles.GeneralLineLabelStyles.Item(NameObject)
-                                                Else
-                                                    IdLabelLineStyle = CivilDoc.Styles.LabelStyles.GeneralLineLabelStyles.Item(0)
-                                                End If
-                                                If CivilDoc.Styles.LabelStyles.GeneralCurveLabelStyles.Contains(NameObject) = True Then
-                                                    IdLabelCurvStyle = CivilDoc.Styles.LabelStyles.GeneralCurveLabelStyles.Item(NameObject)
-                                                Else
-                                                    IdLabelCurvStyle = CivilDoc.Styles.LabelStyles.GeneralCurveLabelStyles.Item(NameObject)
-                                                End If
-
-                                                Dim IDlb As ObjectId = GeneralSegmentLabel.Create(obj.Id, 0, IdLabelLineStyle, IdLabelCurvStyle)
-                                                'Dim surfaceElevnLblId As ObjectId = SurfaceElevationLabel.Create(surfaceId, pnt2d)
-                                                'Dim label As SurfaceElevationLabel = surfaceElevnLblId.GetObject(OpenMode.ForRead)
-
-                                                Dim lb As GeneralSegmentLabel = acTrans.GetObject(IDlb, OpenMode.ForWrite)
-                                                lb.LabelLocation = acSSPrompt.PickedPoint
-                                                Dim acLyrTbl As LayerTable = acTrans.GetObject(acCurDb.LayerTableId, OpenMode.ForRead)
-                                                If acLyrTbl.Has(NameLayer) = True Then
-                                                    lb.Layer = NameLayer
-                                                End If
-                                            Catch ex As System.Exception
-                                            End Try
-                                        End Using
-                                    Loop
-                                    '===========================================================================================================================
-                                    'вставка мультивыноски
-                                ElseIf typeZn = typeGeometryObject.leader Then
-                                    Dim ContentMLeader = "<LABEL>"
-                                    Dim numerator As String = "Text1"
-                                    Dim denumerator As String = ""
-                                    'получаем ID таблицы PS
-                                    If PSTable.Trim.Length > 0 Then
-                                        Dim boolReadFields As Boolean = FuncPropertySet.FuncReadAllValueFieldSetTables(PSTable, ArrayODRec)
-                                    End If
-                                    '===============================================================================================================
-                                    'формируем строку текста для мультивыноски из поля примечание
-                                    If IsNothing(Note) = False Then
-                                        If Note.Trim.Length > 0 Then
-                                            Dim ArrayNote As String() = Note.Split(";")
-                                            If IsArray(ArrayNote) = True Then
-                                                For i As Integer = 0 To ArrayNote.Length - 1
-                                                    Dim str As String = ArrayNote(i)
-                                                    Dim pos As Integer = str.IndexOf("=")
-                                                    If pos > 0 Then
-                                                        Dim NameField As String = Mid(str, 1, pos)
-                                                        Dim valStr As String = Mid(str, pos + 2)
-                                                        If i < ArrayNote.Length - 1 Then
-                                                            For j As Integer = i + 1 To ArrayNote.Length - 1
-                                                                Dim TempStr As String = ArrayNote(j)
-                                                                If TempStr.IndexOf("=") = -1 Then
-                                                                    valStr = valStr & ";" & TempStr
-                                                                    i = j
-                                                                End If
-                                                            Next
-                                                        End If
-                                                        If NameField.Trim Like "numerator" Then
-                                                            numerator = valStr
-                                                        ElseIf NameField.Trim Like "denominator" Then
-                                                            denumerator = valStr
-                                                        End If
+                                            Exit Do
+                                        End If
+                                        Try
+                                            Dim ent As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForWrite)
+                                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                                            Dim ArrayVertex As Double(,) = Nothing
+                                            Dim CountArrayVertex As Integer = 0
+                                            Dim acMline As Mline = Nothing
+                                            If TypeOf ent Is Line Or TypeOf ent Is Polyline Or TypeOf ent Is Polyline2d Then
+                                                Dim acLineTypTbl As LinetypeTable = acTrans.GetObject(acCurDb.LinetypeTableId, OpenMode.ForRead)
+                                                If TypeOf ent Is Autodesk.AutoCAD.DatabaseServices.Polyline Then
+                                                    Dim Poly As Autodesk.AutoCAD.DatabaseServices.Polyline = ent
+                                                    For i As Integer = 0 To Poly.NumberOfVertices - 1
+                                                        ReDim Preserve ArrayVertex(1, CountArrayVertex)
+                                                        ArrayVertex(0, CountArrayVertex) = Poly.GetPoint2dAt(i).X
+                                                        ArrayVertex(1, CountArrayVertex) = Poly.GetPoint2dAt(i).Y
+                                                        CountArrayVertex += 1
+                                                    Next i
+                                                    If Poly.Closed = True Then
+                                                        ReDim Preserve ArrayVertex(1, CountArrayVertex)
+                                                        ArrayVertex(0, CountArrayVertex) = Poly.StartPoint.X
+                                                        ArrayVertex(1, CountArrayVertex) = Poly.StartPoint.Y
                                                     End If
-                                                Next i
+                                                ElseIf TypeOf ent Is Autodesk.AutoCAD.DatabaseServices.Polyline2d Then
+                                                    Dim Poly As Autodesk.AutoCAD.DatabaseServices.Polyline2d = ent
+                                                    Try
+                                                        For Each vid As ObjectId In Poly
+                                                            Dim v2d As Autodesk.AutoCAD.DatabaseServices.Vertex2d = acTrans.GetObject(vid, OpenMode.ForRead)
+                                                            ReDim Preserve ArrayVertex(1, CountArrayVertex)
+                                                            ArrayVertex(0, CountArrayVertex) = v2d.Position.X
+                                                            ArrayVertex(1, CountArrayVertex) = v2d.Position.Y
+                                                            CountArrayVertex += 1
+                                                        Next
+                                                    Catch ex As Exception
+                                                    End Try
+                                                    If Poly.Closed = True Then
+                                                        ReDim Preserve ArrayVertex(1, CountArrayVertex)
+                                                        ArrayVertex(0, CountArrayVertex) = Poly.StartPoint.X
+                                                        ArrayVertex(1, CountArrayVertex) = Poly.StartPoint.Y
+                                                    End If
+                                                ElseIf TypeOf ent Is Autodesk.AutoCAD.DatabaseServices.Line Then
+                                                    Dim Poly As Autodesk.AutoCAD.DatabaseServices.Line = ent
+                                                    ReDim Preserve ArrayVertex(1, CountArrayVertex)
+                                                    ArrayVertex(0, CountArrayVertex) = Poly.StartPoint.X
+                                                    ArrayVertex(1, CountArrayVertex) = Poly.StartPoint.Y
+                                                    CountArrayVertex += 1
+                                                    ReDim Preserve ArrayVertex(1, CountArrayVertex)
+                                                    ArrayVertex(0, CountArrayVertex) = Poly.EndPoint.X
+                                                    ArrayVertex(1, CountArrayVertex) = Poly.EndPoint.Y
+                                                End If
+                                                '===============================================================
+                                                Dim IDMlLine As ObjectId = AcadFunction.FuncDrawMLine(ArrayVertex, NameLayer, IndColor, LineWidth, LineScale, NameObject)
+                                                acMline = acTrans.GetObject(IDMlLine, OpenMode.ForWrite)
+                                            ElseIf TypeOf ent Is Mline Then
+                                                acMline = ent
+                                                If acMline.IsWriteEnabled = False Then
+                                                    acMline.UpgradeOpen()
+                                                End If
+                                                '==================================================
+                                                'цвет
+                                                acMline.ColorIndex = IndColor
+                                                '==================================================
+                                                'слой
+                                                acMline.Layer = NameLayer
+                                                '=================================================
+                                                'масштаб
+                                                acMline.Scale = LineScale
+                                                'стиль мультилинии
+                                                acMline.Style = IDNameObject
+                                                '================================================
+                                                'вес линиии
+                                                acMline.LineWeight = LineWidth
+                                            End If
+                                            acDoc.Editor.Regen()
+                                            'записываем новые  данные
+                                            createCadastralData(acMline, listPropertiesObject)
+                                            ent.Erase()
+                                        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                                        End Try
+                                        acTrans.Commit()
+                                    End Using
+                                Loop
+                                '=========================================================================
+                                'вставка блока
+                            ElseIf typeZn = typeGeometryObject.block Then
+                                Do
+                                    Try
+                                        Dim acSSPrompt As PromptPointResult = ed1.GetPoint("^C^C " & vbLf & "Укажите точку вставки блока: ")
+                                        If Not (acSSPrompt.Status = PromptStatus.OK) Then
+                                            Exit Do
+                                        End If
+                                        'вставляем блок
+                                        Dim acBlkObj As BlockReference = AcadFunction.FuncInsertDrawingBlk(acSSPrompt.Value, NameObject, NameLayer, IndColor, Scale * M, LineWidth, 0, 0)
+                                        If IsNothing(acBlkObj) = False Then
+                                            If acBlkObj.Id.IsNull = False Then
+                                                createCadastralData(acBlkObj, listPropertiesObject)
+                                                Dim dictAttrib As Dictionary(Of String, String) = CadastralTools.WPFDataGrid.convertCustomerDataToDictonary(DirectCast(DataGrid.ItemsSource, ObservableCollection(Of CadastralTools.WPFDataGrid)))
+                                                Dim boolUpdateAttrib As Boolean = AttributeCadastralBlock.UpdateAttributesInBlockReference(acCurDb, acBlkObj, dictAttrib)
+                                                If dictAttrib.ContainsKey("NUMBER") = True Then
+
+                                                End If
                                             End If
                                         End If
-                                    End If
-
-                                    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                                    'тело программы
-                                    '/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-                                    'Выбираем ось трассы
-                                    '================================================================================================
-                                    'формируем надпись
-                                    Dim TypeParentObject As String = "" 'имя поверхности или трассы
-                                    Dim PosSt As Integer = -1
-                                    PosSt = numerator.IndexOf("Station")
-                                    If PosSt = -1 Then
-                                        PosSt = denumerator.IndexOf("Station")
-                                    End If
-
-                                    Dim PosSurfElev As Integer = -1
-                                    PosSurfElev = numerator.IndexOf("Elevation")
-                                    If PosSurfElev = -1 Then
-                                        PosSurfElev = denumerator.IndexOf("Elevation")
-                                    End If
-
-                                    Dim PosSurfSlope As Integer = -1
-                                    PosSurfSlope = numerator.IndexOf("Slope")
-                                    If PosSurfSlope = -1 Then
-                                        PosSurfSlope = denumerator.IndexOf("Slope")
-                                    End If
-
-                                    '=======================================================================================
-                                    'Выбор точки или объекта
-                                    Dim pKeyOpts As PromptKeywordOptions = New PromptKeywordOptions("")
-                                    pKeyOpts = New PromptKeywordOptions("")
-                                    pKeyOpts.Message = vbLf & "Способ создания? "
-                                    pKeyOpts.Keywords.Add("Объект")
-                                    pKeyOpts.Keywords.Add("Точка")
-                                    pKeyOpts.Keywords.Default = "Объект"
-                                    Dim pKeyRes As PromptResult = ed1.GetKeywords(pKeyOpts)
-                                    If pKeyRes.Status = PromptStatus.OK Then
-                                        Do
-                                            Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
-                                                Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
-                                                Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
-                                                Try
-                                                    Dim ArrayData As String(,) = Nothing
-                                                    Dim PicPoint As Point3d = New Point3d(-1, -1, -1)
-                                                    Dim obj As Autodesk.AutoCAD.DatabaseServices.Entity = Nothing
-                                                    '=======================================================================================================
-                                                    'выбор объекта
-                                                    If pKeyRes.StringResult Like "Объект" Then
-                                                        Dim acSSPrompt As PromptEntityResult = ed1.GetEntity("^C^C " & vbLf & "Выберите объект: ")
-                                                        If acSSPrompt.Status = PromptStatus.Cancel Then
-                                                            acTrans.Commit()
-                                                            Exit Do
-                                                        End If
-                                                        obj = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForRead)
-                                                        'считываем расширенные данные
-                                                        Dim boolFindData As Boolean = FuncPropertySet.FuncReadAllDataSetProperties(obj, ArrayData)
-                                                        'формируем набор характеристик для записи в мультивыноску
-                                                        Dim boolLocalId As Boolean = False
-                                                        If IsArray(ArrayData) = True And IsArray(ArrayODRec) = True Then
-                                                            For i As Integer = 0 To ArrayData.GetUpperBound(1)
-                                                                Dim TempParentFields As String = ArrayData(1, i)
-                                                                For j As Integer = 0 To ArrayODRec.GetUpperBound(1)
-                                                                    Dim TempFieldsMLeader As String = ArrayODRec(1, j)
-                                                                    If TempParentFields Like TempFieldsMLeader Then
-                                                                        ArrayODRec(2, j) = ArrayData(2, i)
-                                                                    ElseIf TempParentFields Like "LOCALID" And TempFieldsMLeader Like "IDRNG" Then
-                                                                        ArrayODRec(2, j) = ArrayData(2, i)
-                                                                        boolLocalId = True
+                                    Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                                    End Try
+                                Loop
+                                '=====================================================================================================================
+                                'точка COGO
+                            ElseIf typeZn = typeGeometryObject.pointCOGO Then
+                                Do
+                                    Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
+                                        Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
+                                        Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
+                                        Try
+                                            Dim acSSPrompt As PromptEntityResult = ed1.GetEntity("^C^C " & vbLf & "Выберите точку COGO: ")
+                                            If Not (acSSPrompt.Status = PromptStatus.OK) Then
+                                                Exit Do
+                                            End If
+                                            Dim ent As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForRead, False) 'открываем объект на чтение
+                                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                                            'считываем поля из PS Таблицы и заносим данные
+                                            If IsArray(ArrayODRec) = True Then
+                                                For i As Integer = 0 To ArrayODRec.GetUpperBound(1)
+                                                    Dim TempField As String = ArrayODRec(1, i)
+                                                    If TempField.Trim Like "LOCALID" Then
+                                                        Dim rng As Random = New Random
+                                                        ArrayODRec(2, i) = rng.Next
+                                                    ElseIf TempField.Trim Like "LABEL" Then
+                                                        ArrayODRec(2, i) = tableZn
+                                                    ElseIf TempField.Trim Like "PURPOSE" Then
+                                                        ArrayODRec(2, i) = deskObject
+                                                    ElseIf TempField.Trim Like "NAME" Then
+                                                        ArrayODRec(2, i) = deskObject
+                                                    End If
+                                                Next i
+                                                'считываем прежние характеристики
+                                                Dim ArrayPSTableObj As String(,) = Nothing
+                                                Dim boolArrayTablePS As Boolean = FuncPropertySet.FuncReadAllDataSetProperties(ent, ArrayPSTableObj)
+                                                If IsArray(ArrayPSTableObj) = True Then
+                                                    For i As Integer = 0 To ArrayODRec.GetUpperBound(1)
+                                                        Dim TempField1 As String = ArrayODRec(1, i)
+                                                        For j As Integer = 0 To ArrayPSTableObj.GetUpperBound(1)
+                                                            Dim TempField2 As String = ArrayPSTableObj(1, j)
+                                                            If TempField1 Like TempField2 Then
+                                                                If Not (TempField1 Like "NAME" Or TempField1 Like "PURPOSE") Then
+                                                                    If ArrayPSTableObj(2, j).Trim.Length > 0 Then
+                                                                        ArrayODRec(2, i) = ArrayPSTableObj(2, j)
                                                                     End If
-                                                                Next j
-                                                            Next i
-                                                        End If
-                                                        PicPoint = acSSPrompt.PickedPoint
-                                                        obj = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForRead) 'открываем объект на чтение
-                                                        If NameLayer Like "0" Then
-                                                            NameLayerIsh = obj.Layer & NameLayerIsh
-                                                            Dim acLyrTbl As LayerTable = acTrans.GetObject(acCurDb.LayerTableId, OpenMode.ForRead)
-                                                            If acLyrTbl.Has(NameLayerIsh) = True Then
-                                                                IDNameLayer = acLyrTbl.Item(NameLayerIsh)
-                                                                NameLayer = NameLayerIsh
-                                                            Else
-                                                                Dim boolLayer As ObjectId = AcadFunction.FuncAddLayer(NameLayerIsh)
-                                                                If acLyrTbl.Has(NameLayerIsh) = True Then
-                                                                    IDNameLayer = acLyrTbl.Item(NameLayerIsh)
-                                                                    NameLayer = NameLayerIsh
-                                                                End If
-                                                            End If
-                                                        End If
-                                                        '============================================================================================
-                                                        'выбор точки вставки
-                                                    Else
-                                                        Dim acSSPrompt As PromptPointResult = ed1.GetPoint("^C^C " & vbLf & "Выберите точку: ")
-                                                        PicPoint = acSSPrompt.Value
-                                                        If acSSPrompt.Status = PromptStatus.Cancel Then
-                                                            acTrans.Commit()
-                                                            Exit Do
-                                                        End If
-                                                    End If
-
-                                                    If numerator.IndexOf("Station") > -1 Then
-                                                        Dim st As Double = -1
-                                                        Dim off As Double = -1
-                                                        Try
-                                                            acAlign.StationOffset(PicPoint.X, PicPoint.Y, st, off)
-                                                            numerator = numerator.Replace("<Station>", acAlign.GetStationStringWithEquations(st))
-                                                        Catch ex1 As Autodesk.Civil.PointNotOnEntityException
-                                                            Continue Do
-                                                        Catch ex As ArgumentException
-                                                            Continue Do
-                                                        End Try
-                                                    End If
-                                                    If denumerator.IndexOf("Station") > -1 Then
-                                                        Dim st As Double = -1
-                                                        Dim off As Double = -1
-                                                        Try
-                                                            acAlign.StationOffset(PicPoint.X, PicPoint.Y, st, off)
-                                                            denumerator = denumerator.Replace("<Station>", acAlign.GetStationStringWithEquations(st))
-                                                        Catch ex1 As Autodesk.Civil.PointNotOnEntityException
-                                                            Continue Do
-                                                        Catch ex As ArgumentException
-                                                            Continue Do
-                                                        End Try
-                                                    End If
-
-                                                    If numerator.IndexOf("Elevation") > -1 Then
-                                                        Try
-                                                            Dim elev As Double = acSurf.FindElevationAtXY(PicPoint.X, PicPoint.Y)
-                                                            numerator = numerator.Replace("<Elevation>", FuncFormatZN.FuncFormatCoordinate(elev, 2))
-                                                        Catch ex1 As Autodesk.Civil.PointNotOnEntityException
-                                                            Continue Do
-                                                        Catch ex As ArgumentException
-                                                            Continue Do
-                                                        End Try
-                                                    End If
-                                                    If denumerator.IndexOf("Elevation") > -1 Then
-                                                        Try
-                                                            Dim elev As Double = acSurf.FindElevationAtXY(PicPoint.X, PicPoint.Y)
-                                                            denumerator = denumerator.Replace("<Elevation>", FuncFormatZN.FuncFormatCoordinate(elev, 2))
-                                                        Catch ex1 As Autodesk.Civil.PointNotOnEntityException
-                                                            Continue Do
-                                                        Catch ex As ArgumentException
-                                                            Continue Do
-                                                        End Try
-                                                    End If
-
-                                                    If numerator.IndexOf("Slope") > -1 Then
-                                                        Try
-                                                            Dim slope As Double = acSurf.FindSlopeAtXY(PicPoint.X, PicPoint.Y) * 1000
-                                                            numerator = numerator.Replace("<Slope>", FuncFormatZN.FuncFormatCoordinate(slope, 2))
-                                                        Catch ex1 As Autodesk.Civil.PointNotOnEntityException
-                                                            Continue Do
-                                                        Catch ex As ArgumentException
-                                                            Continue Do
-                                                        End Try
-                                                    End If
-                                                    If denumerator.IndexOf("Slope") > -1 Then
-                                                        Try
-                                                            Dim slope As Double = acSurf.FindSlopeAtXY(PicPoint.X, PicPoint.Y) * 1000
-                                                            denumerator = denumerator.Replace("<Slope>", FuncFormatZN.FuncFormatCoordinate(slope, 2))
-                                                        Catch ex1 As Autodesk.Civil.PointNotOnEntityException
-                                                            Continue Do
-                                                        Catch ex As ArgumentException
-                                                            Continue Do
-                                                        End Try
-                                                    End If
-
-                                                    If numerator.IndexOf("X") > -1 Then
-                                                        numerator = numerator.Replace("<X>", FuncFormatZN.FuncFormatCoordinate(PicPoint.Y, 2))
-                                                    End If
-                                                    If numerator.IndexOf("Y") > -1 Then
-                                                        numerator = numerator.Replace("<Y>", FuncFormatZN.FuncFormatCoordinate(PicPoint.X, 2))
-                                                    End If
-
-                                                    If denumerator.IndexOf("X") > -1 Then
-                                                        denumerator = denumerator.Replace("<X>", FuncFormatZN.FuncFormatCoordinate(PicPoint.Y, 2))
-                                                    End If
-
-                                                    If denumerator.IndexOf("Y") > -1 Then
-                                                        denumerator = denumerator.Replace("<Y>", FuncFormatZN.FuncFormatCoordinate(PicPoint.X, 2))
-                                                    End If
-
-                                                    If numerator.IndexOf("Area") > -1 Then
-                                                        Dim ArrayIDOstrov As ObjectId() = Nothing
-                                                        Dim CountArrayIDOstrov As Integer = 0
-                                                        Dim ValLocalID As String = FuncPropertySet.FuncReadValueSetProperties(obj, "LOCALID")
-                                                        If ValLocalID.Trim.Length > 0 Then
-                                                            'ищем внутренние островки
-                                                            Dim ArrayOstrov As String(,) = Nothing
-                                                            Dim boolFindOstrov As Boolean = FuncCadastr.FuncFindOstrov(ValLocalID, ArrayOstrov)
-                                                            If IsArray(ArrayOstrov) = True Then
-                                                                For i As Integer = 0 To ArrayOstrov.GetUpperBound(1)
-                                                                    Dim hg As String = ArrayOstrov(1, i)
-                                                                    Dim IDOstrov As ObjectId = AcadFunction.FuncReturnObjectID(hg)
-                                                                    If IsNothing(IDOstrov) = False Then
-                                                                        If IDOstrov.IsNull = False Then
-                                                                            ReDim Preserve ArrayIDOstrov(CountArrayIDOstrov)
-                                                                            ArrayIDOstrov(CountArrayIDOstrov) = IDOstrov
-                                                                            CountArrayIDOstrov += 1
-                                                                        End If
-                                                                    End If
-                                                                Next i
-                                                            End If
-                                                            Dim AreaStr As String = FuncCadastr.FuncCreateFieldSQRTPolyline(obj.Id, ArrayIDOstrov)
-                                                            numerator = numerator.Replace("<Area>", AreaStr)
-                                                        Else
-                                                            Dim StrId As Long = obj.Id.OldIdPtr
-                                                            Dim AreaStr As String = "%<\AcObjProp Object(%<\_ObjId " & StrId & ">%).Area \f " & """" & "%lu2%pr2" & """" & ">%"
-                                                            numerator = numerator.Replace("<Area>", AreaStr)
-                                                        End If
-                                                    End If
-                                                    If denumerator.IndexOf("Area") > -1 Then
-                                                        Dim ArrayIDOstrov As ObjectId() = Nothing
-                                                        Dim CountArrayIDOstrov As Integer = 0
-                                                        Dim ValLocalID As String = FuncPropertySet.FuncReadValueSetProperties(obj, "LOCALID")
-                                                        If ValLocalID.Trim.Length > 0 Then
-                                                            'ищем внутренние островки
-                                                            Dim ArrayOstrov As String(,) = Nothing
-                                                            Dim boolFindOstrov As Boolean = FuncCadastr.FuncFindOstrov(ValLocalID, ArrayOstrov)
-                                                            If IsArray(ArrayOstrov) = True Then
-                                                                For i As Integer = 0 To ArrayOstrov.GetUpperBound(1)
-                                                                    Dim hg As String = ArrayOstrov(1, i)
-                                                                    Dim IDOstrov As ObjectId = AcadFunction.FuncReturnObjectID(hg)
-                                                                    If IsNothing(IDOstrov) = False Then
-                                                                        If IDOstrov.IsNull = False Then
-                                                                            ReDim Preserve ArrayIDOstrov(CountArrayIDOstrov)
-                                                                            ArrayIDOstrov(CountArrayIDOstrov) = IDOstrov
-                                                                            CountArrayIDOstrov += 1
-                                                                        End If
-                                                                    End If
-                                                                Next i
-                                                            End If
-                                                            Dim AreaStr As String = FuncCadastr.FuncCreateFieldSQRTPolyline(obj.Id, ArrayIDOstrov)
-                                                            denumerator = denumerator.Replace("<Area>", AreaStr)
-                                                        Else
-                                                            Dim StrId As Long = obj.Id.OldIdPtr
-                                                            Dim AreaStr As String = "%<\AcObjProp Object(%<\_ObjId " & StrId & ">%).Area \f " & """" & "%lu2%pr2" & """" & ">%"
-                                                            denumerator = denumerator.Replace("<Area>", AreaStr)
-                                                        End If
-                                                    End If
-
-                                                    If numerator.IndexOf("Lenght") > -1 Then
-                                                        Dim StrId As Long = obj.Id.OldIdPtr
-                                                        Dim AreaStr As String = "%<\AcObjProp Object(%<\_ObjId " & StrId & ">%).Lenght \f " & """" & "%lu2%pr2" & """" & ">%"
-                                                        numerator = numerator.Replace("<Lenght>", AreaStr)
-                                                    End If
-                                                    If denumerator.IndexOf("Lenght") > -1 Then
-                                                        Dim StrId As Long = obj.Id.OldIdPtr
-                                                        Dim AreaStr As String = "%<\AcObjProp Object(%<\_ObjId " & StrId & ">%).Lenght \f " & Chr(34) & "%lu2%pr2" & Chr(34) & ">%"
-                                                        denumerator = denumerator.Replace("<Lenght>", AreaStr)
-                                                    End If
-
-                                                    'формируем надпись
-                                                    If IsArray(ArrayData) = True Then
-                                                        For i As Integer = 0 To ArrayData.GetUpperBound(1)
-                                                            Dim TempParentFields As String = ArrayData(1, i).Trim
-                                                            Dim Pos As Integer = numerator.IndexOf(TempParentFields)
-                                                            If Pos > -1 Then
-                                                                If IsNothing(ArrayData(2, i)) = False Then
-                                                                    numerator = numerator.Replace("<" & TempParentFields & ">", ArrayData(2, i).Trim)
-                                                                End If
-                                                            End If
-                                                            Dim Pos1 As Integer = denumerator.IndexOf(TempParentFields)
-                                                            If Pos1 > -1 Then
-                                                                If IsNothing(ArrayData(2, i)) = False Then
-                                                                    denumerator = denumerator.Replace("<" & TempParentFields & ">", ArrayData(2, i).Trim)
                                                                 End If
                                                             End If
                                                         Next
-                                                    End If
-                                                    ContentMLeader = numerator
-                                                    If denumerator.Length > 0 Then
-                                                        ContentMLeader = numerator & vbLf & denumerator
-                                                    End If
-                                                    '=========================================================================================================
-                                                    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                                                    'вставляем объект
-                                                    'определяем точку вставки полки для мультивыноски
-                                                    If IsNothing(NameLayer) = True Then
-                                                        NameLayer = obj.Layer
-                                                    ElseIf NameLayer.Trim.Length = 0 Then
-                                                        NameLayer = obj.Layer
-                                                    End If
-                                                    Dim IDMLeader As ObjectId = AcadFunction.FuncDrawMleader(PicPoint.Convert2d(New Plane), ContentMLeader, 5, 5, NameLayer, textheight, IDNameObject, idTextStyle,, True)
-                                                    If IsNothing(IDMLeader) = False Then
-                                                        If IDMLeader.IsNull = False Then
-                                                            Dim MLeader1 As MLeader = IDMLeader.GetObject(OpenMode.ForWrite)
-                                                            MLeader1.ArrowSize = M * arrowSize
-                                                            MLeader1.LineWeight = LineWidth
-                                                            If IsNothing(idPsTable) = False Then
-                                                                If idPsTable.IsNull = False Then
-                                                                    If IsArray(ArrayODRec) = True Then
-                                                                        For i As Integer = 0 To ArrayODRec.GetUpperBound(1)
-                                                                            Dim nameF As String = ArrayODRec(1, i)
-                                                                            If nameF Like "LABEL" Then
-                                                                                ArrayODRec(2, i) = deskObject
-                                                                            ElseIf nameF Like "PARENT_NAME" Then
-                                                                                ArrayODRec(2, i) = TypeParentObject
-                                                                            End If
-                                                                        Next
-                                                                    End If
-                                                                    createCadastralData(MLeader1, listPropertiesObject)
+                                                    Next
+                                                End If
+                                                'записываем данные с поля NOTE
+                                                Dim ArrayNote As String() = Note.Split(";")
+                                                If IsArray(ArrayNote) = True Then
+                                                    For i As Integer = 0 To ArrayNote.Length - 1
+                                                        Dim str As String = ArrayNote(i)
+                                                        Dim pos As Integer = str.IndexOf("=")
+                                                        If pos > 0 Then
+                                                            Dim NameField As String = Mid(str, 1, pos)
+                                                            Dim valStr As String = Mid(str, pos + 2)
+                                                            For j As Integer = 0 To ArrayODRec.GetUpperBound(1)
+                                                                Dim TempField1 As String = ArrayODRec(1, j)
+                                                                If TempField1.Trim Like NameField.Trim Then
+                                                                    ArrayODRec(2, j) = valStr
                                                                 End If
+                                                            Next
+                                                        End If
+                                                    Next
+                                                End If
+                                                'удаляем лишние таблицы
+                                                Dim ArrayTables As String() = Nothing
+                                                Dim boolFindTables As Boolean = FuncPropertySet.FuncReadAllDataSetTables(ent, ArrayTables)
+                                                If IsArray(ArrayTables) = True Then
+                                                    Dim boolDelPS As Boolean = FuncPropertySet.FuncDeleteDataSetTables1(ent, ArrayTables)
+                                                End If
+                                            End If
+                                            If TypeOf ent Is Autodesk.Civil.DatabaseServices.CogoPoint Then
+                                                If ent.IsWriteEnabled = False Then
+                                                    ent.UpgradeOpen()
+                                                End If
+                                                Dim Blk As Autodesk.Civil.DatabaseServices.CogoPoint = ent
+                                                Blk.RawDescription = NameObject
+                                                Blk.ColorIndex = IndColor
+                                                'Blk.Linetype = NameTypeLine
+                                                Blk.LineWeight = LineWidth
+                                                Blk.ScaleXY = Scale
+                                                Blk.ApplyDescriptionKeys()
+
+                                                'записываем новые  данные
+                                                If IsNothing(idPsTable) = False Then
+                                                    If idPsTable.IsNull = False Then
+                                                        Dim boolAddTLB As Boolean = FuncPropertySet.FuncAddDataSetProperties(ent, idPsTable)
+                                                        Dim boolWriteData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(ent, ArrayODRec)
+                                                    End If
+                                                End If
+                                            End If
+                                        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                                        End Try
+                                        acTrans.Commit()
+                                    End Using
+                                Loop
+                                '=======================================================================================================================
+                                'Характерная линия                            
+                            ElseIf typeZn = typeGeometryObject.featureLine Then
+                                Do
+                                    Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
+                                        Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
+                                        Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
+                                        Try
+                                            '===================================================================================================================
+                                            Dim acSSPrompt As PromptEntityResult = ed1.GetEntity("^C^C " & vbLf & "Выберите объект: ")
+                                            If acSSPrompt.Status = PromptStatus.Cancel Then
+                                                Exit Do
+                                            End If
+                                            Dim obj As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForWrite, True) 'открываем объект на чтение
+                                            '==============================================================================================================================
+                                            'выбрана харакрерная линия
+                                            Dim FeatLine As Autodesk.Civil.DatabaseServices.FeatureLine = Nothing
+                                            If TypeOf obj Is Autodesk.Civil.DatabaseServices.FeatureLine Then
+                                                FeatLine = obj
+                                                '=======================================================================================================
+                                                'меняем стиль линии
+                                                FeatLine.StyleName = NameObject
+                                                Dim idTempStyle As ObjectId = Nothing
+                                                'Слой меняем
+                                                FeatLine.Layer = NameLayer
+                                                '=======================================================================================================
+                                                'новое описание
+                                                FeatLine.Description = deskObject
+                                                '========================================================================================================
+                                                'переносим на площадку
+                                                If IsNothing(IdSite) = False Then
+                                                    If IdSite.IsNull = False Then
+                                                        Try
+                                                            FeatureLine.MoveToSite(FeatLine.Id, IdSite)
+                                                        Catch ex As System.ArgumentException
+                                                        End Try
+                                                    End If
+                                                End If
+                                                '===========================================================================================================================================================
+                                                'Объект автокада
+                                            ElseIf TypeOf obj Is Autodesk.AutoCAD.DatabaseServices.Polyline Or TypeOf obj Is Autodesk.AutoCAD.DatabaseServices.Polyline2d Or TypeOf obj Is Autodesk.AutoCAD.DatabaseServices.Polyline3d Or TypeOf obj Is Autodesk.AutoCAD.DatabaseServices.Line Then
+                                                Try
+                                                    Dim idFeat As ObjectId = Nothing
+                                                    If IsNothing(IdSite) = False Then
+                                                        If IdSite.IsNull = False Then
+                                                            idFeat = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", obj.Id, IdSite)
+                                                        Else
+                                                            idFeat = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", obj.Id)
+                                                        End If
+                                                    Else
+                                                        idFeat = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", obj.Id)
+                                                    End If
+                                                    FeatLine = acTrans.GetObject(idFeat, OpenMode.ForWrite)
+                                                    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                                                    'удаляем лишние отметки
+                                                    Dim pt As Point3dCollection = FeatLine.GetPoints(Autodesk.Civil.FeatureLinePointType.ElevationPoint)
+                                                    If pt.Count > 0 Then
+                                                        For Each pttemp As Point3d In pt
+                                                            FeatLine.DeleteElevationPoint(pttemp)
+                                                        Next
+                                                    End If
+                                                    '================================================================================================================
+                                                    'вводим описание объекта
+                                                    FeatLine.Description = deskObject
+                                                    'меняем слой
+                                                    FeatLine.Layer = NameLayer
+                                                    '===============================================================================================================
+                                                    'применяем стиль Характерной линии
+                                                    Dim idTempStyle As ObjectId = Nothing
+                                                    Try
+                                                        idTempStyle = CivilDoc.Styles.FeatureLineStyles.Item(NameObject)
+                                                    Catch ex As System.ArgumentException
+                                                    End Try
+                                                    If IsNothing(idTempStyle) = False Then
+                                                        If idTempStyle.IsNull = False Then
+                                                            FeatLine.StyleName = NameObject
+                                                        End If
+                                                    End If
+                                                    '====================================================================================================================
+                                                    'назначаем отметки характерной линии
+                                                    If IsNothing(acSurf) = False Then
+                                                        Try
+                                                            FeatLine.AssignElevationsFromSurface(acSurf.Id, False)
+                                                        Catch ex As System.ArgumentException
+                                                        End Try
+                                                    End If
+                                                    '=======================================================================================================================
+                                                    'стираем старый объект
+                                                    obj.Erase()
+                                                Catch ex As System.ArgumentException
+                                                End Try
+                                            End If
+                                            'записываем новые  данные
+                                            If IsNothing(FeatLine) = False Then
+                                                If IsNothing(idPsTable) = False Then
+                                                    If idPsTable.IsNull = False Then
+                                                        Dim boolAddTLB As Boolean = FuncPropertySet.FuncAddDataSetProperties(FeatLine, idPsTable)
+                                                        Dim boolWriteData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(FeatLine, ArrayODRec)
+                                                    End If
+                                                End If
+                                            End If
+                                        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                                        End Try
+                                        acTrans.Commit()
+                                    End Using
+                                Loop
+                                '=======================================================================================================================
+                                'метка на линии
+                            ElseIf typeZn = typeGeometryObject.notelineLabel Then
+                                '=======================================================================================
+                                'выбираем объекты
+                                Do
+                                    Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
+                                        Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
+                                        Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
+                                        Try
+                                            Dim acSSPrompt As PromptEntityResult = ed1.GetEntity("^C^C " & vbLf & "Выберите объект линейного типа: ")
+                                            If acSSPrompt.Status = PromptStatus.Cancel Then
+                                                acTrans.Commit()
+                                                Exit Do
+                                            End If
+                                            Dim obj As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForWrite, True) 'открываем объект на чтение
+                                            Dim IdLabelLineStyle As ObjectId = Nothing
+                                            Dim IdLabelCurvStyle As ObjectId = Nothing
+
+                                            If CivilDoc.Styles.LabelStyles.GeneralLineLabelStyles.Contains(NameObject) = True Then
+                                                IdLabelLineStyle = CivilDoc.Styles.LabelStyles.GeneralLineLabelStyles.Item(NameObject)
+                                            Else
+                                                IdLabelLineStyle = CivilDoc.Styles.LabelStyles.GeneralLineLabelStyles.Item(0)
+                                            End If
+                                            If CivilDoc.Styles.LabelStyles.GeneralCurveLabelStyles.Contains(NameObject) = True Then
+                                                IdLabelCurvStyle = CivilDoc.Styles.LabelStyles.GeneralCurveLabelStyles.Item(NameObject)
+                                            Else
+                                                IdLabelCurvStyle = CivilDoc.Styles.LabelStyles.GeneralCurveLabelStyles.Item(NameObject)
+                                            End If
+
+                                            Dim IDlb As ObjectId = GeneralSegmentLabel.Create(obj.Id, 0, IdLabelLineStyle, IdLabelCurvStyle)
+                                            'Dim surfaceElevnLblId As ObjectId = SurfaceElevationLabel.Create(surfaceId, pnt2d)
+                                            'Dim label As SurfaceElevationLabel = surfaceElevnLblId.GetObject(OpenMode.ForRead)
+
+                                            Dim lb As GeneralSegmentLabel = acTrans.GetObject(IDlb, OpenMode.ForWrite)
+                                            lb.LabelLocation = acSSPrompt.PickedPoint
+                                            Dim acLyrTbl As LayerTable = acTrans.GetObject(acCurDb.LayerTableId, OpenMode.ForRead)
+                                            If acLyrTbl.Has(NameLayer) = True Then
+                                                lb.Layer = NameLayer
+                                            End If
+                                        Catch ex As System.Exception
+                                        End Try
+                                    End Using
+                                Loop
+                                '===========================================================================================================================
+                                'вставка мультивыноски
+                            ElseIf typeZn = typeGeometryObject.leader Then
+                                Dim ContentMLeader = "<LABEL>"
+                                Dim numerator As String = "Text1"
+                                Dim denumerator As String = ""
+                                'получаем ID таблицы PS
+                                If PSTable.Trim.Length > 0 Then
+                                    Dim boolReadFields As Boolean = FuncPropertySet.FuncReadAllValueFieldSetTables(PSTable, ArrayODRec)
+                                End If
+                                '===============================================================================================================
+                                'формируем строку текста для мультивыноски из поля примечание
+                                If IsNothing(Note) = False Then
+                                    If Note.Trim.Length > 0 Then
+                                        Dim ArrayNote As String() = Note.Split(";")
+                                        If IsArray(ArrayNote) = True Then
+                                            For i As Integer = 0 To ArrayNote.Length - 1
+                                                Dim str As String = ArrayNote(i)
+                                                Dim pos As Integer = str.IndexOf("=")
+                                                If pos > 0 Then
+                                                    Dim NameField As String = Mid(str, 1, pos)
+                                                    Dim valStr As String = Mid(str, pos + 2)
+                                                    If i < ArrayNote.Length - 1 Then
+                                                        For j As Integer = i + 1 To ArrayNote.Length - 1
+                                                            Dim TempStr As String = ArrayNote(j)
+                                                            If TempStr.IndexOf("=") = -1 Then
+                                                                valStr = valStr & ";" & TempStr
+                                                                i = j
+                                                            End If
+                                                        Next
+                                                    End If
+                                                    If NameField.Trim Like "numerator" Then
+                                                        numerator = valStr
+                                                    ElseIf NameField.Trim Like "denominator" Then
+                                                        denumerator = valStr
+                                                    End If
+                                                End If
+                                            Next i
+                                        End If
+                                    End If
+                                End If
+
+                                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                                'тело программы
+                                '/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+                                'Выбираем ось трассы
+                                '================================================================================================
+                                'формируем надпись
+                                Dim TypeParentObject As String = "" 'имя поверхности или трассы
+                                Dim PosSt As Integer = -1
+                                PosSt = numerator.IndexOf("Station")
+                                If PosSt = -1 Then
+                                    PosSt = denumerator.IndexOf("Station")
+                                End If
+
+                                Dim PosSurfElev As Integer = -1
+                                PosSurfElev = numerator.IndexOf("Elevation")
+                                If PosSurfElev = -1 Then
+                                    PosSurfElev = denumerator.IndexOf("Elevation")
+                                End If
+
+                                Dim PosSurfSlope As Integer = -1
+                                PosSurfSlope = numerator.IndexOf("Slope")
+                                If PosSurfSlope = -1 Then
+                                    PosSurfSlope = denumerator.IndexOf("Slope")
+                                End If
+
+                                '=======================================================================================
+                                'Выбор точки или объекта
+                                Dim pKeyOpts As PromptKeywordOptions = New PromptKeywordOptions("")
+                                pKeyOpts = New PromptKeywordOptions("")
+                                pKeyOpts.Message = vbLf & "Способ создания? "
+                                pKeyOpts.Keywords.Add("Объект")
+                                pKeyOpts.Keywords.Add("Точка")
+                                pKeyOpts.Keywords.Default = "Объект"
+                                Dim pKeyRes As PromptResult = ed1.GetKeywords(pKeyOpts)
+                                If pKeyRes.Status = PromptStatus.OK Then
+                                    Do
+                                        Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
+                                            Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
+                                            Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
+                                            Try
+                                                Dim ArrayData As String(,) = Nothing
+                                                Dim PicPoint As Point3d = New Point3d(-1, -1, -1)
+                                                Dim obj As Autodesk.AutoCAD.DatabaseServices.Entity = Nothing
+                                                '=======================================================================================================
+                                                'выбор объекта
+                                                If pKeyRes.StringResult Like "Объект" Then
+                                                    Dim acSSPrompt As PromptEntityResult = ed1.GetEntity("^C^C " & vbLf & "Выберите объект: ")
+                                                    If acSSPrompt.Status = PromptStatus.Cancel Then
+                                                        acTrans.Commit()
+                                                        Exit Do
+                                                    End If
+                                                    obj = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForRead)
+                                                    'считываем расширенные данные
+                                                    Dim boolFindData As Boolean = FuncPropertySet.FuncReadAllDataSetProperties(obj, ArrayData)
+                                                    'формируем набор характеристик для записи в мультивыноску
+                                                    Dim boolLocalId As Boolean = False
+                                                    If IsArray(ArrayData) = True And IsArray(ArrayODRec) = True Then
+                                                        For i As Integer = 0 To ArrayData.GetUpperBound(1)
+                                                            Dim TempParentFields As String = ArrayData(1, i)
+                                                            For j As Integer = 0 To ArrayODRec.GetUpperBound(1)
+                                                                Dim TempFieldsMLeader As String = ArrayODRec(1, j)
+                                                                If TempParentFields Like TempFieldsMLeader Then
+                                                                    ArrayODRec(2, j) = ArrayData(2, i)
+                                                                ElseIf TempParentFields Like "LOCALID" And TempFieldsMLeader Like "IDRNG" Then
+                                                                    ArrayODRec(2, j) = ArrayData(2, i)
+                                                                    boolLocalId = True
+                                                                End If
+                                                            Next j
+                                                        Next i
+                                                    End If
+                                                    PicPoint = acSSPrompt.PickedPoint
+                                                    obj = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForRead) 'открываем объект на чтение
+                                                    If NameLayer Like "0" Then
+                                                        NameLayerIsh = obj.Layer & NameLayerIsh
+                                                        Dim acLyrTbl As LayerTable = acTrans.GetObject(acCurDb.LayerTableId, OpenMode.ForRead)
+                                                        If acLyrTbl.Has(NameLayerIsh) = True Then
+                                                            IDNameLayer = acLyrTbl.Item(NameLayerIsh)
+                                                            NameLayer = NameLayerIsh
+                                                        Else
+                                                            Dim boolLayer As ObjectId = AcadFunction.FuncAddLayer(NameLayerIsh)
+                                                            If acLyrTbl.Has(NameLayerIsh) = True Then
+                                                                IDNameLayer = acLyrTbl.Item(NameLayerIsh)
+                                                                NameLayer = NameLayerIsh
                                                             End If
                                                         End If
                                                     End If
-                                                Catch ex As System.Exception
-                                                End Try
-                                                acTrans.Commit()
-                                            End Using
-                                        Loop
-                                    End If
+                                                    '============================================================================================
+                                                    'выбор точки вставки
+                                                Else
+                                                    Dim acSSPrompt As PromptPointResult = ed1.GetPoint("^C^C " & vbLf & "Выберите точку: ")
+                                                    PicPoint = acSSPrompt.Value
+                                                    If acSSPrompt.Status = PromptStatus.Cancel Then
+                                                        acTrans.Commit()
+                                                        Exit Do
+                                                    End If
+                                                End If
+
+                                                If numerator.IndexOf("Station") > -1 Then
+                                                    Dim st As Double = -1
+                                                    Dim off As Double = -1
+                                                    Try
+                                                        acAlign.StationOffset(PicPoint.X, PicPoint.Y, st, off)
+                                                        numerator = numerator.Replace("<Station>", acAlign.GetStationStringWithEquations(st))
+                                                    Catch ex1 As Autodesk.Civil.PointNotOnEntityException
+                                                        Continue Do
+                                                    Catch ex As ArgumentException
+                                                        Continue Do
+                                                    End Try
+                                                End If
+                                                If denumerator.IndexOf("Station") > -1 Then
+                                                    Dim st As Double = -1
+                                                    Dim off As Double = -1
+                                                    Try
+                                                        acAlign.StationOffset(PicPoint.X, PicPoint.Y, st, off)
+                                                        denumerator = denumerator.Replace("<Station>", acAlign.GetStationStringWithEquations(st))
+                                                    Catch ex1 As Autodesk.Civil.PointNotOnEntityException
+                                                        Continue Do
+                                                    Catch ex As ArgumentException
+                                                        Continue Do
+                                                    End Try
+                                                End If
+
+                                                If numerator.IndexOf("Elevation") > -1 Then
+                                                    Try
+                                                        Dim elev As Double = acSurf.FindElevationAtXY(PicPoint.X, PicPoint.Y)
+                                                        numerator = numerator.Replace("<Elevation>", FuncFormatZN.FuncFormatCoordinate(elev, 2))
+                                                    Catch ex1 As Autodesk.Civil.PointNotOnEntityException
+                                                        Continue Do
+                                                    Catch ex As ArgumentException
+                                                        Continue Do
+                                                    End Try
+                                                End If
+                                                If denumerator.IndexOf("Elevation") > -1 Then
+                                                    Try
+                                                        Dim elev As Double = acSurf.FindElevationAtXY(PicPoint.X, PicPoint.Y)
+                                                        denumerator = denumerator.Replace("<Elevation>", FuncFormatZN.FuncFormatCoordinate(elev, 2))
+                                                    Catch ex1 As Autodesk.Civil.PointNotOnEntityException
+                                                        Continue Do
+                                                    Catch ex As ArgumentException
+                                                        Continue Do
+                                                    End Try
+                                                End If
+
+                                                If numerator.IndexOf("Slope") > -1 Then
+                                                    Try
+                                                        Dim slope As Double = acSurf.FindSlopeAtXY(PicPoint.X, PicPoint.Y) * 1000
+                                                        numerator = numerator.Replace("<Slope>", FuncFormatZN.FuncFormatCoordinate(slope, 2))
+                                                    Catch ex1 As Autodesk.Civil.PointNotOnEntityException
+                                                        Continue Do
+                                                    Catch ex As ArgumentException
+                                                        Continue Do
+                                                    End Try
+                                                End If
+                                                If denumerator.IndexOf("Slope") > -1 Then
+                                                    Try
+                                                        Dim slope As Double = acSurf.FindSlopeAtXY(PicPoint.X, PicPoint.Y) * 1000
+                                                        denumerator = denumerator.Replace("<Slope>", FuncFormatZN.FuncFormatCoordinate(slope, 2))
+                                                    Catch ex1 As Autodesk.Civil.PointNotOnEntityException
+                                                        Continue Do
+                                                    Catch ex As ArgumentException
+                                                        Continue Do
+                                                    End Try
+                                                End If
+
+                                                If numerator.IndexOf("X") > -1 Then
+                                                    numerator = numerator.Replace("<X>", FuncFormatZN.FuncFormatCoordinate(PicPoint.Y, 2))
+                                                End If
+                                                If numerator.IndexOf("Y") > -1 Then
+                                                    numerator = numerator.Replace("<Y>", FuncFormatZN.FuncFormatCoordinate(PicPoint.X, 2))
+                                                End If
+
+                                                If denumerator.IndexOf("X") > -1 Then
+                                                    denumerator = denumerator.Replace("<X>", FuncFormatZN.FuncFormatCoordinate(PicPoint.Y, 2))
+                                                End If
+
+                                                If denumerator.IndexOf("Y") > -1 Then
+                                                    denumerator = denumerator.Replace("<Y>", FuncFormatZN.FuncFormatCoordinate(PicPoint.X, 2))
+                                                End If
+
+                                                If numerator.IndexOf("Area") > -1 Then
+                                                    Dim ArrayIDOstrov As ObjectId() = Nothing
+                                                    Dim CountArrayIDOstrov As Integer = 0
+                                                    Dim ValLocalID As String = FuncPropertySet.FuncReadValueSetProperties(obj, "LOCALID")
+                                                    If ValLocalID.Trim.Length > 0 Then
+                                                        'ищем внутренние островки
+                                                        Dim ArrayOstrov As String(,) = Nothing
+                                                        Dim boolFindOstrov As Boolean = FuncCadastr.FuncFindOstrov(ValLocalID, ArrayOstrov)
+                                                        If IsArray(ArrayOstrov) = True Then
+                                                            For i As Integer = 0 To ArrayOstrov.GetUpperBound(1)
+                                                                Dim hg As String = ArrayOstrov(1, i)
+                                                                Dim IDOstrov As ObjectId = AcadFunction.FuncReturnObjectID(hg)
+                                                                If IsNothing(IDOstrov) = False Then
+                                                                    If IDOstrov.IsNull = False Then
+                                                                        ReDim Preserve ArrayIDOstrov(CountArrayIDOstrov)
+                                                                        ArrayIDOstrov(CountArrayIDOstrov) = IDOstrov
+                                                                        CountArrayIDOstrov += 1
+                                                                    End If
+                                                                End If
+                                                            Next i
+                                                        End If
+                                                        Dim AreaStr As String = FuncCadastr.FuncCreateFieldSQRTPolyline(obj.Id, ArrayIDOstrov)
+                                                        numerator = numerator.Replace("<Area>", AreaStr)
+                                                    Else
+                                                        Dim StrId As Long = obj.Id.OldIdPtr
+                                                        Dim AreaStr As String = "%<\AcObjProp Object(%<\_ObjId " & StrId & ">%).Area \f " & """" & "%lu2%pr2" & """" & ">%"
+                                                        numerator = numerator.Replace("<Area>", AreaStr)
+                                                    End If
+                                                End If
+                                                If denumerator.IndexOf("Area") > -1 Then
+                                                    Dim ArrayIDOstrov As ObjectId() = Nothing
+                                                    Dim CountArrayIDOstrov As Integer = 0
+                                                    Dim ValLocalID As String = FuncPropertySet.FuncReadValueSetProperties(obj, "LOCALID")
+                                                    If ValLocalID.Trim.Length > 0 Then
+                                                        'ищем внутренние островки
+                                                        Dim ArrayOstrov As String(,) = Nothing
+                                                        Dim boolFindOstrov As Boolean = FuncCadastr.FuncFindOstrov(ValLocalID, ArrayOstrov)
+                                                        If IsArray(ArrayOstrov) = True Then
+                                                            For i As Integer = 0 To ArrayOstrov.GetUpperBound(1)
+                                                                Dim hg As String = ArrayOstrov(1, i)
+                                                                Dim IDOstrov As ObjectId = AcadFunction.FuncReturnObjectID(hg)
+                                                                If IsNothing(IDOstrov) = False Then
+                                                                    If IDOstrov.IsNull = False Then
+                                                                        ReDim Preserve ArrayIDOstrov(CountArrayIDOstrov)
+                                                                        ArrayIDOstrov(CountArrayIDOstrov) = IDOstrov
+                                                                        CountArrayIDOstrov += 1
+                                                                    End If
+                                                                End If
+                                                            Next i
+                                                        End If
+                                                        Dim AreaStr As String = FuncCadastr.FuncCreateFieldSQRTPolyline(obj.Id, ArrayIDOstrov)
+                                                        denumerator = denumerator.Replace("<Area>", AreaStr)
+                                                    Else
+                                                        Dim StrId As Long = obj.Id.OldIdPtr
+                                                        Dim AreaStr As String = "%<\AcObjProp Object(%<\_ObjId " & StrId & ">%).Area \f " & """" & "%lu2%pr2" & """" & ">%"
+                                                        denumerator = denumerator.Replace("<Area>", AreaStr)
+                                                    End If
+                                                End If
+
+                                                If numerator.IndexOf("Lenght") > -1 Then
+                                                    Dim StrId As Long = obj.Id.OldIdPtr
+                                                    Dim AreaStr As String = "%<\AcObjProp Object(%<\_ObjId " & StrId & ">%).Lenght \f " & """" & "%lu2%pr2" & """" & ">%"
+                                                    numerator = numerator.Replace("<Lenght>", AreaStr)
+                                                End If
+                                                If denumerator.IndexOf("Lenght") > -1 Then
+                                                    Dim StrId As Long = obj.Id.OldIdPtr
+                                                    Dim AreaStr As String = "%<\AcObjProp Object(%<\_ObjId " & StrId & ">%).Lenght \f " & Chr(34) & "%lu2%pr2" & Chr(34) & ">%"
+                                                    denumerator = denumerator.Replace("<Lenght>", AreaStr)
+                                                End If
+
+                                                'формируем надпись
+                                                If IsArray(ArrayData) = True Then
+                                                    For i As Integer = 0 To ArrayData.GetUpperBound(1)
+                                                        Dim TempParentFields As String = ArrayData(1, i).Trim
+                                                        Dim Pos As Integer = numerator.IndexOf(TempParentFields)
+                                                        If Pos > -1 Then
+                                                            If IsNothing(ArrayData(2, i)) = False Then
+                                                                numerator = numerator.Replace("<" & TempParentFields & ">", ArrayData(2, i).Trim)
+                                                            End If
+                                                        End If
+                                                        Dim Pos1 As Integer = denumerator.IndexOf(TempParentFields)
+                                                        If Pos1 > -1 Then
+                                                            If IsNothing(ArrayData(2, i)) = False Then
+                                                                denumerator = denumerator.Replace("<" & TempParentFields & ">", ArrayData(2, i).Trim)
+                                                            End If
+                                                        End If
+                                                    Next
+                                                End If
+                                                ContentMLeader = numerator
+                                                If denumerator.Length > 0 Then
+                                                    ContentMLeader = numerator & vbLf & denumerator
+                                                End If
+                                                '=========================================================================================================
+                                                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                                                'вставляем объект
+                                                'определяем точку вставки полки для мультивыноски
+                                                If IsNothing(NameLayer) = True Then
+                                                    NameLayer = obj.Layer
+                                                ElseIf NameLayer.Trim.Length = 0 Then
+                                                    NameLayer = obj.Layer
+                                                End If
+                                                Dim IDMLeader As ObjectId = AcadFunction.FuncDrawMleader(PicPoint.Convert2d(New Plane), ContentMLeader, 5, 5, NameLayer, textheight, IDNameObject, idTextStyle,, True)
+                                                If IsNothing(IDMLeader) = False Then
+                                                    If IDMLeader.IsNull = False Then
+                                                        Dim MLeader1 As MLeader = IDMLeader.GetObject(OpenMode.ForWrite)
+                                                        MLeader1.ArrowSize = M * arrowSize
+                                                        MLeader1.LineWeight = LineWidth
+                                                        If IsNothing(idPsTable) = False Then
+                                                            If idPsTable.IsNull = False Then
+                                                                If IsArray(ArrayODRec) = True Then
+                                                                    For i As Integer = 0 To ArrayODRec.GetUpperBound(1)
+                                                                        Dim nameF As String = ArrayODRec(1, i)
+                                                                        If nameF Like "LABEL" Then
+                                                                            ArrayODRec(2, i) = deskObject
+                                                                        ElseIf nameF Like "PARENT_NAME" Then
+                                                                            ArrayODRec(2, i) = TypeParentObject
+                                                                        End If
+                                                                    Next
+                                                                End If
+                                                                createCadastralData(MLeader1, listPropertiesObject)
+                                                            End If
+                                                        End If
+                                                    End If
+                                                End If
+                                            Catch ex As System.Exception
+                                            End Try
+                                            acTrans.Commit()
+                                        End Using
+                                    Loop
                                 End If
-                                'сьрасывам ссылки на поверхность
-                                If IsNothing(acSurf) = False Then
-                                    acSurf.Dispose()
-                                    acSurf = Nothing
-                                End If
-                                If IsNothing(acAlign) = False Then
-                                    acAlign.Dispose()
-                                    acAlign = Nothing
-                                End If
-                                'закрываем кэш файла-шаблона (AcadFunction)
-                                AcadFunction.FuncCloseTemplateDb()
                             End If
+                            'сьрасывам ссылки на поверхность
+                            If IsNothing(acSurf) = False Then
+                                acSurf.Dispose()
+                                acSurf = Nothing
+                            End If
+                            If IsNothing(acAlign) = False Then
+                                acAlign.Dispose()
+                                acAlign = Nothing
+                            End If
+                            'закрываем кэш файла-шаблона (AcadFunction)
+                            AcadFunction.FuncCloseTemplateDb()
                         End If
                     End If
-                Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                End Try
+                End If
             End Using
             docLock.Dispose()
         Catch ex As Autodesk.AutoCAD.Runtime.Exception
