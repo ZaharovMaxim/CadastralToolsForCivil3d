@@ -807,83 +807,84 @@ Public Class AcadFunction
                     Return False
                 End If
                 For Each idKeySet As ObjectId In pdKeySetIds
-                    If FuncCopyDeskKeyDestDraw = True Then Exit For 'ключ уже скопирован
                     Dim DeskKeySet As PointDescriptionKeySet = sourceTr.GetObject(idKeySet, OpenMode.ForRead)
                     Dim pdKeyIds As ObjectIdCollection = DeskKeySet.GetPointDescriptionKeyIds
-                    For Each idDeskKey As ObjectId In pdKeyIds
-                        If idDeskKey.IsNull = False Then
-                            Dim DeskKey As PointDescriptionKey = sourceTr.GetObject(idDeskKey, OpenMode.ForRead)
-                            If DeskKey.Code Like RawDesk Then
-                                Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilApplication.ActiveDocument()
-                                Dim destDb1 As Database = acDoc.Database
-                                'копируем слой
-                                Dim IDLayer As ObjectId = DeskKey.LayerId
-                                Dim acLyrTblRec As LayerTableRecord = sourceTr.GetObject(IDLayer, OpenMode.ForRead)
-                                Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
-                                ObjColID.Add(DeskKey.LayerId)
-                                Dim iMap1 As IdMapping = New IdMapping()
-                                destDb1.WblockCloneObjects(ObjColID, destDb1.LayerTableId, iMap1, DuplicateRecordCloning.Ignore, False)
-                                'копируем стиль метки
-                                Dim LabelStylePoint As LabelStyle = sourceTr.GetObject(DeskKey.LabelStyleId, OpenMode.ForRead, False)
-                                Try
-                                    If boolReplase = False Then
-                                        LabelStylePoint.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Ignore)
-                                    Else
-                                        LabelStylePoint.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Override)
-                                    End If
-                                Catch ex As System.InvalidOperationException
-                                End Try
-                                'копируем стиль точки
-                                Dim StylePoint As PointStyle = sourceTr.GetObject(DeskKey.StyleId, OpenMode.ForRead, False)
-                                Try
-                                    If boolReplase = False Then
-                                        StylePoint.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Ignore)
-                                    Else
-                                        StylePoint.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Override)
-                                    End If
-                                Catch ex As System.InvalidOperationException
-                                End Try
-                                'создаем новую ветку с категорией ключей описателей
-                                Using Tr As Transaction = destDb1.TransactionManager.StartTransaction()
-                                    'создаем новую категорию ключей описателей
-                                    Dim NewIdDeskSet As ObjectId = Nothing
-                                    If PointDescriptionKeySetCollection.GetPointDescriptionKeySets(destDb1).Contains(DeskKeySet.Name) = False Then
-                                        NewIdDeskSet = PointDescriptionKeySetCollection.GetPointDescriptionKeySets(destDb1).Add(DeskKeySet.Name)
-                                    Else
-                                        NewIdDeskSet = PointDescriptionKeySetCollection.GetPointDescriptionKeySets(destDb1).Item(DeskKeySet.Name)
-                                    End If
-                                    Dim DeskKeySetDest As PointDescriptionKeySet = Tr.GetObject(NewIdDeskSet, OpenMode.ForWrite)
-                                    'в данной категории создаем ключ-описатель
+                    If pdKeyIds.Count > 0 Then
+                        For Each idDeskKey As ObjectId In pdKeyIds
+                            If idDeskKey.IsNull = False Then
+                                Dim DeskKey As PointDescriptionKey = sourceTr.GetObject(idDeskKey, OpenMode.ForRead)
+                                If DeskKey.Code Like RawDesk Then
+                                    Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilApplication.ActiveDocument()
+                                    Dim destDb1 As Database = acDoc.Database
+                                    'копируем слой
+                                    Dim IDLayer As ObjectId = DeskKey.LayerId
+                                    Dim acLyrTblRec As LayerTableRecord = sourceTr.GetObject(IDLayer, OpenMode.ForRead)
+                                    Dim ObjColID As ObjectIdCollection = New ObjectIdCollection
+                                    ObjColID.Add(DeskKey.LayerId)
+                                    Dim iMap1 As IdMapping = New IdMapping()
+                                    destDb1.WblockCloneObjects(ObjColID, destDb1.LayerTableId, iMap1, DuplicateRecordCloning.Ignore, False)
+                                    'копируем стиль метки
+                                    Dim LabelStylePoint As LabelStyle = sourceTr.GetObject(DeskKey.LabelStyleId, OpenMode.ForRead, False)
                                     Try
-                                        Dim idKey As ObjectId = DeskKeySetDest.Add(RawDesk)
-                                        Dim DeskKeyDest As PointDescriptionKey = Tr.GetObject(idKey, OpenMode.ForWrite)
-                                        'добавляем созданный слой
-                                        Dim acLyrTbl As LayerTable = Tr.GetObject(destDb1.LayerTableId, OpenMode.ForRead)
-                                        If acLyrTbl.Has(acLyrTblRec.Name) = True Then
-                                            DeskKeyDest.LayerId = acLyrTbl.Item(acLyrTblRec.Name)
-                                            DeskKeyDest.ApplyLayerId = True
+                                        If boolReplase = False Then
+                                            LabelStylePoint.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Ignore)
+                                        Else
+                                            LabelStylePoint.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Override)
                                         End If
-                                        'добавляем стиль точки
-                                        If CivilDoc.Styles.PointStyles.Contains(StylePoint.Name) = True Then
-                                            DeskKeyDest.StyleId = CivilDoc.Styles.PointStyles.Item(StylePoint.Name)
-                                            DeskKeyDest.ApplyLabelStyleId = True
-                                        End If
-                                        'добавляем стиль меток
-                                        If CivilDoc.Styles.LabelStyles.PointLabelStyles.LabelStyles.Contains(LabelStylePoint.Name) = True Then
-                                            DeskKeyDest.LabelStyleId = CivilDoc.Styles.LabelStyles.PointLabelStyles.LabelStyles.Item(LabelStylePoint.Name)
-                                            DeskKeyDest.ApplyStyleId = True
-                                        End If
-                                        DeskKeyDest.Format = DeskKey.Format
-                                        Tr.Commit()
-                                        FuncCopyDeskKeyDestDraw = True
-                                    Catch ex As System.ArgumentException
-                                        Tr.Abort()
-                                        Return False
+                                    Catch ex As System.InvalidOperationException
                                     End Try
-                                End Using
+                                    'копируем стиль точки
+                                    Dim StylePoint As PointStyle = sourceTr.GetObject(DeskKey.StyleId, OpenMode.ForRead, False)
+                                    Try
+                                        If boolReplase = False Then
+                                            StylePoint.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Ignore)
+                                        Else
+                                            StylePoint.ExportTo(destDb1, Autodesk.Civil.StyleConflictResolverType.Override)
+                                        End If
+                                    Catch ex As System.InvalidOperationException
+                                    End Try
+                                    'создаем новую ветку с категорией ключей описателей
+                                    Using Tr As Transaction = destDb1.TransactionManager.StartTransaction()
+                                        'создаем новую категорию ключей описателей
+                                        Dim NewIdDeskSet As ObjectId = Nothing
+                                        If PointDescriptionKeySetCollection.GetPointDescriptionKeySets(destDb1).Contains(DeskKeySet.Name) = False Then
+                                            NewIdDeskSet = PointDescriptionKeySetCollection.GetPointDescriptionKeySets(destDb1).Add(DeskKeySet.Name)
+                                        Else
+                                            NewIdDeskSet = PointDescriptionKeySetCollection.GetPointDescriptionKeySets(destDb1).Item(DeskKeySet.Name)
+                                        End If
+                                        Dim DeskKeySetDest As PointDescriptionKeySet = Tr.GetObject(NewIdDeskSet, OpenMode.ForWrite)
+                                        'в данной категории создаем ключ-описатель
+                                        Try
+                                            Dim idKey As ObjectId = DeskKeySetDest.Add(RawDesk)
+                                            Dim DeskKeyDest As PointDescriptionKey = Tr.GetObject(idKey, OpenMode.ForWrite)
+                                            'добавляем созданный слой
+                                            Dim acLyrTbl As LayerTable = Tr.GetObject(destDb1.LayerTableId, OpenMode.ForRead)
+                                            If acLyrTbl.Has(acLyrTblRec.Name) = True Then
+                                                DeskKeyDest.LayerId = acLyrTbl.Item(acLyrTblRec.Name)
+                                                DeskKeyDest.ApplyLayerId = True
+                                            End If
+                                            'добавляем стиль точки
+                                            If CivilDoc.Styles.PointStyles.Contains(StylePoint.Name) = True Then
+                                                DeskKeyDest.StyleId = CivilDoc.Styles.PointStyles.Item(StylePoint.Name)
+                                                DeskKeyDest.ApplyLabelStyleId = True
+                                            End If
+                                            'добавляем стиль меток
+                                            If CivilDoc.Styles.LabelStyles.PointLabelStyles.LabelStyles.Contains(LabelStylePoint.Name) = True Then
+                                                DeskKeyDest.LabelStyleId = CivilDoc.Styles.LabelStyles.PointLabelStyles.LabelStyles.Item(LabelStylePoint.Name)
+                                                DeskKeyDest.ApplyStyleId = True
+                                            End If
+                                            DeskKeyDest.Format = DeskKey.Format
+                                            Tr.Commit()
+                                            FuncCopyDeskKeyDestDraw = True
+                                        Catch ex As System.ArgumentException
+                                            Tr.Abort()
+                                            Return False
+                                        End Try
+                                    End Using
+                                End If
                             End If
-                        End If
-                    Next
+                        Next
+                    End If
                 Next
                 sourceTr.Commit()
             End Using
