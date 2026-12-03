@@ -360,7 +360,7 @@ Public Class FuncPropertySet
         ReDim Preserve arrayData(2, 2)
         arrayData(0, 0) = nameTablePs
         arrayData(1, 0) = "LABEL"
-        arrayData(2, 0) = dataElement.Label
+        arrayData(2, 0) = dataElement.Description
 
         arrayData(0, 1) = nameTablePs
         arrayData(1, 1) = "LOCALID"
@@ -1109,6 +1109,30 @@ Public Class FuncPropertySet
             End Using
         End Using
     End Function
+    'функция возвращает описание таблицы PS
+    Public Shared Function getDeskriptionPSTable(ByVal namePSTable) As String
+        Dim result As String = ""
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        Dim db As Database = acDoc.Database
+        Dim ed As Editor = acDoc.Editor
+        Dim tr As Transaction = HostApplicationServices.WorkingDatabase.TransactionManager.StartTransaction()
+        Using tr
+            Try
+                Dim dictPropSetDef = New Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(db)
+                If dictPropSetDef.Has(namePSTable, tr) Then
+                    Dim idTablePS As ObjectId = dictPropSetDef.GetAt(namePSTable)
+                    Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDefinition = tr.GetObject(idTablePS, OpenMode.ForRead, False, False)
+                    Dim deskTable As String = pset.Description
+                    If IsNothing(deskTable) = False Then
+                        result = deskTable
+                    End If
+                End If
+            Catch ex As Autodesk.AutoCAD.Runtime.Exception
+            End Try
+        End Using
+        Return result
+    End Function
+
     'функция перезаписывает все данные объекта (входные данные - массив - имя словаря, имя поля, значение)
     Public Shared Function FuncWriteAllDataSetProperties1(ByVal dbObj As Autodesk.Civil.DatabaseServices.Entity, ByRef ArrayData As String(,)) As Boolean
         FuncWriteAllDataSetProperties1 = False

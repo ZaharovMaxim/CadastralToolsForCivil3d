@@ -104,8 +104,25 @@ Public Class ProjectFence
         'забираем элементы (имена панелей) из шаблона
         Dim generalDidectory As String = FuncFiles.getSupportFolderPath("Civil3DToolsUtility")
         Dim putchProfileFence As String = generalDidectory & "FileResources\Sample\Блоки\Сетчатое ограждение.dwg"
+        Dim idCollsurface As ObjectIdCollection = CivilDoc.GetSurfaceIds()
+        Dim arrayEgSurface As New List(Of String)
+        Dim arrayProjectSurface As New List(Of String)
+        If idCollsurface.Count > 0 Then
+            Using acTrans As Transaction = Db.TransactionManager.StartTransaction()
+                For i As Integer = 0 To idCollsurface.Count - 1
+                    Dim idSurf As ObjectId = idCollsurface.Item(i)
+                    If IsNothing(idSurf) = False Then
+                        If idSurf.IsNull = False Then
+                            Dim userSurf As TinSurface = acTrans.GetObject(idSurf, OpenMode.ForRead)
+                            arrayEgSurface.Add(userSurf.Name)
+                            arrayProjectSurface.Add(userSurf.Name)
+                        End If
+                    End If
+                Next
+            End Using
+        End If
         Dim listBlockName As List(Of String) = SelectCadastralObject.GetAllBlockName()
-        Dim formFence3D As CadastralTools.FormProjectFence = New CadastralTools.FormProjectFence(listBlockName)
+        Dim formFence3D As CadastralTools.FormProjectFence = New CadastralTools.FormProjectFence(listBlockName, arrayEgSurface, arrayProjectSurface)
         formFence3D.ShowDialog()
         If formFence3D.boolShow = False Then Exit Sub
         Dim locker As Autodesk.AutoCAD.ApplicationServices.DocumentLock = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument.LockDocument
@@ -113,7 +130,7 @@ Public Class ProjectFence
             Using acTrans As Transaction = Db.TransactionManager.StartTransaction()
                 Dim acBlkTbl As BlockTable = acTrans.GetObject(Db.BlockTableId, OpenMode.ForRead)
                 Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
-                'копируем определение блока панели в чертеж, если его нет
+                'копируем определение блока панели сетки в чертеж, если его нет
                 Dim nameBlkProfile As String = formFence3D.namePanel
                 If acBlkTbl.Has(nameBlkProfile) = True Then
                     'блок уже есть в чертеже, продолжаем
@@ -224,6 +241,7 @@ Public Class ProjectFence
                 End If
                 Dim traectoryPoly As Polyline = DirectCast(entPolyTr, Polyline)
                 Dim acadNetTopologySuite As FuncNetTopologySuite = New FuncNetTopologySuite()
+                Dim theDefaultFactory = NetTopologySuite.Geometries.GeometryFactory.Default
                 Dim userLineString As LineString = acadNetTopologySuite.CreateLineString(traectoryPoly)
                 'фильтруем блоки
                 Dim listBlockReference As Dictionary(Of String, NetTopologySuite.Geometries.Point) = SelectCadastralObject.getPointByListBlockReference(Db, "A-Стойка металлическая сетчатого ограждения")
@@ -258,289 +276,320 @@ Public Class ProjectFence
                 If listPoint.Count > 1 Then
                     For i As Integer = 0 To listPoint.Count - 2
                         Dim firstPoint As Point = listPoint.Item(i)
-                        Dim dataElement As CadastralTools.StructureElement = firstPoint.UserData
-                        Dim hgBlk As String = dataElement.IdObject
-                        Dim idBlk As ObjectId = AcadFunction.FuncReturnObjectID(hgBlk)
-                        Dim blk As BlockReference = acTrans.GetObject(idBlk, OpenMode.ForWrite)
-                        Dim numberPoint As String = AttributeCadastralBlock.readTextStringByAttribute(Db, blk, "NUMBER")
-                        Dim elevPoint1 As Double = -1
-                        Try
-                            elevPoint1 = SurfProject.FindElevationAtXY(firstPoint.X, firstPoint.Y)
-                        Catch ex As Autodesk.Civil.CivilException
-                        End Try
-                        If elevPoint1 = -1 Then
-                            Try
-                                elevPoint1 = SurfEg.FindElevationAtXY(firstPoint.X, firstPoint.Y)
-                            Catch ex As Autodesk.Civil.CivilException
-                            End Try
-                        End If
-                        If elevPoint1 = -1 Then
-                            Continue For
-
-                        End If
-                        Dim secondPoint As Point = listPoint.Item(i + 1)
-                        Dim dataElement2 As CadastralTools.StructureElement = secondPoint.UserData
-                        Dim hgBlk2 As String = dataElement2.IdObject
-                        Dim idBlk2 As ObjectId = AcadFunction.FuncReturnObjectID(hgBlk2)
-                        Dim blk2 As BlockReference = acTrans.GetObject(idBlk2, OpenMode.ForWrite)
-                        Dim numberPoint2 As String = AttributeCadastralBlock.readTextStringByAttribute(Db, blk2, "NUMBER")
-                        Dim elevPoint2 As Double = -1
-                        Try
-                            elevPoint2 = SurfProject.FindElevationAtXY(secondPoint.X, secondPoint.Y)
-                        Catch ex As Autodesk.Civil.CivilException
-                        End Try
-                        If elevPoint2 = -1 Then
-                            Try
-                                elevPoint2 = SurfEg.FindElevationAtXY(secondPoint.X, secondPoint.Y)
-                            Catch ex As Autodesk.Civil.CivilException
-                            End Try
-                        End If
-                        If elevPoint2 = -1 Then
-                            Continue For
-                        End If
-
-                        Dim tempPoly As Polyline = New Polyline()
-                        tempPoly.AddVertexAt(0, New Point2d(firstPoint.X, firstPoint.Y), 0, 0, 0)
-                        tempPoly.AddVertexAt(1, New Point2d(secondPoint.X, secondPoint.Y), 0, 0, 0)
-                        tempPoly.SetDatabaseDefaults()
-                        acBlkTblRec.AppendEntity(tempPoly)
-                        acTrans.AddNewlyCreatedDBObject(tempPoly, True)
-                        'строим фундамент
-                        Dim solidFoundation As Solid3d = AcadFunction.CreateCylindr3dTop(lenghtF, radiusF, radiusF, New Point3d(firstPoint.X, firstPoint.Y, elevPoint1), True)
-                        solidFoundation.LayerId = createLayerFound
-                        Dim ArrayOBJ1 As String(,) = Nothing
-                        ReDim Preserve ArrayOBJ1(2, 5)
-                        ArrayOBJ1(0, 0) = "FENCE_PILLAR_FOUNDATION"
-                        ArrayOBJ1(1, 0) = "NumberPillar"
-                        ArrayOBJ1(2, 0) = numberPoint
-
-                        ArrayOBJ1(0, 1) = "FENCE_PILLAR_FOUNDATION"
-                        ArrayOBJ1(1, 1) = "Height"
-                        ArrayOBJ1(2, 1) = lenghtF
-
-                        ArrayOBJ1(0, 2) = "FENCE_PILLAR_FOUNDATION"
-                        ArrayOBJ1(1, 2) = "Size"
-                        ArrayOBJ1(2, 2) = formFence3D.diametrFund
-
-                        ArrayOBJ1(0, 3) = "FENCE_PILLAR_FOUNDATION"
-                        ArrayOBJ1(1, 3) = "Material"
-                        ArrayOBJ1(2, 3) = formFence3D.materialFund
-
-                        ArrayOBJ1(0, 4) = "FENCE_PILLAR_FOUNDATION"
-                        ArrayOBJ1(1, 4) = "IDRNG"
-                        ArrayOBJ1(2, 4) = dataElement.IdElement
-
-                        ArrayOBJ1(0, 5) = "FENCE_PILLAR_FOUNDATION"
-                        ArrayOBJ1(1, 5) = "LOCALID"
-                        ArrayOBJ1(2, 5) = Guid.NewGuid.ToString
-                        If IsNothing(idPSFound) = False Then
-                            If idPSFound.IsNull = False Then
-                                Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(solidFoundation, idPSFound)
-                                Dim boolWriteDAta As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(solidFoundation, ArrayOBJ1)
-                            End If
-                        End If
-                        'подготовка
-                        Dim solidPreparation As Solid3d = AcadFunction.CreateCylindr3dTop(podgotovkaL, radiusF, radiusF, New Point3d(firstPoint.X, firstPoint.Y, elevPoint1 - lenghtF), True)
-                        solidPreparation.LayerId = createLayerPd
-                        Erase ArrayOBJ1
-                        ReDim Preserve ArrayOBJ1(2, 5)
-                        ArrayOBJ1(0, 0) = "FENCE_PILLAR_ FOUNDATION"
-                        ArrayOBJ1(1, 0) = "NumberPillar"
-                        ArrayOBJ1(2, 0) = numberPoint
-
-                        ArrayOBJ1(0, 1) = "FENCE_PILLAR_ FOUNDATION"
-                        ArrayOBJ1(1, 1) = "Height"
-                        ArrayOBJ1(2, 1) = podgotovkaL
-
-                        ArrayOBJ1(0, 2) = "FENCE_PILLAR_ FOUNDATION"
-                        ArrayOBJ1(1, 2) = "Size"
-                        ArrayOBJ1(2, 2) = formFence3D.diametrFund
-
-                        ArrayOBJ1(0, 3) = "FENCE_PILLAR_ FOUNDATION"
-                        ArrayOBJ1(1, 3) = "Material"
-                        ArrayOBJ1(2, 3) = formFence3D.materialPg
-
-                        ArrayOBJ1(0, 4) = "FENCE_PILLAR_ FOUNDATION"
-                        ArrayOBJ1(1, 4) = "IDRNG"
-                        ArrayOBJ1(2, 4) = dataElement.IdElement
-
-                        ArrayOBJ1(0, 5) = "FENCE_PILLAR_ FOUNDATION"
-                        ArrayOBJ1(1, 5) = "LOCALID"
-                        ArrayOBJ1(2, 5) = Guid.NewGuid.ToString
-
-                        If IsNothing(idPSFound) = False Then
-                            If idPSFound.IsNull = False Then
-                                Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(solidPreparation, idPSFound)
-                                Dim boolWriteDAta As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(solidPreparation, ArrayOBJ1)
-                            End If
-                        End If
-                        'стойка опоры
-                        Dim solidPillar As Solid3d = AcadFunction.CreateBoxed3d(hPipe, ltr, wtr, th, New Point3d(firstPoint.X, firstPoint.Y, elevPoint1 - lenghtF), False)
-                        solidPillar.LayerId = createLayerPillar
-                        Erase ArrayOBJ1
-                        ReDim Preserve ArrayOBJ1(2, 5)
-                        ArrayOBJ1(0, 0) = "FENCE_PILLAR"
-                        ArrayOBJ1(1, 0) = "NumberPillar"
-                        ArrayOBJ1(2, 0) = numberPoint
-
-                        ArrayOBJ1(0, 1) = "FENCE_PILLAR"
-                        ArrayOBJ1(1, 1) = "Height"
-                        ArrayOBJ1(2, 1) = formFence3D.heightPillar
-
-                        ArrayOBJ1(0, 2) = "FENCE_PILLAR"
-                        ArrayOBJ1(1, 2) = "Size"
-                        If wtr = 0 Then
-                            ArrayOBJ1(2, 2) = formFence3D.diameterPillar
-                        Else
-                            ArrayOBJ1(2, 2) = formFence3D.diameterPillar & "x" & formFence3D.widthPillar
-                        End If
-
-                        ArrayOBJ1(0, 3) = "FENCE_PILLAR"
-                        ArrayOBJ1(1, 3) = "Material"
-                        ArrayOBJ1(2, 3) = formFence3D.materialPg
-
-                        ArrayOBJ1(0, 4) = "FENCE_PILLAR"
-                        ArrayOBJ1(1, 4) = "Material"
-                        ArrayOBJ1(2, 4) = formFence3D.tichnessPillar
-
-                        ArrayOBJ1(0, 5) = "FENCE_PILLAR"
-                        ArrayOBJ1(1, 5) = "IDRNG"
-                        ArrayOBJ1(2, 5) = dataElement.IdElement
-
-                        ArrayOBJ1(0, 6) = "FENCE_PILLAR"
-                        ArrayOBJ1(1, 6) = "LOCALID"
-                        ArrayOBJ1(2, 6) = Guid.NewGuid.ToString
-                        If IsNothing(idPSPillar) = False Then
-                            If idPSPillar.IsNull = False Then
-                                Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(solidPillar, idPSPillar)
-                                Dim boolWriteDAta As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(solidPillar, ArrayOBJ1)
-                            End If
-                        End If
-
-                        Dim dist As Double = CadastralTools.MathFunction.GetDistanceRoundedToMillimeter(firstPoint, secondPoint)
-                        Dim startElevation As Double = elevPoint1 + formFence3D.heightPillar
-                        If elevPoint2 < elevPoint1 Then
-                            startElevation = elevPoint2 + formFence3D.heightPillar
-                        End If
-                        'единое тело из всех клонов
-                        Dim unitedSolid As Solid3d = Nothing
-                        For j As Double = 0 To dist Step formFence3D.sizeBox
-                            Try
-                                ' Точка на траектории
-                                Dim point As Point = CadastralTools.MathFunction.GetPointAtDistance(firstPoint, secondPoint, j)
-                                If IsNothing(point) = False Then
-                                    Dim pointOnCurve As Point3d = New Point3d(point.X, point.Y, startElevation - formFence3D.heightPillar)
-                                    ' Клон тела
-                                    Dim cloneSolid As Solid3d = DirectCast(userSolid.Clone(), Solid3d)
-                                    acBlkTblRec.AppendEntity(cloneSolid)
-                                    acTrans.AddNewlyCreatedDBObject(cloneSolid, True)
-
-                                    ' Перемещение: basePoint → pointOnCurve
-                                    Dim moveVec As Vector3d = pointOnCurve.GetVectorTo(basePoint).Negate()
-                                    cloneSolid.TransformBy(Matrix3d.Displacement(moveVec))
-
-                                    ' Разворот СТРОГО ПЕРПЕНДИКУЛЯРНО направлению траектории
-                                    Dim dir As Vector3d = traectoryPoly.GetFirstDerivative(pointOnCurve).GetNormal()
-                                    Dim angleAlong As Double = Math.Atan2(dir.Y, dir.X)
-                                    Dim anglePerp As Double = angleAlong + Math.PI / 2.0
-                                    cloneSolid.TransformBy(Matrix3d.Rotation(anglePerp, Vector3d.ZAxis, pointOnCurve))
-
-                                    'объединяем клоны в единое тело
-                                    '(второй операнд BooleanOperation поглощается)
-                                    If unitedSolid Is Nothing Then
-                                        unitedSolid = cloneSolid
-                                    Else
-                                        unitedSolid.BooleanOperation(Autodesk.AutoCAD.DatabaseServices.BooleanOperationType.BoolUnite, cloneSolid)
-                                    End If
+                        Dim dictProperties1 As Dictionary(Of String, String) = firstPoint.UserData
+                        If IsNothing(dictProperties1) = False Then
+                            If dictProperties1.ContainsKey("IdObject") = True Then
+                                Dim hgBlk As String = dictProperties1.Item("IdObject")
+                                Dim idBlk As ObjectId = AcadFunction.FuncReturnObjectID(hgBlk)
+                                Dim blk As BlockReference = acTrans.GetObject(idBlk, OpenMode.ForWrite)
+                                Dim numberPoint As String = AttributeCadastralBlock.readTextStringByAttribute(Db, blk, "NUMBER")
+                                Dim idRNG As String = ""
+                                If dictProperties1.ContainsKey("IDRNG") = True Then
+                                    idRNG = dictProperties1.Item("IDRNG")
                                 End If
-                            Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                                MsgBox("Ошибка при создании тела на расстоянии")
-                            End Try
-                        Next j
-                        'рисуем горизонтальные направляющие
-                        For j As Integer = 0 To acPoly.NumberOfVertices - 1
-                            ' Сначала проверяем тип сегмента, чтобы не вызывать неподходящий метод
-                            Dim dy As Double = 0
-                            Dim dx As Double = 0
-                            Dim segType As SegmentType = acPoly.GetSegmentType(j)
-                            If segType = SegmentType.Line Then
-                                Dim segLine As LineSegment2d = acPoly.GetLineSegment2dAt(j)
-                                If segLine.Length < 0.02 Then
-                                    Continue For
-                                Else
-                                    dy = acPoly.StartPoint.Y - segLine.EndPoint.Y
+                                Dim elevPoint1 As Double = -1
+                                Try
+                                    elevPoint1 = SurfProject.FindElevationAtXY(firstPoint.X, firstPoint.Y)
+                                Catch ex As Autodesk.Civil.CivilException
+                                End Try
+                                If elevPoint1 = -1 Then
+                                    Try
+                                        elevPoint1 = SurfEg.FindElevationAtXY(firstPoint.X, firstPoint.Y)
+                                    Catch ex As Autodesk.Civil.CivilException
+                                    End Try
                                 End If
-                            ElseIf segType = SegmentType.Arc Then
-                                Dim segArc As CircularArc2d = acPoly.GetArcSegment2dAt(j)
-                                If Math.Abs(acPoly.StartPoint.X - segArc.Center.X) > 0.01 Then
-                                    dx = acPoly.StartPoint.X - segArc.Center.X
-                                    dy = acPoly.StartPoint.Y - segArc.Center.Y
-                                Else
+                                If elevPoint1 = -1 Then
                                     Continue For
                                 End If
-                            End If
-                            Dim newElew As Double = startElevation - dy
-                            Dim listPoly As List(Of Polyline) = createAcadObject.CreateOffsetPolylinesWithElevation(tempPoly, dx, newElew)
-                            If listPoly.Count > 0 Then
-                                For k As Integer = 0 To listPoly.Count - 1
-                                    Dim trPoint As Polyline = listPoly.Item(k)
-                                    Dim newSol As Solid3d = createAcadObject.CreateSweptSolidAlongPolyline(trPoint, radius)
-                                    If IsNothing(newSol) = False Then
-                                        acBlkTblRec.AppendEntity(newSol)
-                                        acTrans.AddNewlyCreatedDBObject(newSol, True)
-                                        If unitedSolid Is Nothing Then
-                                            unitedSolid = newSol
+                                'вторая точка
+                                Dim secondPoint As Point = listPoint.Item(i + 1)
+                                Dim dictProperties2 As Dictionary(Of String, String) = secondPoint.UserData
+                                If IsNothing(dictProperties2) = False Then
+                                    If dictProperties2.ContainsKey("IdObject") = True Then
+                                        Dim hgBlk2 As String = dictProperties2.Item("IdObject")
+                                        Dim idBlk2 As ObjectId = AcadFunction.FuncReturnObjectID(hgBlk2)
+                                        Dim blk2 As BlockReference = acTrans.GetObject(idBlk2, OpenMode.ForWrite)
+                                        Dim numberPoint2 As String = AttributeCadastralBlock.readTextStringByAttribute(Db, blk2, "NUMBER")
+                                        Dim idRNG2 As String = ""
+                                        If dictProperties2.ContainsKey("IDRNG") = True Then
+                                            idRNG2 = dictProperties2.Item("IDRNG")
+                                        End If
+                                        Dim elevPoint2 As Double = -1
+                                        Try
+                                            elevPoint2 = SurfProject.FindElevationAtXY(secondPoint.X, secondPoint.Y)
+                                        Catch ex As Autodesk.Civil.CivilException
+                                        End Try
+                                        If elevPoint2 = -1 Then
+                                            Try
+                                                elevPoint2 = SurfEg.FindElevationAtXY(secondPoint.X, secondPoint.Y)
+                                            Catch ex As Autodesk.Civil.CivilException
+                                            End Try
+                                        End If
+                                        If elevPoint2 = -1 Then
+                                            Continue For
+                                        End If
+
+                                        Dim tempPoly As Polyline = New Polyline()
+                                        tempPoly.AddVertexAt(0, New Point2d(firstPoint.X, firstPoint.Y), 0, 0, 0)
+                                        tempPoly.AddVertexAt(1, New Point2d(secondPoint.X, secondPoint.Y), 0, 0, 0)
+                                        tempPoly.SetDatabaseDefaults()
+                                        acBlkTblRec.AppendEntity(tempPoly)
+                                        acTrans.AddNewlyCreatedDBObject(tempPoly, True)
+                                        'строим фундамент
+                                        Dim solidFoundation As Solid3d = AcadFunction.CreateCylindr3dTop(lenghtF, radiusF, radiusF, New Point3d(firstPoint.X, firstPoint.Y, elevPoint1), True)
+                                        If createLayerFound.IsNull = False Then
+                                            solidFoundation.LayerId = createLayerFound
+                                        End If
+                                        Dim ArrayOBJ1 As String(,) = Nothing
+                                        ReDim Preserve ArrayOBJ1(2, 5)
+                                        ArrayOBJ1(0, 0) = "FENCE_PILLAR_FOUNDATION"
+                                        ArrayOBJ1(1, 0) = "NumberPillar"
+                                        ArrayOBJ1(2, 0) = numberPoint
+
+                                        ArrayOBJ1(0, 1) = "FENCE_PILLAR_FOUNDATION"
+                                        ArrayOBJ1(1, 1) = "Height"
+                                        ArrayOBJ1(2, 1) = lenghtF
+
+                                        ArrayOBJ1(0, 2) = "FENCE_PILLAR_FOUNDATION"
+                                        ArrayOBJ1(1, 2) = "Size"
+                                        ArrayOBJ1(2, 2) = formFence3D.diametrFund
+
+                                        ArrayOBJ1(0, 3) = "FENCE_PILLAR_FOUNDATION"
+                                        ArrayOBJ1(1, 3) = "Material"
+                                        ArrayOBJ1(2, 3) = formFence3D.materialFund
+
+                                        ArrayOBJ1(0, 4) = "FENCE_PILLAR_FOUNDATION"
+                                        ArrayOBJ1(1, 4) = "IDRNG"
+                                        ArrayOBJ1(2, 4) = idRNG
+
+                                        ArrayOBJ1(0, 5) = "FENCE_PILLAR_FOUNDATION"
+                                        ArrayOBJ1(1, 5) = "LOCALID"
+                                        ArrayOBJ1(2, 5) = Guid.NewGuid.ToString
+                                        If IsNothing(idPSFound) = False Then
+                                            If idPSFound.IsNull = False Then
+                                                Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(solidFoundation, idPSFound)
+                                                Dim boolWriteDAta As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(solidFoundation, ArrayOBJ1)
+                                            End If
+                                        End If
+                                        'подготовка
+                                        Dim solidPreparation As Solid3d = AcadFunction.CreateCylindr3dTop(podgotovkaL, radiusF, radiusF, New Point3d(firstPoint.X, firstPoint.Y, elevPoint1 - lenghtF), True)
+                                        If createLayerPd.IsNull = False Then
+                                            solidPreparation.LayerId = createLayerPd
+                                        End If
+                                        Erase ArrayOBJ1
+                                        ReDim Preserve ArrayOBJ1(2, 5)
+                                        ArrayOBJ1(0, 0) = "FENCE_PILLAR_ FOUNDATION"
+                                        ArrayOBJ1(1, 0) = "NumberPillar"
+                                        ArrayOBJ1(2, 0) = numberPoint2
+
+                                        ArrayOBJ1(0, 1) = "FENCE_PILLAR_ FOUNDATION"
+                                        ArrayOBJ1(1, 1) = "Height"
+                                        ArrayOBJ1(2, 1) = podgotovkaL
+
+                                        ArrayOBJ1(0, 2) = "FENCE_PILLAR_ FOUNDATION"
+                                        ArrayOBJ1(1, 2) = "Size"
+                                        ArrayOBJ1(2, 2) = formFence3D.diametrFund
+
+                                        ArrayOBJ1(0, 3) = "FENCE_PILLAR_ FOUNDATION"
+                                        ArrayOBJ1(1, 3) = "Material"
+                                        ArrayOBJ1(2, 3) = formFence3D.materialPg
+
+                                        ArrayOBJ1(0, 4) = "FENCE_PILLAR_ FOUNDATION"
+                                        ArrayOBJ1(1, 4) = "IDRNG"
+                                        ArrayOBJ1(2, 4) = idRNG2
+
+                                        ArrayOBJ1(0, 5) = "FENCE_PILLAR_ FOUNDATION"
+                                        ArrayOBJ1(1, 5) = "LOCALID"
+                                        ArrayOBJ1(2, 5) = Guid.NewGuid.ToString
+
+                                        If IsNothing(idPSFound) = False Then
+                                            If idPSFound.IsNull = False Then
+                                                Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(solidPreparation, idPSFound)
+                                                Dim boolWriteDAta As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(solidPreparation, ArrayOBJ1)
+                                            End If
+                                        End If
+                                        'стойка опоры
+                                        Dim solidPillar As Solid3d = AcadFunction.CreateBoxed3d(hPipe, ltr, wtr, th, New Point3d(firstPoint.X, firstPoint.Y, elevPoint1 - lenghtF), False)
+                                        If createLayerPillar.IsNull = False Then
+                                            solidPillar.LayerId = createLayerPillar
+                                        End If
+                                        Erase ArrayOBJ1
+                                        ReDim Preserve ArrayOBJ1(2, 6)
+                                        ArrayOBJ1(0, 0) = "FENCE_PILLAR"
+                                        ArrayOBJ1(1, 0) = "NumberPillar"
+                                        ArrayOBJ1(2, 0) = numberPoint
+
+                                        ArrayOBJ1(0, 1) = "FENCE_PILLAR"
+                                        ArrayOBJ1(1, 1) = "Height"
+                                        ArrayOBJ1(2, 1) = formFence3D.heightPillar
+
+                                        ArrayOBJ1(0, 2) = "FENCE_PILLAR"
+                                        ArrayOBJ1(1, 2) = "Size"
+                                        If wtr = 0 Then
+                                            ArrayOBJ1(2, 2) = formFence3D.diameterPillar
                                         Else
-                                            unitedSolid.BooleanOperation(Autodesk.AutoCAD.DatabaseServices.BooleanOperationType.BoolUnite, newSol)
+                                            ArrayOBJ1(2, 2) = formFence3D.diameterPillar & "x" & formFence3D.widthPillar
+                                        End If
+
+                                        ArrayOBJ1(0, 3) = "FENCE_PILLAR"
+                                        ArrayOBJ1(1, 3) = "Material"
+                                        ArrayOBJ1(2, 3) = formFence3D.materialPg
+
+                                        ArrayOBJ1(0, 4) = "FENCE_PILLAR"
+                                        ArrayOBJ1(1, 4) = "Material"
+                                        ArrayOBJ1(2, 4) = formFence3D.tichnessPillar
+
+                                        ArrayOBJ1(0, 5) = "FENCE_PILLAR"
+                                        ArrayOBJ1(1, 5) = "IDRNG"
+                                        ArrayOBJ1(2, 5) = idRNG
+
+                                        ArrayOBJ1(0, 6) = "FENCE_PILLAR"
+                                        ArrayOBJ1(1, 6) = "LOCALID"
+                                        ArrayOBJ1(2, 6) = Guid.NewGuid.ToString
+                                        If IsNothing(idPSPillar) = False Then
+                                            If idPSPillar.IsNull = False Then
+                                                Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(solidPillar, idPSPillar)
+                                                Dim boolWriteDAta As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(solidPillar, ArrayOBJ1)
+                                            End If
+                                        End If
+
+                                        Dim dist As Double = CadastralTools.MathFunction.GetDistanceRoundedToMillimeter(firstPoint, secondPoint)
+                                        Dim startElevation As Double = elevPoint1 + formFence3D.heightPillar
+                                        If elevPoint2 < elevPoint1 Then
+                                            startElevation = elevPoint2 + formFence3D.heightPillar
+                                        End If
+                                        'единое тело из всех клонов
+                                        Dim unitedSolid As Solid3d = Nothing
+                                        'вычисляем начало раскладки
+                                        Dim startR As Double = dist - formFence3D.widthPanel
+                                        If startR > 0 Then
+                                            startR = startR / 2
+                                        Else
+                                            startR = 0
+                                        End If
+                                        For j As Double = startR To dist Step formFence3D.sizeBox
+                                            Try
+                                                ' Точка на траектории
+                                                Dim point As Point = CadastralTools.MathFunction.GetPointAtDistance(firstPoint, secondPoint, j)
+                                                If IsNothing(point) = False Then
+                                                    Dim pointOnCurve As Point3d = New Point3d(point.X, point.Y, startElevation - formFence3D.heightPillar)
+                                                    ' Клон тела
+                                                    Dim cloneSolid As Solid3d = DirectCast(userSolid.Clone(), Solid3d)
+                                                    acBlkTblRec.AppendEntity(cloneSolid)
+                                                    acTrans.AddNewlyCreatedDBObject(cloneSolid, True)
+
+                                                    ' Перемещение: basePoint → pointOnCurve
+                                                    Dim moveVec As Vector3d = pointOnCurve.GetVectorTo(basePoint).Negate()
+                                                    cloneSolid.TransformBy(Matrix3d.Displacement(moveVec))
+
+                                                    ' Разворот СТРОГО ПЕРПЕНДИКУЛЯРНО направлению траектории
+                                                    Dim dir As Vector3d = traectoryPoly.GetFirstDerivative(pointOnCurve).GetNormal()
+                                                    Dim angleAlong As Double = Math.Atan2(dir.Y, dir.X)
+                                                    Dim anglePerp As Double = angleAlong + Math.PI / 2.0
+                                                    cloneSolid.TransformBy(Matrix3d.Rotation(anglePerp, Vector3d.ZAxis, pointOnCurve))
+
+                                                    'объединяем клоны в единое тело
+                                                    '(второй операнд BooleanOperation поглощается)
+                                                    If unitedSolid Is Nothing Then
+                                                        unitedSolid = cloneSolid
+                                                    Else
+                                                        unitedSolid.BooleanOperation(Autodesk.AutoCAD.DatabaseServices.BooleanOperationType.BoolUnite, cloneSolid)
+                                                    End If
+                                                End If
+                                            Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                                                MsgBox("Ошибка при создании тела на расстоянии")
+                                            End Try
+                                        Next j
+                                        'рисуем горизонтальные направляющие
+                                        For j As Integer = 0 To acPoly.NumberOfVertices - 1
+                                            ' Сначала проверяем тип сегмента, чтобы не вызывать неподходящий метод
+                                            Dim dy As Double = 0
+                                            Dim dx As Double = 0
+                                            Dim segType As SegmentType = acPoly.GetSegmentType(j)
+                                            If segType = SegmentType.Line Then
+                                                Dim segLine As LineSegment2d = acPoly.GetLineSegment2dAt(j)
+                                                If segLine.Length < 0.02 Then
+                                                    Continue For
+                                                Else
+                                                    dy = acPoly.StartPoint.Y - segLine.EndPoint.Y
+                                                End If
+                                            ElseIf segType = SegmentType.Arc Then
+                                                Dim segArc As CircularArc2d = acPoly.GetArcSegment2dAt(j)
+                                                If Math.Abs(acPoly.StartPoint.X - segArc.Center.X) > 0.01 Then
+                                                    dx = acPoly.StartPoint.X - segArc.Center.X
+                                                    dy = acPoly.StartPoint.Y - segArc.Center.Y
+                                                Else
+                                                    Continue For
+                                                End If
+                                            End If
+                                            Dim newElew As Double = startElevation - dy
+                                            Dim listPoly As List(Of Polyline) = createAcadObject.CreateOffsetPolylinesWithElevation(tempPoly, dx, newElew)
+                                            If listPoly.Count > 0 Then
+                                                For k As Integer = 0 To listPoly.Count - 1
+                                                    Dim trPoint As Polyline = listPoly.Item(k)
+                                                    Dim newSol As Solid3d = createAcadObject.CreateSweptSolidAlongPolyline(trPoint, radius)
+                                                    If IsNothing(newSol) = False Then
+                                                        acBlkTblRec.AppendEntity(newSol)
+                                                        acTrans.AddNewlyCreatedDBObject(newSol, True)
+                                                        If unitedSolid Is Nothing Then
+                                                            unitedSolid = newSol
+                                                        Else
+                                                            unitedSolid.BooleanOperation(Autodesk.AutoCAD.DatabaseServices.BooleanOperationType.BoolUnite, newSol)
+                                                        End If
+                                                    End If
+                                                Next k
+                                            End If
+                                        Next j
+                                        If IsNothing(unitedSolid) = False Then
+                                            If createLayerPr.IsNull = False Then
+                                                unitedSolid.LayerId = createLayerPr
+                                            End If
+                                            Erase ArrayOBJ1
+                                            ReDim Preserve ArrayOBJ1(2, 8)
+                                            ArrayOBJ1(0, 0) = "FENCE_PANEL"
+                                            ArrayOBJ1(1, 0) = "NumberPillar1"
+                                            ArrayOBJ1(2, 0) = numberPoint
+
+                                            ArrayOBJ1(0, 1) = "FENCE_PANEL"
+                                            ArrayOBJ1(1, 1) = "NumberPillar2"
+                                            ArrayOBJ1(2, 1) = numberPoint2
+
+                                            ArrayOBJ1(0, 2) = "FENCE_PANEL"
+                                            ArrayOBJ1(1, 2) = "OffsetUpPillar"
+                                            ArrayOBJ1(2, 2) = podgotovkaL
+
+                                            ArrayOBJ1(0, 3) = "FENCE_PANEL"
+                                            ArrayOBJ1(1, 3) = "Height"
+                                            ArrayOBJ1(2, 3) = formFence3D.diametrFund
+
+                                            ArrayOBJ1(0, 4) = "FENCE_PANEL"
+                                            ArrayOBJ1(1, 4) = "Width"
+                                            ArrayOBJ1(2, 4) = formFence3D.diametrFund
+
+                                            ArrayOBJ1(0, 5) = "FENCE_PANEL"
+                                            ArrayOBJ1(1, 5) = "Size"
+                                            ArrayOBJ1(2, 5) = formFence3D.diametrFund
+
+                                            ArrayOBJ1(0, 6) = "FENCE_PANEL"
+                                            ArrayOBJ1(1, 6) = "Material"
+                                            ArrayOBJ1(2, 6) = formFence3D.materialPg
+
+                                            ArrayOBJ1(0, 7) = "FENCE_PANEL"
+                                            ArrayOBJ1(1, 7) = "IDRNG"
+                                            ArrayOBJ1(2, 7) = idRNG2
+
+                                            ArrayOBJ1(0, 8) = "FENCE_PANEL"
+                                            ArrayOBJ1(1, 8) = "LOCALID"
+                                            ArrayOBJ1(2, 8) = Guid.NewGuid.ToString
+
+                                            If IsNothing(idPSPanel) = False Then
+                                                If idPSPanel.IsNull = False Then
+                                                    Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(unitedSolid, idPSPanel)
+                                                    Dim boolWriteDAta As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(unitedSolid, ArrayOBJ1)
+                                                End If
+                                            End If
                                         End If
                                     End If
-                                Next k
-                            End If
-                        Next j
-                        If IsNothing(unitedSolid) = False Then
-                            unitedSolid.LayerId = createLayerPr
-                            Erase ArrayOBJ1
-                            ReDim Preserve ArrayOBJ1(2, 8)
-                            ArrayOBJ1(0, 0) = "FENCE_PANEL"
-                            ArrayOBJ1(1, 0) = "NumberPillar1"
-                            ArrayOBJ1(2, 0) = numberPoint
-
-                            ArrayOBJ1(0, 1) = "FENCE_PANEL"
-                            ArrayOBJ1(1, 1) = "NumberPillar2"
-                            ArrayOBJ1(2, 1) = numberPoint2
-
-                            ArrayOBJ1(0, 2) = "FENCE_PANEL"
-                            ArrayOBJ1(1, 2) = "OffsetUpPillar"
-                            ArrayOBJ1(2, 2) = podgotovkaL
-
-                            ArrayOBJ1(0, 3) = "FENCE_PANEL"
-                            ArrayOBJ1(1, 3) = "Height"
-                            ArrayOBJ1(2, 3) = formFence3D.diametrFund
-
-                            ArrayOBJ1(0, 4) = "FENCE_PANEL"
-                            ArrayOBJ1(1, 4) = "Width"
-                            ArrayOBJ1(2, 4) = formFence3D.diametrFund
-
-                            ArrayOBJ1(0, 5) = "FENCE_PANEL"
-                            ArrayOBJ1(1, 5) = "Size"
-                            ArrayOBJ1(2, 5) = formFence3D.diametrFund
-
-                            ArrayOBJ1(0, 6) = "FENCE_PANEL"
-                            ArrayOBJ1(1, 6) = "Material"
-                            ArrayOBJ1(2, 6) = formFence3D.materialPg
-
-                            ArrayOBJ1(0, 7) = "FENCE_PANEL"
-                            ArrayOBJ1(1, 7) = "IDRNG"
-                            ArrayOBJ1(2, 7) = dataElement.IdElement
-
-                            ArrayOBJ1(0, 8) = "FENCE_PANEL"
-                            ArrayOBJ1(1, 8) = "LOCALID"
-                            ArrayOBJ1(2, 8) = Guid.NewGuid.ToString
-
-                            If IsNothing(idPSPanel) = False Then
-                                If idPSPanel.IsNull = False Then
-                                    Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(unitedSolid, idPSPanel)
-                                    Dim boolWriteDAta As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(unitedSolid, ArrayOBJ1)
                                 End If
                             End If
                         End If

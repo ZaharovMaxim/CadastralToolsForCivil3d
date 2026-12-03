@@ -14,6 +14,7 @@ Public Class CreateTopographicSymbols
         '=========================================================================================
         'инициализируем формы
         Dim PaletteTopoSumbol As TOPOSymbols = New TOPOSymbols
+        Dim PaletteLandProject As TerritoryPlanProject = New TerritoryPlanProject
         Dim PaletteProperties As UserPropertiesTopoSymbols = New UserPropertiesTopoSymbols
         PaletteTopoSumbol.UserProperties = PaletteProperties
         Dim TOPO As PaletteSet = New Autodesk.AutoCAD.Windows.PaletteSet("Условные знаки")
@@ -22,6 +23,7 @@ Public Class CreateTopographicSymbols
         TOPO.Size = UserSize
         TOPO.DockEnabled = DockSides.Left + DockSides.Right
         TOPO.AddVisual("Условные знаки", PaletteTopoSumbol)
+        TOPO.AddVisual("Диспетчер проектов", PaletteLandProject)
         TOPO.AddVisual("Установки", PaletteProperties)
         TOPO.Visible = True
     End Sub

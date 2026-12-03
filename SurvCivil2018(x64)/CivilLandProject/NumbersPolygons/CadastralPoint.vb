@@ -2226,7 +2226,8 @@ Public Class CadastralPoint
         Dim typeObject As CadastralTools.StructureElement.typeGeometryObject = StructureElement.typeGeometryObject.block
         Dim arrayPropertiesObject As String(,) = formInsertBlock.propertyObject
         Dim arrayJSon As String(,) = formInsertBlock.arrayPSFied
-        Dim acadNetTopology As FuncNetTopologySuite = New FuncNetTopologySuite
+        Dim acadNetTopology As FuncNetTopologySuite = New FuncNetTopologySuite()
+        Dim theDefaultFactory = NetTopologySuite.Geometries.GeometryFactory.Default
         Dim cadastralnetTopology As CadastralTools.FuncNetTopologySuite = New CadastralTools.FuncNetTopologySuite
         Dim classDrawObject As CreateDWGObject = New CreateDWGObject(Db)
         Dim locker As Autodesk.AutoCAD.ApplicationServices.DocumentLock = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument.LockDocument
@@ -2401,8 +2402,15 @@ Public Class CadastralPoint
                                                             End If
                                                             'записываем данные в блок
                                                             If IsNothing(dictPropertiesPoint) = False Then
-                                                                If dictPropertiesPoint.ContainsKey(nameAttrib) Then
-                                                                    dictPropertiesPoint.Item(nameAttrib) = numberPoint
+                                                                Dim existingKey As String = Nothing
+                                                                For Each k As String In dictPropertiesPoint.Keys
+                                                                    If String.Equals(k, nameAttrib, StringComparison.OrdinalIgnoreCase) Then
+                                                                        existingKey = k
+                                                                        Exit For
+                                                                    End If
+                                                                Next
+                                                                If existingKey IsNot Nothing Then
+                                                                    dictPropertiesPoint.Item(existingKey) = numberPoint
                                                                 End If
                                                                 If dictPropertiesPoint.ContainsKey("IDRNG") Then
                                                                     dictPropertiesPoint.Item("IDRNG") = cadastralData.IdElement
@@ -2431,8 +2439,15 @@ Public Class CadastralPoint
                                                         AttributeCadastralBlock.UpdateAttributesInBlockReference(Db, InsBlk, dictAttrib)
                                                         'записываем данные в блок
                                                         If IsNothing(dictPropertiesPoint) = False Then
-                                                            If dictPropertiesPoint.ContainsKey(nameAttrib) Then
-                                                                dictPropertiesPoint.Item(nameAttrib) = numberPoint
+                                                            Dim existingKey As String = Nothing
+                                                            For Each k As String In dictPropertiesPoint.Keys
+                                                                If String.Equals(k, nameAttrib, StringComparison.OrdinalIgnoreCase) Then
+                                                                    existingKey = k
+                                                                    Exit For
+                                                                End If
+                                                            Next
+                                                            If existingKey IsNot Nothing Then
+                                                                dictPropertiesPoint.Item(existingKey) = numberPoint
                                                             End If
                                                             If dictPropertiesPoint.ContainsKey("IDRNG") Then
                                                                 dictPropertiesPoint.Item("IDRNG") = cadastralData.IdElement
@@ -2465,8 +2480,15 @@ Public Class CadastralPoint
                                                 Dim boolRecAttrab2 As Boolean = AttributeCadastralBlock.UpdateAttributesInBlockReference(Db, InsBlk2, dictAttrib2)
                                                 'записываем данные в блок
                                                 If IsNothing(dictPropertiesPoint) = False Then
-                                                    If dictPropertiesPoint.ContainsKey(nameAttrib) Then
-                                                        dictPropertiesPoint.Item(nameAttrib) = numberPoint
+                                                    Dim existingKey As String = Nothing
+                                                    For Each k As String In dictPropertiesPoint.Keys
+                                                        If String.Equals(k, nameAttrib, StringComparison.OrdinalIgnoreCase) Then
+                                                            existingKey = k
+                                                            Exit For
+                                                        End If
+                                                    Next
+                                                    If existingKey IsNot Nothing Then
+                                                        dictPropertiesPoint.Item(existingKey) = numberPoint
                                                     End If
                                                     If dictPropertiesPoint.ContainsKey("IDRNG") Then
                                                         dictPropertiesPoint.Item("IDRNG") = cadastralData.IdElement
@@ -2491,6 +2513,7 @@ Public Class CadastralPoint
                         End If
                     End If
                     acTrans.Commit()
+                Catch ex As System.TypeInitializationException
                 Catch ex As Autodesk.AutoCAD.Runtime.Exception
                 End Try
 endprg:

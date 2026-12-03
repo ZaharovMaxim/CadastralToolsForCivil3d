@@ -47,6 +47,74 @@ Public Class TOPOSymbols
     Public Shared supportPatchFolder As String() = Nothing
     Public Shared custdata As ObservableCollection(Of Customer) = New ObservableCollection(Of Customer)
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+    'ПЕРЕХВАТ ФАТАЛЬНЫХ ОШИБОК: пишем исключение (тип, сообщение, стек с номером строки) в лог-файл.
+    'Номера строк доступны, только если рядом со сборкой (C:\NET) лежит .pdb (сборка Debug).
+    Private Shared _errorLoggingInitialized As Boolean = False
+
+    'путь к лог-файлу ошибок
+    Public Shared Function FuncPathErrorLog() As String
+        Try
+            Dim dirLog As String = Path.Combine(GetFolderPath(SpecialFolder.ApplicationData), "Civil3DToolsUtility\Logs")
+            If Directory.Exists(dirLog) = False Then
+                Directory.CreateDirectory(dirLog)
+            End If
+            Return Path.Combine(dirLog, "TOPOSymbols_errors.log")
+        Catch
+            Return Path.Combine(Path.GetTempPath(), "TOPOSymbols_errors.log")
+        End Try
+    End Function
+
+    'запись исключения в лог (со стеком вызовов и номерами строк)
+    Public Shared Sub LogExceptionToFile(ByVal ex As System.Exception, ByVal sourceEvent As String)
+        Try
+            Dim sb As New System.Text.StringBuilder()
+            sb.AppendLine("===================================================================")
+            sb.AppendLine("Дата: " & DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"))
+            sb.AppendLine("Событие: " & sourceEvent)
+            sb.AppendLine("Исключение: " & ex.GetType().FullName)
+            sb.AppendLine("Сообщение: " & ex.Message)
+            sb.AppendLine("--- Стек вызовов (с номерами строк при наличии .pdb) ---")
+            sb.AppendLine(ex.ToString())
+            If IsNothing(ex.InnerException) = False Then
+                sb.AppendLine("--- Внутреннее исключение ---")
+                sb.AppendLine(ex.InnerException.ToString())
+            End If
+            File.AppendAllText(FuncPathErrorLog(), sb.ToString(), System.Text.Encoding.UTF8)
+        Catch
+        End Try
+    End Sub
+
+    'подключение глобальных обработчиков ошибок (один раз)
+    Public Shared Sub InitErrorLogging()
+        If _errorLoggingInitialized Then Exit Sub
+        _errorLoggingInitialized = True
+        Try
+            AddHandler AppDomain.CurrentDomain.UnhandledException,
+                Sub(sender As Object, args As UnhandledExceptionEventArgs)
+                    Dim ex As System.Exception = TryCast(args.ExceptionObject, System.Exception)
+                    If IsNothing(ex) = False Then
+                        LogExceptionToFile(ex, "AppDomain.UnhandledException")
+                    Else
+                        LogExceptionToFile(New System.Exception("Неизвестное исключение: " & args.ExceptionObject.ToString()), "AppDomain.UnhandledException")
+                    End If
+                End Sub
+        Catch
+        End Try
+        Try
+            Dim wpfApp As System.Windows.Application = System.Windows.Application.Current
+            If IsNothing(wpfApp) = False Then
+                AddHandler wpfApp.DispatcherUnhandledException,
+                    Sub(sender As Object, args As System.Windows.Threading.DispatcherUnhandledExceptionEventArgs)
+                        LogExceptionToFile(args.Exception, "DispatcherUnhandledException")
+                        'ошибки в обработчиках WPF-палитры не должны ронять AutoCAD —
+                        'помечаем как обработанные
+                        args.Handled = True
+                    End Sub
+            End If
+        Catch
+        End Try
+    End Sub
+    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'столбцы
     Public Class Customer
         Public Property Имя_свойства As String
@@ -1010,7 +1078,6 @@ Public Class TOPOSymbols
             End While
         End If
     End Function
-
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'функция читает информацию о типе линии из xml и создает тип линии
     Public Shared Function FuncCreateLineTypeToXML(ByVal putchFileXml As String, ByVal nameLineTypeRecords As String) As LinetypeTableRecord
@@ -1196,7 +1263,6 @@ Public Class TOPOSymbols
         End If
     End Function
 
-
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'процедуры для работы с палитрой
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
@@ -1208,6 +1274,8 @@ Public Class TOPOSymbols
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'первый запуск палитры условных знаков
     Private Sub TopoZNPalette2_Initialized(sender As Object, e As EventArgs) Handles Me.Initialized
+        'подключаем глобальный перехват и логирование фатальных ошибок палитры
+        InitErrorLogging()
         Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
         Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilApplication.ActiveDocument()
         Dim db As Database = acDoc.Database
@@ -2033,7 +2101,7 @@ Public Class TOPOSymbols
                                                     If blkZn.Id.IsNull = False Then
                                                         'находим таблицу PS по имени (IDTablePS не заполнялся)
                                                         Dim idPsTableDor As ObjectId = Nothing
-                                                        Dim dictPsDor As Autodesk.Aec.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions = New Autodesk.Aec.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(acCurDb)
+                                                        Dim dictPsDor As Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions = New Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(acCurDb)
                                                         If dictPsDor.Has(NameTablePs, acTrans) = True Then
                                                             idPsTableDor = dictPsDor.GetAt(NameTablePs)
                                                         End If
@@ -2374,7 +2442,7 @@ line6:
                                                     '======================================================================================================================
                                                     'копируем таблицу PS
                                                 ElseIf dataField Like "PS" Then
-                                                    Dim dictPropSetDef As Autodesk.Aec.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions = New Autodesk.Aec.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(acCurDb)
+                                                    Dim dictPropSetDef As Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions = New Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(acCurDb)
                                                     If dictPropSetDef.Has(val, acTrans) = False Then
                                                         Dim idPs As ObjectId = FuncPropertySet.FuncCreateTablePSByXML(putchFileXML, val)
                                                         'Dim boolInsPs As Boolean = AcadFunction.FuncCopyTablePSDestDraw(putchFileDWG, val)
@@ -2592,7 +2660,7 @@ line6:
                                                     '======================================================================================================================
                                                     'копируем таблицу PS
                                                 ElseIf dataField Like "PS" Then
-                                                    Dim dictPropSetDef As Autodesk.Aec.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions = New Autodesk.Aec.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(acCurDb)
+                                                    Dim dictPropSetDef As Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions = New Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(acCurDb)
                                                     If dictPropSetDef.Has(val, acTrans) = True Then
                                                         idPsTable = dictPropSetDef.GetAt(val)
                                                         PSTable = val

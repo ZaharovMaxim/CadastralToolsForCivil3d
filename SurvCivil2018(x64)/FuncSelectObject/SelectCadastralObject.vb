@@ -908,6 +908,7 @@ Public Class SelectCadastralObject
                         Dim userPoint As NetTopologySuite.Geometries.Point = New Geometries.Point(br.Position.X, br.Position.Y)
                         Dim dictAttrib As Dictionary(Of String, String) = AttributeCadastralBlock.readArrtibutes(db, br)
                         dictAttrib.Add("IDRNG", dataPoint.IdStructure)
+                        dictAttrib.Add("IdObject", br.Handle.ToString)
                         userPoint.UserData = dictAttrib
                         result.Add(br.Handle.ToString, userPoint)
                     End If

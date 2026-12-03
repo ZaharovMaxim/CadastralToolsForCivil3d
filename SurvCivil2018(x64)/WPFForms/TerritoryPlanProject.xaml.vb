@@ -16,6 +16,7 @@ Imports NetTopologySuite.Geometries
 Imports NetTopologySuite.IO
 Imports NetTopologySuite.Operation.Buffer
 Imports System.Windows.Forms
+Imports CadastralTools
 
 Public Class XRefHighlighter
     Public Shared Sub HighlightXRefEntity(xrefName As String, handleID As String)
@@ -58,11 +59,11 @@ Public Class XRefHighlighter
 End Class
 
 Public Class TerritoryPlanProject
-    Public PutchTemplateDwg As String = "d:\Civil3DToolsUtility\FileResources\Sample\" 'пути для файла шаблонов
-    Public putshXMLData As String = ""
+    Public PutchFileTemplateDwg As String = ""
+    Public PutchFileTemplateXml As String = ""
+    Public PutchSemanticData As String = ""
     Public Shared custdata As ObservableCollection(Of Customer) = New ObservableCollection(Of Customer)
     Private WithEvents _editor As Autodesk.AutoCAD.EditorInput.Editor
-
     Private foundNodes As New List(Of TreeNode)()
     Private currentIndex As Integer = -1
 
@@ -85,16 +86,16 @@ Public Class TerritoryPlanProject
     Public Class Customer
         Implements System.ComponentModel.INotifyPropertyChanged
         Public Event PropertyChanged As System.ComponentModel.PropertyChangedEventHandler Implements System.ComponentModel.INotifyPropertyChanged.PropertyChanged
+        Public Property name_Field As String
         Public Property Имя_свойства As String
         Public Property Значение As String
-        'Public Event PropertyChanged As PropertyChangedEventHandler Implements INotifyPropertyChanged.PropertyChanged
     End Class
     Structure CentrePolygon
         Dim x As Double
         Dim y As Double
     End Structure
-    'возвращает корневой элемент
-    Public Function FindRootTreeViewItem(currentItem As TreeViewItem) As TreeViewItem
+    'возвращает корневой элемент дерева вида
+    Public Function getRootTreeViewItem(currentItem As TreeViewItem) As TreeViewItem
         If currentItem Is Nothing Then Return Nothing
         Dim parent As DependencyObject = currentItem.Parent
         ' Поднимаемся вверх по иерархии пока не найдем корень
@@ -106,435 +107,584 @@ Public Class TerritoryPlanProject
         End While
         Return currentItem
     End Function
-    'функция возвращает объект из внешнего чертежа по handle
-    '===================================================================================================================
-    Public Shared Function FuncReturnEntityDeskDrawByHandle(ByVal putchDWG As String, ByVal handleID As String) As Autodesk.AutoCAD.DatabaseServices.Entity
-        FuncReturnEntityDeskDrawByHandle = Nothing
-        If File.Exists(putchDWG) = True Then
-            Try
-                Dim sourceDb As Database = New Database(False, True)
-                sourceDb.ReadDwgFile(putchDWG, FileShare.Read, True, String.Empty)
-                Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-                Using sourceTr
-                    Dim sourceBtr As BlockTableRecord = sourceTr.GetObject(sourceDb.CurrentSpaceId, OpenMode.ForRead, False)
-                    'получаем доступ к объекту
-                    Dim ln As Long = Convert.ToInt64(handleID, 16)
-                    Dim hn As Handle = New Handle(ln)
-                    Dim id As ObjectId = sourceDb.GetObjectId(False, hn, 0)
-                    Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = sourceTr.GetObject(id, OpenMode.ForRead)
-                    If acEnt.Id.IsNull = False Then
-                        Return acEnt
-                    End If
-                End Using
-            Catch ex As System.Exception
-            End Try
+    ''' <summary>
+    ''' Возвращает КОПИЮ сущности из внешнего DWG по её Handle.
+    ''' Возвращённый объект НЕ привязан к БД-источнику (вызывающий обязан Dispose).
+    ''' Если сущность не найдена — возвращает Nothing.
+    ''' </summary>
+    Public Shared Function getEntityXRef(ByVal putchDWG As String, ByVal handleID As String) As Autodesk.AutoCAD.DatabaseServices.Entity
+        getEntityXRef = Nothing
+
+        If String.IsNullOrEmpty(putchDWG) OrElse String.IsNullOrEmpty(handleID) Then
+            Return Nothing
         End If
+        If Not File.Exists(putchDWG) Then
+            Return Nothing
+        End If
+
+        Dim ln As Long
+        Try
+            ln = Convert.ToInt64(handleID, 16)
+        Catch ex As FormatException
+            Return Nothing
+        Catch ex As OverflowException
+            Return Nothing
+        End Try
+
+        Dim hn As New Handle(ln)
+
+        Try
+            Using sourceDb As New Database(False, True)
+                Try
+                    sourceDb.ReadDwgFile(putchDWG, System.IO.FileShare.Read, True, String.Empty)
+                Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                    Return Nothing
+                End Try
+
+                Using sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
+                    ' Ищем ObjectId по handle
+                    Dim id As ObjectId = sourceDb.GetObjectId(False, hn, 0)
+                    If id.IsNull OrElse id.IsErased Then
+                        sourceTr.Abort()
+                        Return Nothing
+                    End If
+
+                    ' Пробуем получить именно Entity
+                    Dim acEnt As Entity = TryCast(sourceTr.GetObject(id, OpenMode.ForRead, False), Entity)
+                    If acEnt Is Nothing Then
+                        sourceTr.Abort()
+                        Return Nothing
+                    End If
+
+                    ' Возвращаем КОПИЮ, отвязанную от sourceDb
+                    Dim clone As Entity = TryCast(acEnt.Clone(), Entity)
+                    sourceTr.Commit()
+                    Return clone
+                End Using
+            End Using
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+            Return Nothing
+        Catch ex As System.Exception
+            Return Nothing
+        End Try
     End Function
     '===================================================================================================================
     'функция читает все подключенные ссылки к файлу dwg (первый элемент в списке - это исходный чертеж к которому подключены ссылки)
-    Public Shared Function FuncReadXRef(ByRef arrayXRef As String(,)) As Boolean
+    Public Shared Function getXRefDwg(ByRef arrayXRef As String(,)) As Boolean
         Dim doc As Document = Application.DocumentManager.MdiActiveDocument
+        If doc Is Nothing Then
+            Return False
+        End If
+
         Dim db As Database = doc.Database
-        If IsArray(arrayXRef) = True Then
+        Dim putchDwg As String = doc.Name
+        Dim countArrayXRef As Integer = 0
+
+        If arrayXRef IsNot Nothing Then
             Erase arrayXRef
         End If
-        Dim countArrayXRef As Integer = 0
-        Dim putchDwg As String = doc.Name
+
+        ' массив внешних ссылок: строка 0 — имя, 1 — путь, 2 — статус
+        ' первый элемент всегда активный чертёж
         ReDim Preserve arrayXRef(2, countArrayXRef)
         arrayXRef(0, countArrayXRef) = Path.GetFileNameWithoutExtension(putchDwg)
         arrayXRef(1, countArrayXRef) = putchDwg
         arrayXRef(2, countArrayXRef) = ""
         countArrayXRef += 1
-        Dim directory As String = Path.GetDirectoryName(putchDwg)
-        Using docLock As DocumentLock = doc.LockDocument()
-            Using trans As Transaction = db.TransactionManager.StartTransaction()
-                Try
-                    ' Получаем таблицу блоков
-                    Dim bt As BlockTable = trans.GetObject(db.BlockTableId, OpenMode.ForRead)
-                    ' Перебираем все записи в таблице блоков
-                    For Each blockId As ObjectId In bt
-                        Dim btr As BlockTableRecord = trans.GetObject(blockId, OpenMode.ForRead)
-                        If btr.IsFromExternalReference Then
-                            putchDwg = btr.PathName
-                            If putchDwg.StartsWith("..\") OrElse putchDwg.StartsWith(".\") Then
-                                putchDwg = directory & "\" & btr.Name & ".dwg"
-                                If File.Exists(putchDwg) = False Then Continue For
-                            End If
-                            Dim boolRecDWG As Boolean = False
-                            If IsArray(arrayXRef) = True Then
-                                If arrayXRef.GetUpperBound(1) > 1 Then
-                                    For i As Integer = 0 To arrayXRef.GetUpperBound(1)
-                                        Dim temoPatch As String = arrayXRef(1, i)
-                                        If temoPatch Like putchDwg Then
-                                            boolRecDWG = True
-                                            Exit For
-                                        End If
-                                    Next i
-                                End If
-                            End If
-                            If boolRecDWG = False Then
-                                ' Проверяем, является ли блок внешней ссылкой
-                                ReDim Preserve arrayXRef(2, countArrayXRef)
-                                arrayXRef(0, countArrayXRef) = btr.Name
-                                arrayXRef(1, countArrayXRef) = putchDwg
-                                Dim xrefInfo As XrefGraph = db.GetHostDwgXrefGraph(True)
-                                Dim countNodes As Integer = xrefInfo.NumNodes
-                                For i As Integer = 0 To countNodes - 1
-                                    Dim node As XrefGraphNode = xrefInfo.GetXrefNode(i)
-                                    If node.Name Like btr.Name Then
-                                        arrayXRef(2, countArrayXRef) = node.XrefStatus.ToString
-                                        Exit For
-                                    End If
-                                    'If node.XrefStatus =
-                                    'If Not node.XrefStatus.IsResolved Then
-                                    'Continue For
-                                    'End If
-                                Next
-                                countArrayXRef += 1
-                            End If
-                        End If
-                    Next
-                    trans.Commit()
-                Catch ex As Exception
-                    trans.Abort()
-                    Return False
-                End Try
-            End Using
-        End Using
-        Return True
-    End Function
-    '===================================================================================================================
-    'функция читает характеристики объектов из внешних ссылок
-    Public Shared Function FuncReadObjectDestDraw(ByVal putchDWG As String, ByRef dictionaryALLObject As Dictionary(Of String, Dictionary(Of String, String(,)))) As Boolean
-        If File.Exists(putchDWG) = True Then
+
+        Dim dirPath As String = Path.GetDirectoryName(putchDwg)
+
+        ' граф XRef строим один раз — это дорогостоящая операция
+        Dim xrefInfo As XrefGraph = Nothing
+
+        Using trans As Transaction = db.TransactionManager.StartTransaction()
             Try
-                Dim sourceDb As Database = New Database(False, True)
-                sourceDb.ReadDwgFile(putchDWG, FileShare.Read, True, String.Empty)
-                Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-                Using sourceTr
-                    Dim sourceBtr As BlockTableRecord = sourceTr.GetObject(sourceDb.CurrentSpaceId, OpenMode.ForRead, False)
-                    For Each idObject As ObjectId In sourceBtr
-                        If idObject.IsNull = False Then
-                            Dim entObject As Autodesk.AutoCAD.DatabaseServices.Entity = sourceTr.GetObject(idObject, OpenMode.ForRead) 'открываем объект на чтение
-                            Dim setIds As ObjectIdCollection = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entObject)
-                            If setIds.Count > 0 Then
-                                For Each psId As ObjectId In setIds
-                                    Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet = sourceTr.GetObject(psId, OpenMode.ForRead, False, False)
-                                    Dim nameTable As String = pset.PropertySetDefinitionName
-                                    Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
-                                    Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData = Nothing
-                                    Dim arrayData As String(,) = {}
-                                    Dim countArrayData As Integer = 0
-                                    For j As Integer = 0 To psetDataColl.Count - 1
-                                        Try
-                                            pTempData = psetDataColl.Item(j)
-                                            Dim dataField As String = pset.PropertyIdToName(pTempData.Id) 'имя поля
-                                            Dim data As String = pTempData.GetData() 'значение
-                                            ReDim Preserve arrayData(1, countArrayData)
-                                            arrayData(0, countArrayData) = dataField
-                                            arrayData(1, countArrayData) = data
-                                            countArrayData += 1
-                                        Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                                        Catch ex As System.Exception
-                                        End Try
-                                    Next j
-                                    If arrayData.Length > 0 Then
-                                        If dictionaryALLObject.Count > 0 Then
-                                            If dictionaryALLObject.ContainsKey(nameTable) = True Then
-                                                Dim newDict As Dictionary(Of String, String(,)) = dictionaryALLObject.Item(nameTable)
-                                                If newDict.ContainsKey(entObject.Handle.ToString) = False Then
-                                                    newDict.Add(entObject.Handle.ToString, arrayData)
-                                                    dictionaryALLObject.Item(nameTable) = newDict
-                                                End If
-                                            Else
-                                                Dim newDict As Dictionary(Of String, String(,)) = New Dictionary(Of String, String(,))
-                                                newDict.Add(entObject.Handle.ToString, arrayData)
-                                                dictionaryALLObject.Add(nameTable, newDict)
-                                            End If
-                                        Else
-                                            Dim newDict As Dictionary(Of String, String(,)) = New Dictionary(Of String, String(,))
-                                            newDict.Add(entObject.Handle.ToString, arrayData)
-                                            dictionaryALLObject.Add(nameTable, newDict)
-                                        End If
-                                    End If
-                                Next
-                            End If
+                Dim bt As BlockTable = trans.GetObject(db.BlockTableId, OpenMode.ForRead)
+
+                For Each blockId As ObjectId In bt
+                    Dim btr As BlockTableRecord = trans.GetObject(blockId, OpenMode.ForRead)
+
+                    If Not btr.IsFromExternalReference Then
+                        Continue For
+                    End If
+
+                    putchDwg = btr.PathName
+
+                    ' Разрешаем относительные пути (..\ , .\ , ../ и т.п.)
+                    If Not Path.IsPathRooted(putchDwg) Then
+                        putchDwg = Path.GetFullPath(Path.Combine(dirPath, putchDwg))
+                    End If
+
+                    If Not File.Exists(putchDwg) Then
+                        Continue For
+                    End If
+
+                    ' Проверка на дубликат — точное сравнение путей без учёта регистра
+                    Dim boolRecDWG As Boolean = False
+                    For i As Integer = 0 To countArrayXRef - 1
+                        If String.Equals(arrayXRef(1, i), putchDwg, StringComparison.OrdinalIgnoreCase) Then
+                            boolRecDWG = True
+                            Exit For
                         End If
                     Next
-                    sourceTr.Commit()
-                End Using
-                sourceDb.CloseInput(True)
-                FuncReadObjectDestDraw = True
-            Catch ex As System.Exception
-            End Try
-        End If
-    End Function
-    '===================================================================================================================
-    'функция записывает характеристики объектов из внешних ссылок (не рабочая функция, нельзя менять XRef)
-    Public Shared Function FuncWriteObjectDestDraw(ByVal xrefName As String, ByVal handleID As String, ByVal dictionaryPropertyPS As Dictionary(Of String, String(,))) As Boolean
-        FuncWriteObjectDestDraw = False
-        Dim nameTablePS As String = ""
-        Dim arrayDataRec As String(,) = {}
-        If dictionaryPropertyPS.Count > 0 Then
-            Dim doc As Document = Application.DocumentManager.MdiActiveDocument
-            Dim db As Database = doc.Database
-            Using trans As Transaction = db.TransactionManager.StartTransaction()
-                ' Получаем таблицу блоков
-                Try
-                    Dim bt As BlockTable = trans.GetObject(db.BlockTableId, OpenMode.ForRead)
-                    If bt.Has(xrefName) Then
-                        Dim blockId As ObjectId = bt(xrefName)
-                        Dim btr As BlockTableRecord = trans.GetObject(blockId, OpenMode.ForRead)
-                        If btr.IsFromExternalReference Then
-                            For Each id As ObjectId In btr
-                                Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = trans.GetObject(id, OpenMode.ForRead) 'открываем объект на чтение
-                                If acEnt.Id.IsNull = False Then
-                                    If acEnt.Handle.ToString Like handleID Then
-                                        If acEnt.IsWriteEnabled = False Then
-                                            acEnt.UpgradeOpen()
-                                        End If
-                                        Dim boolRec As Boolean = False
-                                        Dim setIds As ObjectIdCollection = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(acEnt)
-                                        If setIds.Count > 0 Then
-                                            For Each psId As ObjectId In setIds
-                                                Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet = trans.GetObject(psId, OpenMode.ForWrite, False, False)
-                                                Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
-                                                Dim nameTable As String = pset.PropertySetDefinitionName
-                                                For i As Integer = 0 To dictionaryPropertyPS.Count - 1
-                                                    nameTablePS = dictionaryPropertyPS.ElementAt(i).Key
-                                                    arrayDataRec = dictionaryPropertyPS.ElementAt(i).Value
-                                                    If nameTable Like nameTablePS Then
-                                                        If psetDataColl.Count > 0 Then
-                                                            For j As Integer = 0 To psetDataColl.Count - 1
-                                                                Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData = psetDataColl.Item(j)
-                                                                Dim dataField As String = pset.PropertyIdToName(pTempData.Id) 'имя поля
-                                                                Dim data As String = pTempData.GetData() 'значение
-                                                                For k As Integer = 0 To arrayDataRec.GetUpperBound(1)
-                                                                    Dim nameField As String = arrayDataRec(0, k)
-                                                                    Dim value As String = arrayDataRec(1, k)
-                                                                    If dataField Like nameField Then
-                                                                        If pTempData.DataType = Autodesk.AEC.PropertyData.DataType.Real Then
-                                                                            Dim RealData As Double = 0
-                                                                            If IsNothing(value) = True Then
-                                                                                RealData = 0
-                                                                            ElseIf value.Trim.Length = 0 Then
-                                                                                RealData = 0
-                                                                            Else
-                                                                                If IsNumeric(value) = True Then
-                                                                                    RealData = Val(value)
-                                                                                Else
-                                                                                    RealData = 0
-                                                                                End If
-                                                                            End If
-                                                                            pTempData.SetData(RealData)
-                                                                        Else
-                                                                            If IsNothing(value) = True Then
-                                                                                value = ""
-                                                                            End If
-                                                                            pTempData.SetData(value)
-                                                                        End If
 
-                                                                        Exit For
-                                                                    End If
-                                                                Next k
-                                                            Next j
-                                                        End If
-                                                        boolRec = True
-                                                    End If
-                                                Next i
-                                            Next
-                                        End If
-                                        If boolRec = True Then
-                                            trans.Commit()
-                                            'Dim putchDwg As String = btr.PathName
-                                            'Dim directory As String = Path.GetDirectoryName(btr.Database.Filename)
-                                            'If putchDwg.StartsWith("..\") OrElse putchDwg.StartsWith(".\") Then
-                                            '    putchDwg = Directory & "\" & btr.Name & ".dwg"
-                                            '    If File.Exists(putchDwg) = False Then Continue For
-                                            'End If
-                                            'btr.Database.SaveAs(putchDwg, DwgVersion.Current)
-                                            Return True
-                                        End If
-                                    End If
-                                End If
+                    If boolRecDWG Then
+                        Continue For
+                    End If
 
-                            Next
+                    ReDim Preserve arrayXRef(2, countArrayXRef)
+                    arrayXRef(0, countArrayXRef) = btr.Name
+                    arrayXRef(1, countArrayXRef) = putchDwg
+
+                    ' Статус ищем в графе XRef (строим его один раз)
+                    If xrefInfo Is Nothing Then
+                        xrefInfo = db.GetHostDwgXrefGraph(True)
+                    End If
+
+                    For i As Integer = 0 To xrefInfo.NumNodes - 1
+                        Dim node As XrefGraphNode = xrefInfo.GetXrefNode(i)
+                        If String.Equals(node.Name, btr.Name, StringComparison.OrdinalIgnoreCase) Then
+                            arrayXRef(2, countArrayXRef) = node.XrefStatus.ToString()
+                            Exit For
                         End If
-                    End If
-                    FuncWriteObjectDestDraw = True
-                Catch ex As System.Exception
-                End Try
-            End Using
-        End If
-    End Function
+                    Next
 
-    Public Shared Function FuncWriteObjectDestDraw2(ByVal xrefName As String, ByVal handleID As String, ByVal dictionaryPropertyPS As Dictionary(Of String, String(,))) As Boolean
-        FuncWriteObjectDestDraw2 = False
-        Dim nameTablePS As String = ""
-        Dim arrayDataRec As String(,) = {}
-        If IsNothing(dictionaryPropertyPS) = True Then Return False
-        If dictionaryPropertyPS.Count = 0 Then Return False
-        Try
-            If dictionaryPropertyPS.Count > 0 Then
-                Dim doc As Document = Application.DocumentManager.MdiActiveDocument
-                Dim database As Database = doc.Database
-                Dim mXRefTree As XrefGraph = database.GetHostDwgXrefGraph(False)
-
-                Dim xrefDatatbase As Database = Nothing
-                Dim xgn As XrefGraphNode = Nothing
-
-                For i As Integer = 0 To mXRefTree.HostDrawing.NumOut - 1
-                    xgn = TryCast(mXRefTree.HostDrawing.Out(i), XrefGraphNode)
-                    ' Находим имя файла внешней ссылки для редактирования
-                    If String.Compare(xgn.Name, xrefName, True) = 0 Then
-                        xrefDatatbase = xgn.Database
-                        Exit For
-                    End If
+                    countArrayXRef += 1
                 Next
-                If xrefDatatbase Is Nothing Then
-                    Return False
-                End If
 
-                Using Filelock As XrefFileLock = XrefFileLock.LockFile(xrefDatatbase.XrefBlockId)
-                    xrefDatatbase.RestoreOriginalXrefSymbols()
-                    Using tr As Transaction = xrefDatatbase.TransactionManager.StartTransaction()
-                        Dim bt As BlockTable = CType(tr.GetObject(xrefDatatbase.BlockTableId, OpenMode.ForRead), BlockTable)
-                        Dim ms As BlockTableRecord = CType(tr.GetObject(bt(BlockTableRecord.ModelSpace), OpenMode.ForWrite), BlockTableRecord)
-                        For Each id As ObjectId In ms
-                            Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(id, OpenMode.ForWrite) 'открываем объект на чтение
-                            If acEnt.Id.IsNull = False Then
-                                If acEnt.Handle.ToString Like handleID Then
-                                    Dim setIds As ObjectIdCollection = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(acEnt)
-                                    If setIds.Count > 0 Then
-                                        For Each psId As ObjectId In setIds
-                                            Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet = tr.GetObject(psId, OpenMode.ForWrite, False, False)
-                                            Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
-                                            Dim nameTable As String = pset.PropertySetDefinitionName
-                                            For i As Integer = 0 To dictionaryPropertyPS.Count - 1
-                                                nameTablePS = dictionaryPropertyPS.ElementAt(i).Key
-                                                arrayDataRec = dictionaryPropertyPS.ElementAt(i).Value
-                                                If IsNothing(arrayDataRec) = True Then Return False
-                                                If nameTable Like nameTablePS Then
-                                                    If psetDataColl.Count > 0 Then
-                                                        For j As Integer = 0 To psetDataColl.Count - 1
-                                                            Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData = psetDataColl.Item(j)
-                                                            Dim dataField As String = pset.PropertyIdToName(pTempData.Id) 'имя поля
-                                                            Dim data As String = pTempData.GetData() 'значение
-                                                            For k As Integer = 0 To arrayDataRec.GetUpperBound(1)
-                                                                Dim nameField As String = arrayDataRec(0, k)
-                                                                Dim value As String = arrayDataRec(1, k)
-                                                                If dataField Like nameField Then
-                                                                    If pTempData.DataType = Autodesk.AEC.PropertyData.DataType.Real Then
-                                                                        Dim RealData As Double = 0
-                                                                        If IsNothing(value) = True Then
-                                                                            RealData = 0
-                                                                        ElseIf value.Trim.Length = 0 Then
-                                                                            RealData = 0
-                                                                        Else
-                                                                            If IsNumeric(value) = True Then
-                                                                                RealData = Val(value)
-                                                                            Else
-                                                                                RealData = 0
-                                                                            End If
-                                                                        End If
-                                                                        pTempData.SetData(RealData)
-                                                                    Else
-                                                                        If IsNothing(value) = True Then
-                                                                            value = ""
-                                                                        End If
-                                                                        pTempData.SetData(value)
-                                                                    End If
-                                                                    Exit For
-                                                                End If
-                                                            Next k
-                                                        Next j
-                                                    End If
-                                                End If
-                                            Next i
-                                        Next
-                                    End If
-                                End If
-                            End If
-                        Next
-                        tr.Commit()
-                    End Using
-                    xrefDatatbase.RestoreForwardingXrefSymbols()
-                End Using
-            End If
-        Catch ex As System.Exception
-        End Try
+                trans.Commit()
+            Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                trans.Abort()
+                Return False
+            Catch ex As System.Exception
+                trans.Abort()
+                Return False
+            End Try
+        End Using
+
         Return True
     End Function
-
     '===================================================================================================================
     'функция читает характеристики объектов из активного чертежа
-    Public Shared Function FuncReadObjectCurrentDraw(ByRef dictionaryALLObject As Dictionary(Of String, Dictionary(Of String, String(,)))) As Boolean
-        FuncReadObjectCurrentDraw = False
+    Public Shared Function getPropertySetEntity() As Dictionary(Of String, Dictionary(Of String, String(,)))
+        Dim result As New Dictionary(Of String, Dictionary(Of String, String(,)))
+
         Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If acDoc Is Nothing Then
+            Return result
+        End If
         Dim acCurDb As Database = acDoc.Database
-        Dim count As Integer = 0
-        Dim count1 As Integer = 0
-        Using docLock As DocumentLock = acDoc.LockDocument()
+
+        Try
             Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
-                Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
-                Dim btr As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForRead)
+                Dim acBlkTbl As BlockTable =
+                TryCast(acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead), BlockTable)
+                If acBlkTbl Is Nothing Then
+                    acTrans.Abort()
+                    Return result
+                End If
+
+                Dim btr As BlockTableRecord =
+                TryCast(acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForRead), BlockTableRecord)
+                If btr Is Nothing Then
+                    acTrans.Abort()
+                    Return result
+                End If
+
                 For Each idObject As ObjectId In btr
-                    Try
-                        If idObject.IsNull = False Then
-                            Dim entObject As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(idObject, OpenMode.ForRead) 'открываем объект на чтение
-                            Dim setIds As ObjectIdCollection = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entObject)
-                            If setIds.Count > 0 Then
-                                For Each psId As ObjectId In setIds
-                                    Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet = acTrans.GetObject(psId, OpenMode.ForRead, False, False)
-                                    Dim nameTable As String = pset.PropertySetDefinitionName
-                                    Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
-                                    Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData = Nothing
-                                    Dim arrayData As String(,) = {}
-                                    Dim countArrayData As Integer = 0
-                                    For j As Integer = 0 To psetDataColl.Count - 1
-                                        Try
-                                            pTempData = psetDataColl.Item(j)
-                                            Dim dataField As String = pset.PropertyIdToName(pTempData.Id) 'имя поля
-                                            Dim data As String = pTempData.GetData() 'значение
-                                            ReDim Preserve arrayData(1, countArrayData)
-                                            arrayData(0, countArrayData) = dataField
-                                            arrayData(1, countArrayData) = data
-                                            countArrayData += 1
-                                        Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                                        Catch ex As System.Exception
-                                        End Try
-                                    Next j
-                                    If arrayData.Length > 0 Then
-                                        If dictionaryALLObject.Count > 0 Then
-                                            If dictionaryALLObject.ContainsKey(nameTable) = True Then
-                                                Dim newDict As Dictionary(Of String, String(,)) = dictionaryALLObject.Item(nameTable)
-                                                If newDict.ContainsKey(entObject.Handle.ToString) = False Then
-                                                    newDict.Add(entObject.Handle.ToString, arrayData)
-                                                    dictionaryALLObject.Item(nameTable) = newDict
-                                                End If
-                                            Else
-                                                Dim newDict As Dictionary(Of String, String(,)) = New Dictionary(Of String, String(,))
-                                                newDict.Add(entObject.Handle.ToString, arrayData)
-                                                dictionaryALLObject.Add(nameTable, newDict)
-                                            End If
-                                        Else
-                                            Dim newDict As Dictionary(Of String, String(,)) = New Dictionary(Of String, String(,))
-                                            newDict.Add(entObject.Handle.ToString, arrayData)
-                                            dictionaryALLObject.Add(nameTable, newDict)
-                                        End If
-                                    End If
-                                Next
-                            End If
+                    If idObject.IsNull OrElse idObject.IsErased Then
+                        Continue For
+                    End If
+
+                    Dim entObject As Entity = TryCast(acTrans.GetObject(idObject, OpenMode.ForRead), Entity)
+                    If entObject Is Nothing Then
+                        Continue For
+                    End If
+
+                    Dim setIds As ObjectIdCollection =
+                    Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entObject)
+                    If setIds Is Nothing OrElse setIds.Count = 0 Then
+                        Continue For
+                    End If
+
+                    Dim handleStr As String = entObject.Handle.ToString()
+
+                    For Each psId As ObjectId In setIds
+                        If psId.IsNull OrElse psId.IsErased Then
+                            Continue For
                         End If
-                    Catch ex As System.Exception
-                        acTrans.Abort()
-                    End Try
+
+                        Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet =
+                        TryCast(acTrans.GetObject(psId, OpenMode.ForRead, False, False),
+                                Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
+                        If pset Is Nothing Then
+                            Continue For
+                        End If
+
+                        Dim nameTable As String = pset.PropertySetDefinitionName
+                        If String.IsNullOrEmpty(nameTable) Then
+                            Continue For
+                        End If
+
+                        Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection =
+                        pset.PropertySetData
+                        If psetDataColl Is Nothing OrElse psetDataColl.Count = 0 Then
+                            Continue For
+                        End If
+
+                        Dim arrayData(2, psetDataColl.Count - 1) As String
+                        Dim countArrayData As Integer = 0
+                        For j As Integer = 0 To psetDataColl.Count - 1
+                            Try
+                                Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData =
+                                psetDataColl.Item(j)
+                                If pTempData Is Nothing Then
+                                    Continue For
+                                End If
+                                Dim dataField As String = pset.PropertyIdToName(pTempData.Id)
+                                If dataField IsNot Nothing Then
+                                    Dim deskField As String = pset.Description
+                                    If IsNothing(deskField) = True Then deskField = dataField
+                                    If deskField.Trim.Length = 0 Then deskField = dataField
+                                    Dim data As String = Convert.ToString(pTempData.GetData())
+                                    arrayData(0, countArrayData) = dataField
+                                    arrayData(1, countArrayData) = data
+                                    arrayData(2, countArrayData) = deskField
+                                    countArrayData += 1
+                                End If
+                            Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                                ' логирование при необходимости
+                            Catch ex As System.Exception
+                                ' логирование при необходимости
+                            End Try
+                        Next j
+                        If result.ContainsKey(nameTable) Then
+                            Dim subDict As Dictionary(Of String, String(,)) = result.Item(nameTable)
+                            If Not subDict.ContainsKey(handleStr) Then
+                                subDict.Add(handleStr, arrayData)
+                            End If
+                        Else
+                            Dim subDict As New Dictionary(Of String, String(,))(StringComparer.OrdinalIgnoreCase)
+                            subDict.Add(handleStr, arrayData)
+                            result.Add(nameTable, subDict)
+                        End If
+                    Next
                 Next
                 acTrans.Commit()
             End Using
-        End Using
-        Return True
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+        Catch ex As System.Exception
+        End Try
+        Return result
     End Function
+
+    '===================================================================================================================
+    'функция читает характеристики объектов из внешних ссылок
+    Public Shared Function getPropertySetEntityXRef(ByVal putchDWG As String) As Dictionary(Of String, Dictionary(Of String, String(,)))
+        Dim result As New Dictionary(Of String, Dictionary(Of String, String(,)))
+        If String.IsNullOrEmpty(putchDWG) OrElse Not File.Exists(putchDWG) Then
+            Return result
+        End If
+        Try
+            Using sourceDb As New Database(False, True)
+                Try
+                    sourceDb.ReadDwgFile(putchDWG, System.IO.FileShare.Read, True, String.Empty)
+                Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                    Return result
+                End Try
+
+                Using sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
+                    Dim sourceBtr As BlockTableRecord = TryCast(sourceTr.GetObject(sourceDb.CurrentSpaceId, OpenMode.ForRead, False), BlockTableRecord)
+                    If sourceBtr Is Nothing Then
+                        sourceTr.Abort()
+                        Return result
+                    End If
+
+                    For Each idObject As ObjectId In sourceBtr
+                        If idObject.IsNull OrElse idObject.IsErased Then
+                            Continue For
+                        End If
+
+                        Dim entObject As Entity = TryCast(sourceTr.GetObject(idObject, OpenMode.ForRead), Entity)
+                        If entObject Is Nothing Then
+                            Continue For
+                        End If
+
+                        Dim setIds As ObjectIdCollection = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entObject)
+                        If setIds Is Nothing OrElse setIds.Count = 0 Then
+                            Continue For
+                        End If
+
+                        Dim handleStr As String = entObject.Handle.ToString()
+
+                        For Each psId As ObjectId In setIds
+                            If psId.IsNull OrElse psId.IsErased Then
+                                Continue For
+                            End If
+
+                            Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet =
+                            TryCast(sourceTr.GetObject(psId, OpenMode.ForRead, False, False),
+                                    Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
+                            If pset Is Nothing Then
+                                Continue For
+                            End If
+
+                            Dim nameTable As String = pset.PropertySetDefinitionName
+                            Dim deskTable As String = pset.Description
+                            If String.IsNullOrEmpty(nameTable) Then
+                                Continue For
+                            End If
+                            If String.IsNullOrEmpty(deskTable) Then
+                                deskTable = nameTable
+                            End If
+                            If deskTable.Trim.Length = 0 Then
+                                deskTable = nameTable
+                            End If
+
+                            Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
+                            If psetDataColl Is Nothing OrElse psetDataColl.Count = 0 Then
+                                Continue For
+                            End If
+
+                            Dim arrayData(2, psetDataColl.Count - 1) As String
+                            Dim countArrayData As Integer = 0
+                            For j As Integer = 0 To psetDataColl.Count - 1
+                                Try
+                                    Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData = psetDataColl.Item(j)
+                                    If pTempData Is Nothing Then
+                                        Continue For
+                                    End If
+                                    Dim dataField As String = pset.PropertyIdToName(pTempData.Id)
+                                    If dataField IsNot Nothing Then
+                                        Dim deskField As String = pset.Description
+                                        If IsNothing(deskField) = True Then deskField = dataField
+                                        If deskField.Trim.Length = 0 Then deskField = dataField
+                                        Dim data As String = Convert.ToString(pTempData.GetData())
+                                        arrayData(0, countArrayData) = dataField
+                                        arrayData(1, countArrayData) = data
+                                        arrayData(2, countArrayData) = deskField
+                                        countArrayData += 1
+                                    End If
+                                Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                                    ' логирование при необходимости
+                                Catch ex As System.Exception
+                                    ' логирование при необходимости
+                                End Try
+                            Next j
+
+                            If result.ContainsKey(nameTable) Then
+                                Dim subDict As Dictionary(Of String, String(,)) = result.Item(nameTable)
+                                If Not subDict.ContainsKey(handleStr) Then
+                                    subDict.Add(handleStr, arrayData)
+                                End If
+                            Else
+                                Dim subDict As New Dictionary(Of String, String(,))(StringComparer.OrdinalIgnoreCase)
+                                subDict.Add(handleStr, arrayData)
+                                result.Add(nameTable, subDict)
+                            End If
+                        Next
+                    Next
+                    sourceTr.Commit()
+                End Using
+            End Using
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+
+        Catch ex As System.Exception
+
+        End Try
+        Return result
+    End Function
+    '===================================================================================================================
+    'функция перезаписывает характеристики объекта
+    Public Shared Function setPropertySetEntityXRef(ByVal xrefName As String, ByVal handleID As String, ByVal dictionaryPropertyPS As Dictionary(Of String, String(,))) As Boolean
+        setPropertySetEntityXRef = False
+        If String.IsNullOrEmpty(xrefName) OrElse String.IsNullOrEmpty(handleID) Then
+            Return False
+        End If
+        If dictionaryPropertyPS Is Nothing OrElse dictionaryPropertyPS.Count = 0 Then
+            Return False
+        End If
+
+        Dim boolWritten As Boolean = False
+
+        Try
+            Dim doc As Document = Application.DocumentManager.MdiActiveDocument
+            If doc Is Nothing Then
+                Return False
+            End If
+            Dim database As Database = doc.Database
+            Dim mXRefTree As XrefGraph = database.GetHostDwgXrefGraph(False)
+            If mXRefTree Is Nothing OrElse mXRefTree.HostDrawing Is Nothing Then
+                Return False
+            End If
+
+            Dim xrefDatatbase As Database = Nothing
+            For i As Integer = 0 To mXRefTree.HostDrawing.NumOut - 1
+                Dim xgn As XrefGraphNode = TryCast(mXRefTree.HostDrawing.Out(i), XrefGraphNode)
+                If xgn Is Nothing Then
+                    Continue For
+                End If
+                If String.Equals(xgn.Name, xrefName, StringComparison.OrdinalIgnoreCase) Then
+                    xrefDatatbase = xgn.Database
+                    Exit For
+                End If
+            Next
+
+            If xrefDatatbase Is Nothing Then
+                Return False
+            End If
+
+            Dim fileLock As XrefFileLock = XrefFileLock.LockFile(xrefDatatbase.XrefBlockId)
+            If fileLock Is Nothing Then
+                Return False
+            End If
+
+            Using fileLock
+                xrefDatatbase.RestoreOriginalXrefSymbols()
+                Try
+                    Using tr As Transaction = xrefDatatbase.TransactionManager.StartTransaction()
+                        ' Ищем ObjectId по handle — O(1) вместо перебора модельного пространства
+                        Dim ln As Long
+                        Try
+                            ln = Convert.ToInt64(handleID, 16)
+                        Catch ex As FormatException
+                            tr.Abort()
+                            Return False
+                        Catch ex As OverflowException
+                            tr.Abort()
+                            Return False
+                        End Try
+
+                        Dim hn As New Handle(ln)
+                        Dim id As ObjectId = xrefDatatbase.GetObjectId(False, hn, 0)
+                        If id.IsNull OrElse id.IsErased Then
+                            tr.Abort()
+                            Return False
+                        End If
+
+                        Dim acEnt As Entity = TryCast(tr.GetObject(id, OpenMode.ForRead, False), Entity)
+                        If acEnt Is Nothing Then
+                            tr.Abort()
+                            Return False
+                        End If
+
+                        Dim setIds As ObjectIdCollection =
+                        Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(acEnt)
+                        If setIds Is Nothing OrElse setIds.Count = 0 Then
+                            tr.Abort()
+                            Return False
+                        End If
+
+                        For Each psId As ObjectId In setIds
+                            If psId.IsNull OrElse psId.IsErased Then
+                                Continue For
+                            End If
+
+                            Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet =
+                            TryCast(tr.GetObject(psId, OpenMode.ForRead, False, False),
+                                    Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
+                            If pset Is Nothing Then
+                                Continue For
+                            End If
+
+                            Dim nameTable As String = pset.PropertySetDefinitionName
+                            If String.IsNullOrEmpty(nameTable) Then
+                                Continue For
+                            End If
+
+                            ' Ищем запись для этого pset
+                            Dim arrayDataRec As String(,) = Nothing
+                            For Each kvp As KeyValuePair(Of String, String(,)) In dictionaryPropertyPS
+                                If String.Equals(nameTable, kvp.Key, StringComparison.OrdinalIgnoreCase) Then
+                                    arrayDataRec = kvp.Value
+                                    Exit For
+                                End If
+                            Next
+
+                            If arrayDataRec Is Nothing OrElse arrayDataRec.Length = 0 Then
+                                Continue For
+                            End If
+
+                            ' Открываем pset на запись (только теперь, когда знаем, что будем писать)
+                            pset.UpgradeOpen()
+
+                            Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection =
+                            pset.PropertySetData
+                            If psetDataColl Is Nothing OrElse psetDataColl.Count = 0 Then
+                                Continue For
+                            End If
+
+                            For j As Integer = 0 To psetDataColl.Count - 1
+                                Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData =
+                                psetDataColl.Item(j)
+                                If pTempData Is Nothing Then
+                                    Continue For
+                                End If
+
+                                Dim dataField As String = pset.PropertyIdToName(pTempData.Id)
+                                If String.IsNullOrEmpty(dataField) Then
+                                    Continue For
+                                End If
+
+                                Dim currentData As String = Convert.ToString(pTempData.GetData())
+
+                                For k As Integer = 0 To arrayDataRec.GetUpperBound(1)
+                                    Dim nameField As String = arrayDataRec(0, k)
+                                    Dim value As String = arrayDataRec(1, k)
+
+                                    If String.Equals(dataField, nameField, StringComparison.OrdinalIgnoreCase) Then
+                                        Try
+                                            Select Case pTempData.DataType
+                                                Case Autodesk.AEC.PropertyData.DataType.Real
+                                                    Dim realData As Double = 0
+                                                    If Not String.IsNullOrWhiteSpace(value) Then
+                                                        Double.TryParse(value, Globalization.NumberStyles.Any,
+                                                                    Globalization.CultureInfo.InvariantCulture, realData)
+                                                    End If
+                                                    pTempData.SetData(realData)
+                                                Case Autodesk.AEC.PropertyData.DataType.Integer
+                                                    Dim intData As Integer = 0
+                                                    If Not String.IsNullOrWhiteSpace(value) Then
+                                                        Integer.TryParse(value, intData)
+                                                    End If
+                                                    pTempData.SetData(intData)
+                                                Case Else
+                                                    pTempData.SetData(If(value, ""))
+                                            End Select
+                                            boolWritten = True
+                                        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                                            ' логирование
+                                        Catch ex As System.Exception
+                                            ' логирование
+                                        End Try
+                                        Exit For
+                                    End If
+                                Next k
+                            Next j
+                        Next
+
+                        If boolWritten Then
+                            tr.Commit()
+                        Else
+                            tr.Abort()
+                        End If
+                    End Using
+                Finally
+                    xrefDatatbase.RestoreForwardingXrefSymbols()
+                End Try
+            End Using
+
+            setPropertySetEntityXRef = boolWritten
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+            setPropertySetEntityXRef = False
+        Catch ex As System.Exception
+            setPropertySetEntityXRef = False
+        End Try
+
+        Return setPropertySetEntityXRef
+    End Function
+
+
 
     Private Function IsObjectInXRef(objId As ObjectId, tr As Transaction) As Boolean
         Dim blkRef As BlockReference = TryCast(tr.GetObject(objId, OpenMode.ForRead), BlockReference)
@@ -601,7 +751,6 @@ Public Class TerritoryPlanProject
         End Try
     End Function
 
-
     Public Function ParseLandCategories(xmlText As String) As List(Of LandCategory)
         Dim categories As New List(Of LandCategory)()
 
@@ -626,7 +775,6 @@ Public Class TerritoryPlanProject
 
         Return categories
     End Function
-
 
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'запуск палитры
@@ -660,94 +808,16 @@ Public Class TerritoryPlanProject
             End If
         Catch ex As Autodesk.AutoCAD.Runtime.Exception
         End Try
-        'находим все директории с файлами
-        Dim myPath As System.Reflection.Assembly = System.Reflection.Assembly.GetExecutingAssembly() 'патч к сборке
-        Dim PathFile As String = myPath.Location 'строка путь к файлу со сборкой
-        'отделяем имя файла от папки
-        Dim parentPatch1 As String = IO.Directory.GetParent(PathFile).FullName
-        'определяем имя родительской папки для папки где находится сборка
-        Dim parentPatch2 As String = IO.Directory.GetParent(parentPatch1).FullName
-        'находим папки для блоков, линий и подписей
-        'Путь к файлам шаблонам с условными знами
-        If IO.Directory.Exists(parentPatch2 & "\FileResources\Sample\") Then
-            PutchTemplateDwg = parentPatch2 & "\FileResources\Sample\"
+        'находим папку с установленной программой она должна быть во вспомогательных файлах поддержки
+        Dim generalDidectory As String = FuncFiles.getSupportFolderPath("Civil3DToolsUtility")
+        Dim dictTemplates As Dictionary(Of String, String) = TemplateXML.readTemplatesXML(generalDidectory)
+        If dictTemplates.Count > 0 Then
+            PutchFileTemplateXml = dictTemplates.ElementAt(0).Value
+            PutchFileTemplateDwg = PutchFileTemplateXml.Replace(".xml", ".dwg")
+            PutchSemanticData = generalDidectory & "\FileResources\Sample\Semantic\FieldData.xml"
         Else
-            MsgBox("Каталог \\FileResources\Sample, не найден!!!")
+            MsgBox("Папка с установленной программой Civil3DToolsUtility, не найдена. Добавьте ее во вспомогательные файлы поддержки.")
             Exit Sub
-        End If
-        If IO.Directory.Exists(parentPatch2 & "\FileResources\Sample\Semantic\") Then
-            putshXMLData = parentPatch2 & "\FileResources\Sample\Semantic\"
-        End If
-        '4.читаем шаблоны условных знаков
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        '1. получем доступ к пользовательскому каталогу
-        'временный каталог для автосохранения таблицы
-        Dim tempDirTopoTemplate As String = ""
-        Dim tempDirSemantic As String = ""
-        Dim systemTemporaryDirectory = GetFolderPath(SpecialFolder.ApplicationData)
-        Try
-            If IO.Directory.Exists(systemTemporaryDirectory & "\Civil3DToolsUtility\TOPOTemplates") = False Then
-                IO.Directory.CreateDirectory(systemTemporaryDirectory & "\Civil3DToolsUtility\TOPOTemplates")
-            End If
-            If IO.Directory.Exists(systemTemporaryDirectory & "\Civil3DToolsUtility\TOPOTemplates\Semantic") = False Then
-                IO.Directory.CreateDirectory(systemTemporaryDirectory & "\Civil3DToolsUtility\TOPOTemplates\Semantic")
-            End If
-            If IO.Directory.Exists(systemTemporaryDirectory & "\Civil3DToolsUtility\TOPOTemplates") = True Then
-                tempDirTopoTemplate = systemTemporaryDirectory & "\Civil3DToolsUtility\TOPOTemplates"
-            End If
-            If IO.Directory.Exists(systemTemporaryDirectory & "\Civil3DToolsUtility\TOPOTemplates\Semantic") = True Then
-                tempDirSemantic = systemTemporaryDirectory & "\Civil3DToolsUtility\TOPOTemplates\Semantic"
-            End If
-        Catch ex As System.Security.SecurityException
-        End Try
-        '=============================================================================================
-        'читаем файлы xml
-        If IO.Directory.Exists(PutchTemplateDwg) = True Then
-            Dim arrayStr As String() = {"FileNameTOPOxml", tempDirTopoTemplate}
-            node0.Tag = arrayStr
-            Try
-                'создаем дерево в TreeView
-                For Each userfile As String In Directory.GetFiles(PutchTemplateDwg, "*.xml").Concat(Directory.GetFiles(PutchTemplateDwg, "*.dwg"))
-                    Dim nameOriginFile As String = IO.Path.GetFileName(userfile)
-                    Dim fileDate1 As Date = File.GetLastWriteTime(userfile)
-                    Dim fileDate2 As Date = New Date()
-                    If File.Exists(tempDirTopoTemplate & "\" & nameOriginFile) Then
-                        fileDate2 = File.GetLastWriteTime(tempDirTopoTemplate & "\" & nameOriginFile)
-                    End If
-                    Dim destCopyFileXML As String = tempDirTopoTemplate & "\" & nameOriginFile
-                    If fileDate1 > fileDate2 Then
-                        IO.File.Copy(userfile, destCopyFileXML, True)
-                    End If
-                Next
-            Catch ex As IOException
-            Catch ex As UnauthorizedAccessException
-            Catch ex As ArgumentException
-            End Try
-        End If
-
-        '=============================================================================================
-        'читаем файлы xml
-        If IO.Directory.Exists(PutchTemplateDwg & "Semantic") = True Then
-            Dim arrayStr As String() = {"BufferZone", tempDirSemantic}
-            node1.Tag = arrayStr
-            Try
-                'создаем дерево в TreeView
-                For Each fileXML As String In Directory.GetFiles(PutchTemplateDwg & "Semantic", "*.xml")
-                    Dim nameOriginFile As String = IO.Path.GetFileName(fileXML)
-                    Dim fileDate1 As Date = File.GetLastWriteTime(fileXML)
-                    Dim fileDate2 As Date = New Date()
-                    If File.Exists(tempDirSemantic & "\" & nameOriginFile) Then
-                        fileDate2 = File.GetLastWriteTime(tempDirSemantic & "\" & nameOriginFile)
-                    End If
-                    Dim destCopyFileXML As String = tempDirSemantic & "\" & nameOriginFile
-                    If fileDate1 > fileDate2 Then
-                        IO.File.Copy(fileXML, destCopyFileXML, True)
-                    End If
-                Next
-            Catch ex As IOException
-            Catch ex As UnauthorizedAccessException
-            Catch ex As ArgumentException
-            End Try
         End If
         TreeViewDWG.Items.Add(node0)
         TreeViewDWG.Items.Add(node1)
@@ -789,7 +859,7 @@ Public Class TerritoryPlanProject
                 Dim typeItem As String = ItemSelect.Name 'тип выбранной ветки
                 If typeItem Like "FileNameDWG" Then
                     Dim arrayXRef As String(,) = {}
-                    Dim boolReadXRef As Boolean = FuncReadXRef(arrayXRef)
+                    Dim boolReadXRef As Boolean = getXRefDwg(arrayXRef)
                     If arrayXRef.Length > 0 Then
                         For i As Integer = 0 To arrayXRef.GetUpperBound(1)
                             Dim nameDrawing As String = arrayXRef(0, i)
@@ -977,17 +1047,19 @@ Public Class TerritoryPlanProject
                         Dim dictionarySelectObject As Dictionary(Of String, Dictionary(Of String, String(,))) = New Dictionary(Of String, Dictionary(Of String, String(,)))
                         If statusXRef.Trim.Length > 0 Then
                             If File.Exists(putchDrawing) = True Then
-                                Dim boolSelect As Boolean = FuncReadObjectDestDraw(putchDrawing, dictionarySelectObject)
+                                dictionarySelectObject = getPropertySetEntityXRef(putchDrawing)
                             End If
                         Else
-                            Dim boolSelect As Boolean = FuncReadObjectCurrentDraw(dictionarySelectObject)
+                            dictionarySelectObject = getPropertySetEntity()
                         End If
                         If dictionarySelectObject.Count > 0 Then
                             For i As Integer = 0 To dictionarySelectObject.Count - 1
                                 Dim nameTable As String = dictionarySelectObject.ElementAt(i).Key
+                                Dim deskTable As String = FuncPropertySet.getDeskriptionPSTable(nameTable)
+                                If deskTable.Trim.Length = 0 Then deskTable = nameTable
                                 Dim dictionaryData As Dictionary(Of String, String(,)) = dictionarySelectObject.ElementAt(i).Value
                                 Dim Node0 As TreeViewItem = New TreeViewItem
-                                Node0.Header = nameTable
+                                Node0.Header = deskTable
                                 Dim arrayTag As String() = {nameTable, nameDrawing, putchDrawing, statusXRef}
                                 Node0.Tag = arrayTag
                                 Node0.FontSize = 12
@@ -1061,14 +1133,17 @@ Public Class TerritoryPlanProject
                             For i As Integer = 1 To arrayData.GetUpperBound(1)
                                 Dim nameField As String = arrayData(0, i)
                                 Dim valStr As String = arrayData(1, i)
+                                Dim deskField As String = arrayData(2, i)
                                 Dim Acustim As Customer = New Customer()
-                                Acustim.Имя_свойства = nameField
+                                'Acustim.name_Field = nameField
+                                Acustim.Имя_свойства = deskField
                                 Acustim.Значение = valStr
                                 custdata.Add(Acustim)
                             Next i
                         End If
                     End If
                     PropertyGridObject.HeadersVisibility = False
+                    PropertyGridObject.Columns(0).Visibility = False
                     Dim pI As TreeViewItem = ItemSelect.Parent
                     Dim arrayDataTag As String() = {pI.Header, handleID, nameDrawing, putchDrawing, statusXRef}
                     PropertyGridObject.Tag = arrayDataTag
@@ -1096,7 +1171,7 @@ Public Class TerritoryPlanProject
                         Dim idHandle As String = dictDataTag.ElementAt(0).Key
                         If typeXRef.Trim.Length > 0 Then
                             If File.Exists(putchDwg) = True Then
-                                Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = FuncReturnEntityDeskDrawByHandle(putchDwg, idHandle)
+                                Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = getEntityXRef(putchDwg, idHandle)
                                 Dim bound As Extents3d = acEnt.Bounds
                                 SubZoom.Zoom(bound.MinPoint, bound.MaxPoint, New Point3d(), 1)
                                 'XRefHighlighter.HighlightXRefEntity(arrayTagItemSelect(1), idHandle)
@@ -1274,7 +1349,7 @@ Public Class TerritoryPlanProject
                             If arrayData.Length > 0 Then
                                 Dim dictWriteData As Dictionary(Of String, String(,)) = New Dictionary(Of String, String(,))
                                 dictWriteData.Add(nameTablePS, arrayData)
-                                Dim boolRecData As Boolean = FuncWriteObjectDestDraw2(nameDrawing, handleId, dictWriteData)
+                                Dim boolRecData As Boolean = setPropertySetEntityXRef(nameDrawing, handleId, dictWriteData)
                                 If boolRecData = True Then
                                     ButtonWritePS.Background = New SolidColorBrush(Color.FromRgb(144, 238, 144))
                                 End If
@@ -1330,10 +1405,9 @@ Public Class TerritoryPlanProject
             Dim nameField As String = userCustomer.Имя_свойства
             If IsNothing(nameField) = False Then
                 If nameField.Trim.Length > 0 Then
-                    Dim putchXmlFile As String = putshXMLData & "FieldData.xml"
-                    If File.Exists(putchXmlFile) = True Then
+                    If File.Exists(PutchSemanticData) = True Then
                         Dim doc As XmlDocument = New XmlDocument()
-                        doc.Load(putchXmlFile)
+                        doc.Load(PutchSemanticData)
                         Dim nodes As XmlNodeList = doc.GetElementsByTagName(nameField)
                         If nodes.Count > 0 Then
                             For Each node As XmlNode In nodes
