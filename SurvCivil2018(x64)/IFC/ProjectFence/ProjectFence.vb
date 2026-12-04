@@ -5,6 +5,7 @@ Imports Autodesk.AutoCAD.Geometry
 Imports Autodesk.AutoCAD.Runtime
 Imports Autodesk.Civil.ApplicationServices
 Imports Autodesk.Civil.DatabaseServices
+Imports CadastralTools
 Imports NetTopologySuite.Geometries
 Imports NetTopologySuite.LinearReferencing
 Imports Entity = Autodesk.AutoCAD.DatabaseServices.Entity
@@ -101,8 +102,24 @@ Public Class ProjectFence
         Dim ed = doc.Editor
         Try
             Dim root = FuncFiles.getSupportFolderPath("Civil3DToolsUtility")
-            Dim profileFile = IO.Path.Combine(root, "FileResources\Sample\Блоки\Сетчатое ограждение.dwg")
-            Dim standardFile = IO.Path.Combine(root, "FileResources\Sample\Стандарт_ADSK.dwg")
+            Dim dictTemplates As Dictionary(Of String, String) = TemplateXML.readTemplatesXML(root)
+            Dim PutchFileTemplateDwg = ""
+            Dim PutchFileTemplateXml = ""
+            If dictTemplates.Count > 0 Then
+                PutchFileTemplateXml = dictTemplates.ElementAt(0).Value
+                PutchFileTemplateDwg = PutchFileTemplateXml.Replace(".xml", ".dwg")
+            Else
+                MsgBox("Папка с установленной программой Civil3DToolsUtility, не найдена. Добавьте ее во вспомогательные файлы поддержки.")
+                Exit Sub
+            End If
+            If IO.File.Exists(PutchFileTemplateDwg) = False Then
+                MsgBox("Шаблон dwg не найден.")
+                Exit Sub
+            End If
+            If IO.File.Exists(PutchFileTemplateXml) = False Then
+                MsgBox("Шаблон xml не найден.")
+                Exit Sub
+            End If
             Dim surfaceIds As New Dictionary(Of String, ObjectId)(StringComparer.OrdinalIgnoreCase)
             Using tr = db.TransactionManager.StartTransaction()
                 For Each id As ObjectId In CivilApplication.ActiveDocument.GetSurfaceIds()
@@ -111,16 +128,14 @@ Public Class ProjectFence
                 Next
             End Using
             If surfaceIds.Count = 0 Then Throw New InvalidOperationException("В чертеже нет поверхностей TIN.")
-            Dim profiles As New SortedSet(Of String)(StringComparer.OrdinalIgnoreCase)
-            AddFenceProfiles(db, profiles)
-            If IO.File.Exists(profileFile) Then
-                Using source As New Database(False, True)
-                    source.ReadDwgFile(profileFile, IO.FileShare.Read, True, "")
-                    AddFenceProfiles(source, profiles)
-                End Using
+            'смотрим профили ограждения
+            Dim arrayBlkProfilePanel As String() = {}
+            Dim boolReadBlkProfile As Boolean = CadastralTools.TemplateXML.FuncReadNameObjectToXML(PutchFileTemplateXml, "Благоустройство и озеленение территории", "Профиль сетки ограждения", CadastralTools.StructureElement.typeGeometryObject.block, arrayBlkProfilePanel)
+            If arrayBlkProfilePanel.Length = 0 Then
+                MsgBox("В чертеже и шаблоне нет блоков с профилем панели.")
+                Exit Sub
             End If
-            If profiles.Count = 0 Then Throw New InvalidOperationException("В чертеже и шаблоне нет блоков с профилем панели.")
-            Using settings As New CadastralTools.FormProjectFence(profiles.ToList(), surfaceIds.Keys.ToList(), surfaceIds.Keys.ToList())
+            Using settings As New CadastralTools.FormProjectFence(root, surfaceIds.Keys.ToList(), surfaceIds.Keys.ToList())
                 Application.ShowModalDialog(settings)
                 If Not settings.boolShow Then Return
                 Dim options As New PromptEntityOptions(vbLf & "Выберите полилинию ограждения: ")
@@ -128,7 +143,7 @@ Public Class ProjectFence
                 options.AddAllowedClass(GetType(Polyline), True)
                 Dim selected = ed.GetEntity(options)
                 If selected.Status <> PromptStatus.OK Then Return
-                BuildMeshFence(db, ed, selected.ObjectId, surfaceIds, settings, profileFile, standardFile)
+                BuildMeshFence(db, ed, selected.ObjectId, surfaceIds, settings)
             End Using
         Catch ex As System.Exception
             ed.WriteMessage(vbLf & "Ошибка построения ограждения: " & ex.Message)
@@ -136,20 +151,43 @@ Public Class ProjectFence
     End Sub
 
     Private Shared Sub BuildMeshFence(db As Database, ed As Editor, routeId As ObjectId, surfaceIds As Dictionary(Of String, ObjectId),
-                                      settings As CadastralTools.FormProjectFence, profileFile As String, standardFile As String)
+                                      settings As CadastralTools.FormProjectFence)
+        Dim templateXML As String = settings.putchTemplateXML
+        Dim templateDWG As String = settings.putshTemplateDWG
+        If IO.File.Exists(templateXML) = False Then
+            Exit Sub
+        End If
+        If IO.File.Exists(templateDWG) = False Then
+            Exit Sub
+        End If
+
         Using tr = db.TransactionManager.StartTransaction()
             Dim route = DirectCast(tr.GetObject(routeId, OpenMode.ForRead), Polyline)
             Dim posts = ReadFencePosts(tr, db, route, surfaceIds, settings)
             Dim table = DirectCast(tr.GetObject(db.BlockTableId, OpenMode.ForRead), BlockTable)
             Dim model = DirectCast(tr.GetObject(table(BlockTableRecord.ModelSpace), OpenMode.ForWrite), BlockTableRecord)
-            Dim profileId = FenceBlock(tr, db, settings.namePanel, profileFile)
-            Dim profile = LongestFenceProfile(tr, DirectCast(tr.GetObject(profileId, OpenMode.ForRead), BlockTableRecord))
-            If profile Is Nothing Then Throw New InvalidOperationException("В выбранном блоке нет открытой полилинии профиля.")
-            Dim height = profile.Length
+            'копируем блок панели
+            Dim deskProfileBlkName As String = settings.namePanel
+            Dim arrayPropertiesBlkPanel As String(,) = {}
+            Dim boolReadPropertiesBlkPanel As Boolean = CadastralTools.TemplateXML.FuncReadPropertiesObjectToXML(templateXML, "Благоустройство и озеленение территории", "Профиль сетки ограждения", CadastralTools.StructureElement.typeGeometryObject.block, deskProfileBlkName, arrayPropertiesBlkPanel)
+            Dim profileBlkId As ObjectId = Nothing
+            If arrayPropertiesBlkPanel.Length > 0 Then
+                Dim nameBlk As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesBlkPanel, "Name")
+                profileBlkId = FenceBlock(tr, db, nameBlk, templateDWG)
+            End If
+            Dim profileLine As Polyline = Nothing
+            If IsNothing(profileBlkId) = False Then
+                If profileBlkId.IsNull = False Then
+                    profileLine = LongestFenceProfile(tr, DirectCast(tr.GetObject(profileBlkId, OpenMode.ForRead), BlockTableRecord))
+                End If
+            End If
+            If profileLine Is Nothing Then Throw New InvalidOperationException("В выбранном блоке нет открытой полилинии профиля.")
+            Dim height = profileLine.Length
             Dim spanCount = If(route.Closed, posts.Count, posts.Count - 1)
-            If settings.widthPanel <= settings.diameterPr OrElse settings.diameterPr <= 0 OrElse settings.sizeBox <= 0 Then
+            If settings.diameterPr <= 0 OrElse settings.sizeBox <= 0 Then
                 Throw New InvalidOperationException("Проверьте ширину панели, диаметр прутка и шаг ячейки.")
             End If
+
             For i = 0 To posts.Count - 1
                 Dim terminal = Not route.Closed AndAlso (i = 0 OrElse i = posts.Count - 1)
                 Dim post = posts(i)
@@ -165,6 +203,7 @@ Public Class ProjectFence
                 post.Angle = Math.Atan2(direction.Y, direction.X)
             Next
             Dim tops(spanCount - 1), widths(spanCount - 1), starts(spanCount - 1) As Double
+
             For i = 0 To spanCount - 1
                 Dim a = posts(i), b = posts((i + 1) Mod posts.Count)
                 Dim distance = a.Axis.DistanceTo(b.Axis)
@@ -173,31 +212,59 @@ Public Class ProjectFence
                 Dim leftFace = DistanceToPostFace(settings, runAngle - a.Angle)
                 Dim rightFace = DistanceToPostFace(settings, runAngle - b.Angle)
                 Dim opening = distance - leftFace - rightFace
-                widths(i) = Math.Min(settings.widthPanel, opening - 2 * settings.panelEdgeClearance)
-                If widths(i) <= settings.diameterPr Then Throw New InvalidOperationException(
+                If opening <= settings.sizeBox * 2 Then Throw New InvalidOperationException(
                     "Недостаточно места для панели и двух отступов между стойками " & a.Number & " и " & b.Number & ".")
                 starts(i) = leftFace + (opening - widths(i)) / 2
-                tops(i) = Math.Max(a.Ground, b.Ground) + Math.Max(height, settings.heightPillar - settings.offsetUpPillar)
+
+                tops(i) = Math.Max(a.Ground, b.Ground) + Math.Max(height, height - settings.offsetUpPillar)
                 For Each post In {a, b}
                     post.Top = Math.Max(post.Top, tops(i) + settings.offsetUpPillar)
                     post.LowPanel = Math.Min(post.LowPanel, tops(i) - height)
                 Next
             Next
-            Const nameBlkZgl As String = "A-Заглушка (60x60мм)"
-            Const nameBlkMiddleHomut As String = "A-Хомут средний (60x60мм)"
-            Const nameBlkLastHomut As String = "A-Хомут крайний (60x60мм)"
-            Dim cap = FenceBlock(tr, db, nameBlkZgl, standardFile, profileFile)
-            Dim middle As ObjectId = ObjectId.Null, last As ObjectId = ObjectId.Null
-            If route.Closed OrElse posts.Count > 2 Then middle = FenceBlock(tr, db, nameBlkMiddleHomut, standardFile, profileFile)
-            If Not route.Closed Then last = FenceBlock(tr, db, nameBlkLastHomut, standardFile, profileFile)
+
+            Dim nameBlkZgl As String = settings.nameZg
+            Dim arrayPropertiesBlkZgl As String(,) = {}
+            Dim boolReadPropertiesBlkZgl As Boolean = CadastralTools.TemplateXML.FuncReadPropertiesObjectToXML(templateXML, "Благоустройство и озеленение территории", "Профиль сетки ограждения", CadastralTools.StructureElement.typeGeometryObject.block, nameBlkZgl, arrayPropertiesBlkZgl)
+            Dim styleZgl As CadastralBlockStyle = New CadastralBlockStyle()
+            styleZgl.DBDrawing = db
+            styleZgl.TemplateDWG = templateDWG
+            styleZgl.TemplateXML = templateXML
+            styleZgl.createBlockStyle(arrayPropertiesBlkZgl)
+            Dim namePSZgl As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesBlkZgl, "PS")
+            Dim idPSZGL As ObjectId = FuncPropertySet.FuncCreateTablePSByXML(templateXML, namePSZgl)
+
+            Dim nameBlkMiddleHomut As String = settings.nameMiddleHm
+            Dim arrayPropertiesBlkMiddleHm As String(,) = {}
+            Dim boolReadPropertiesBlkMiddleHm As Boolean = CadastralTools.TemplateXML.FuncReadPropertiesObjectToXML(templateXML, "Благоустройство и озеленение территории", "Профиль сетки ограждения", CadastralTools.StructureElement.typeGeometryObject.block, nameBlkMiddleHomut, arrayPropertiesBlkMiddleHm)
+            Dim styleMiddleHomut As CadastralBlockStyle = New CadastralBlockStyle()
+            styleMiddleHomut.DBDrawing = db
+            styleMiddleHomut.TemplateDWG = templateDWG
+            styleMiddleHomut.TemplateXML = templateXML
+            styleMiddleHomut.createBlockStyle(arrayPropertiesBlkMiddleHm)
+            Dim namePSMiddleHm As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesBlkMiddleHm, "PS")
+            Dim idPSMiddleHm As ObjectId = FuncPropertySet.FuncCreateTablePSByXML(templateXML, namePSMiddleHm)
+
+            Dim nameBlkLastHomut As String = settings.nameLastHm
+            Dim arrayPropertiesBlkLastHomut As String(,) = {}
+            Dim boolReadPropertiesBlkLastHomut As Boolean = CadastralTools.TemplateXML.FuncReadPropertiesObjectToXML(templateXML, "Благоустройство и озеленение территории", "Профиль сетки ограждения", CadastralTools.StructureElement.typeGeometryObject.block, nameBlkLastHomut, arrayPropertiesBlkLastHomut)
+            Dim styleLastHomut As CadastralBlockStyle = New CadastralBlockStyle()
+            styleLastHomut.DBDrawing = db
+            styleLastHomut.TemplateDWG = templateDWG
+            styleLastHomut.TemplateXML = templateXML
+            styleLastHomut.createBlockStyle(arrayPropertiesBlkLastHomut)
+            Dim namePSLastHm As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesBlkLastHomut, "PS")
+            Dim idPSLastHm As ObjectId = FuncPropertySet.FuncCreateTablePSByXML(templateXML, namePSLastHm)
+
             Dim layers = DirectCast(tr.GetObject(db.LayerTableId, OpenMode.ForRead), LayerTable)
+
             Dim postLayer = FenceLayer(tr, layers, "Сетчатое ограждение 3D-Стойки")
             Dim foundationLayer = FenceLayer(tr, layers, "Сетчатое ограждение 3D-Фундаменты")
             Dim bedLayer = FenceLayer(tr, layers, "Сетчатое ограждение 3D-Подготовка фундаментов")
             Dim panelLayer = FenceLayer(tr, layers, "Сетчатое ограждение 3D-Сетка")
-            Dim pillarPS = FencePropertyDefinition("FENCE_PILLAR", standardFile)
-            Dim foundationPS = FencePropertyDefinition("FENCE_PILLAR_FOUNDATION", standardFile)
-            Dim panelPS = FencePropertyDefinition("FENCE_PANEL", standardFile)
+            Dim pillarPS = FuncPropertySet.FuncCreateTablePSByXML(templateXML, "FENCE_PILLAR")
+            Dim foundationPS = FuncPropertySet.FuncCreateTablePSByXML(templateXML, "FENCE_PILLAR_FOUNDATION")
+            Dim panelPS = FuncPropertySet.FuncCreateTablePSByXML(templateXML, "FENCE_PANEL")
             For i = 0 To posts.Count - 1
                 Dim terminal = Not route.Closed AndAlso (i = 0 OrElse i = posts.Count - 1)
                 Dim post = posts(i)
@@ -206,7 +273,7 @@ Public Class ProjectFence
             Next
             Dim radius = settings.diameterPr / 2
             Dim rails As New List(Of Point3d)
-            Using wire = CreateFenceWire(profile, radius, rails)
+            Using wire = CreateFenceWire(profileLine, radius, rails)
                 For i = 0 To spanCount - 1
                     Dim a = posts(i), b = posts((i + 1) Mod posts.Count)
                     Dim width = widths(i)
@@ -425,14 +492,14 @@ Public Class ProjectFence
     Private Shared Sub SetFenceProperties(tr As Transaction, body As Solid3d, definition As ObjectId, values As Dictionary(Of String, Object))
         If definition.IsNull Then Return
         values("LOCALID") = Guid.NewGuid().ToString()
-        Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.AddPropertySet(body, definition)
-        Dim id = Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySet(body, definition)
-        Dim ps = DirectCast(tr.GetObject(id, OpenMode.ForWrite), Autodesk.Aec.PropertyData.DatabaseServices.PropertySet)
-        For Each field As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetData In ps.PropertySetData
+        Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.AddPropertySet(body, definition)
+        Dim id = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySet(body, definition)
+        Dim ps = DirectCast(tr.GetObject(id, OpenMode.ForWrite), Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
+        For Each field As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData In ps.PropertySetData
             Dim value As Object = Nothing
             If Not values.TryGetValue(ps.PropertyIdToName(field.Id), value) Then Continue For
             Select Case field.DataType
-                Case Autodesk.Aec.PropertyData.DataType.Integer
+                Case Autodesk.AEC.PropertyData.DataType.Integer
                     ps.SetAt(field.Id, Convert.ToInt32(value))
                 Case Autodesk.Aec.PropertyData.DataType.Real
                     ps.SetAt(field.Id, Convert.ToDouble(value))
