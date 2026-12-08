@@ -1828,8 +1828,13 @@ Public Class CadastralBlockStyle
         Finally
             ' Всегда закрываем внешнюю базу
             If sourceDb IsNot Nothing Then
-                sourceDb.CloseInput(False)
-                sourceDb.Dispose()
+                Try
+                    sourceDb.CloseInput(True)
+                Catch
+                    'Dispose ниже всё равно должен выполниться, даже если CloseInput завершился ошибкой.
+                Finally
+                    sourceDb.Dispose()
+                End Try
             End If
         End Try
         Return result

@@ -57,6 +57,7 @@ Public Class ProjectFence
             Dim ms As BlockTableRecord = TryCast(trans.GetObject(bt(BlockTableRecord.ModelSpace), OpenMode.ForWrite), BlockTableRecord)
             Dim solidId As ObjectId = ms.AppendEntity(solid)
             trans.AddNewlyCreatedDBObject(solid, True)
+            SetFenceXData(trans, solid, "3D-тело сетчатого ограждения (сдвиг)", "", New Dictionary(Of String, String))
             trans.Commit()
             result = solid
         End Using
@@ -94,7 +95,8 @@ Public Class ProjectFence
             trans.Commit()
         End Using
     End Sub
-
+    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+    'автоматическое построение сетчатого ограждения по полилинии
     <CommandMethod("CreateProjectMeshFence")>
     Public Sub CreateProjectMeshFence()
         Dim doc = Application.DocumentManager.MdiActiveDocument
@@ -124,7 +126,7 @@ Public Class ProjectFence
             ed.WriteMessage(vbLf & "Ошибка построения ограждения: " & ex.Message)
         End Try
     End Sub
-
+    'вставка стоек сетчатого ограждения вручную в выбранной точке
     <CommandMethod("CreateFencePostManual")>
     Public Sub CreateFencePostManual()
         Dim doc = Application.DocumentManager.MdiActiveDocument
@@ -158,7 +160,7 @@ Public Class ProjectFence
                     If settings.heightPost <= 0 Then Throw New InvalidOperationException("Высота стойки должна быть больше нуля.")
 
                     Dim templateDWG = IO.Path.ChangeExtension(settings.putchTemplateXML, ".dwg")
-                    Dim cap = ReadFenceFitting(tr, db, settings.putchTemplateXML, templateDWG, settings.nameZg)
+                    Dim cap = ReadFenceFitting(tr, db, settings.putchTemplateXML, templateDWG, settings.nameZg, StructureElement.typeGeometryObject.model)
                     Dim table = DirectCast(tr.GetObject(db.BlockTableId, OpenMode.ForRead), BlockTable)
                     Dim model = DirectCast(tr.GetObject(table(BlockTableRecord.ModelSpace), OpenMode.ForWrite), BlockTableRecord)
                     Dim layers = DirectCast(tr.GetObject(db.LayerTableId, OpenMode.ForRead), LayerTable)
@@ -178,7 +180,7 @@ Public Class ProjectFence
             ed.WriteMessage(vbLf & "Ошибка ручной вставки стойки: " & ex.Message)
         End Try
     End Sub
-
+    'вставка секции сетчатого ограждения вручную между двумя выбранными стойками
     <CommandMethod("CreateMeshFenceSection")>
     Public Sub CreateMeshFenceSection()
         Dim doc = Application.DocumentManager.MdiActiveDocument
@@ -232,7 +234,7 @@ Public Class ProjectFence
                     End If
 
                     Dim templateDWG = IO.Path.ChangeExtension(settings.putchTemplateXML, ".dwg")
-                    Dim profileData = ReadFenceBlockRow(settings.putchTemplateXML, settings.namePanel)
+                    Dim profileData = ReadFenceBlockRow(settings.putchTemplateXML, settings.namePanel, StructureElement.typeGeometryObject.block)
                     Dim profileName = CadastralTools.MathFunction.findValueToArray2d(profileData, "Name")
                     Dim profileId = FenceBlock(tr, db, profileName, templateDWG)
                     Dim profile = LongestFenceProfile(tr, DirectCast(tr.GetObject(profileId, OpenMode.ForRead), BlockTableRecord))
@@ -251,10 +253,13 @@ Public Class ProjectFence
                         Dim panel = BuildFencePanel(tr, model, wire, rails, a.Axis, b.Axis, startOffset, width,
                                                     bottom, settings.sizeBox, settings.diameterPr / 2)
                         panel.LayerId = panelLayer
-                        SetFenceProperties(tr, panel, panelPS, New Dictionary(Of String, Object) From {
+
+                        Dim dictProjectPanel As New Dictionary(Of String, String) From {
                             {"NumberPillar1", a.Number}, {"NumberPillar2", b.Number}, {"Height", height}, {"Width", width},
                             {"OffsetUpPillar", settings.offsetUpPillar}, {"Size", settings.sizeBox},
-                            {"Material", settings.materialPillar}, {"IDRNG", b.Rng}})
+                            {"Material", settings.materialPillar}, {"IDRNG", b.Rng}}
+                        SetFenceProperties(tr, panel, panelPS, dictProjectPanel)
+                        SetFenceXData(tr, panel, "Секция сетчатого ограждения", b.Rng, dictProjectPanel)
                     End Using
                     tr.Commit()
                     progress.StepProgress(1, 1)
@@ -263,6 +268,339 @@ Public Class ProjectFence
             End Using
         Catch ex As System.Exception
             ed.WriteMessage(vbLf & "Ошибка построения секции: " & ex.Message)
+        End Try
+    End Sub
+
+    'Вставка калитки между выбранными стойками с устройством двух новых стоек и фундаментов.
+    <CommandMethod("CreateMeshFenceGate")>
+    Public Sub CreateMeshFenceGate()
+        Dim doc = Application.DocumentManager.MdiActiveDocument
+        If doc Is Nothing Then Return
+        Dim db = doc.Database
+        Dim ed = doc.Editor
+        Try
+            Dim root = FuncFiles.getSupportFolderPath("Civil3DToolsUtility")
+            Dim surfaceIds = ReadFenceSurfaceIds(db)
+            If surfaceIds.Count = 0 Then Throw New InvalidOperationException("В чертеже нет поверхностей TIN.")
+
+            Using gateSettings As New CadastralTools.FormProjectGate(root, surfaceIds.Keys)
+                Application.ShowModalDialog(gateSettings)
+                If Not gateSettings.boolShow Then Return
+
+                Dim firstOptions As New PromptEntityOptions(vbLf & "Выберите первый блок стойки калитки: ")
+                firstOptions.SetRejectMessage(vbLf & "Требуется блок.")
+                firstOptions.AddAllowedClass(GetType(BlockReference), True)
+                Dim firstSelection = ed.GetEntity(firstOptions)
+                If firstSelection.Status <> PromptStatus.OK Then Return
+
+                Dim secondOptions As New PromptEntityOptions(vbLf & "Выберите второй блок стойки калитки: ")
+                secondOptions.SetRejectMessage(vbLf & "Требуется блок.")
+                secondOptions.AddAllowedClass(GetType(BlockReference), True)
+                Dim secondSelection = ed.GetEntity(secondOptions)
+                If secondSelection.Status <> PromptStatus.OK Then Return
+                If firstSelection.ObjectId = secondSelection.ObjectId Then Throw New InvalidOperationException("Нужно выбрать два разных блока.")
+                Dim arrayPropertiesGateFence As String(,) = {}
+                Dim boolReadPropertiesGate As Boolean = CadastralTools.TemplateXML.FuncReadPropertiesObjectToXML(gateSettings.putchTemplateXML, "Благоустройство и озеленение территории", "Сетчатое ограждение автомобильной дороги", StructureElement.typeGeometryObject.model, gateSettings.nameGate, arrayPropertiesGateFence)
+                If arrayPropertiesGateFence.Length > 0 Then
+                    Dim nameBlkGate As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesGateFence, "Name")
+                    Dim templateSettings As New CadastralTools.FormProjectFence(root, surfaceIds.Keys.ToList(), surfaceIds.Keys.ToList())
+                    Using templateSettings
+                        templateSettings.putchTemplateXML = gateSettings.putchTemplateXML
+                        templateSettings.putshTemplateDWG = gateSettings.putshTemplateDWG
+                        templateSettings.nameProjectSurface = gateSettings.nameSurface
+                        templateSettings.nameEgSurface = ""
+                        templateSettings.diametrFund = gateSettings.diametrFund
+                        templateSettings.widthFund = gateSettings.widthFund
+                        templateSettings.heightFund = gateSettings.heightFund
+                        templateSettings.heightPg = gateSettings.heightPg
+                        templateSettings.deltaUshPg = gateSettings.deltaUshPg
+                        templateSettings.materialFund = gateSettings.materialFund
+                        templateSettings.materialPg = gateSettings.materialPg
+                        templateSettings.depthPillar = gateSettings.depthPillar
+                        templateSettings.diameterPillar = gateSettings.diameterPillar
+                        templateSettings.widthPillar = gateSettings.widthPillar
+                        templateSettings.tichnessPillar = gateSettings.tichnessPillar
+                        templateSettings.materialPillar = gateSettings.materialPillar
+                        ValidateFenceTemplate(templateSettings)
+
+                        Using tr = db.TransactionManager.StartTransaction(),
+                              progress As New ProgressImportForm(1, "Сетчатое ограждение — калитка")
+                            progress.lbl.Text = "Расчёт отметок и построение опор калитки…"
+                            progress.Show()
+                            progress.Refresh()
+
+                            Dim firstRef = TryCast(tr.GetObject(firstSelection.ObjectId, OpenMode.ForRead), BlockReference)
+                            Dim secondRef = TryCast(tr.GetObject(secondSelection.ObjectId, OpenMode.ForRead), BlockReference)
+                            Dim a = ReadGateAnchor(tr, db, firstRef)
+                            Dim b = ReadGateAnchor(tr, db, secondRef)
+                            Dim distance = a.Axis.DistanceTo(b.Axis)
+                            If distance < 0.000001 Then Throw New InvalidOperationException("Точки вставки выбранных блоков совпадают.")
+                            Dim direction = a.Axis.GetVectorTo(b.Axis).GetNormal()
+                            Dim runAngle = Math.Atan2(direction.Y, direction.X)
+
+
+                            Dim gate = ReadFenceFitting(tr, db, gateSettings.putchTemplateXML, gateSettings.putshTemplateDWG,
+                                                        gateSettings.nameGate, StructureElement.typeGeometryObject.model)
+                            Dim gateDefinition = DirectCast(tr.GetObject(gate.BlockId, OpenMode.ForRead), BlockTableRecord)
+                            Dim extents = GetBlockDefinitionExtents(tr, gateDefinition)
+                            Dim unitScale = If(gateDefinition.Units = UnitsValue.Undefined, 1.0,
+                                               UnitsConverter.GetConversionFactor(gateDefinition.Units, UnitsValue.Meters))
+                            Const gateHeight As Double = 1.9 'Проектный габарит: 1900 мм; ширина 1000 мм задаётся без масштабирования блока.
+
+                            Dim midpoint As New Point3d((a.Axis.X + b.Axis.X) / 2.0, (a.Axis.Y + b.Axis.Y) / 2.0, 0)
+                            Dim groundAtCenter = FindFenceElevation(tr, surfaceIds, gateSettings.nameSurface, midpoint.X, midpoint.Y)
+                            Dim gateBottom = groundAtCenter + gateSettings.distanceFromGround
+                            Dim gateTop = gateBottom + gateHeight
+                            Const gateWidth As Double = 1.0
+                            Const maxGatePostClearance As Double = 0.01
+                            Dim createSupports = distance >= gateWidth
+                            'Ось стойки: полуширина створки + половина сечения стойки по пролёту + зазор до 10 мм.
+                            Dim postOffsetFromCenter = gateWidth / 2.0 + gateSettings.diameterPillar / 2.0 + maxGatePostClearance
+                            Dim gateNumber = a.Number & "-" & b.Number
+                            Dim parentId = If(String.Equals(a.Rng, b.Rng, StringComparison.OrdinalIgnoreCase), a.Rng, "")
+
+                            Dim table = DirectCast(tr.GetObject(db.BlockTableId, OpenMode.ForRead), BlockTable)
+                            Dim model = DirectCast(tr.GetObject(table(BlockTableRecord.ModelSpace), OpenMode.ForWrite), BlockTableRecord)
+                            Dim layers = DirectCast(tr.GetObject(db.LayerTableId, OpenMode.ForRead), LayerTable)
+                            Dim gateLayer = FenceLayer(tr, layers, "Сетчатое ограждение 3D-Калитки")
+                            If createSupports Then
+                                Dim postLayer = FenceLayer(tr, layers, "Сетчатое ограждение 3D-Стойки")
+                                Dim foundationLayer = FenceLayer(tr, layers, "Сетчатое ограждение 3D-Фундаменты")
+                                Dim bedLayer = FenceLayer(tr, layers, "Сетчатое ограждение 3D-Подготовка фундаментов")
+                                Dim pillarPS = FuncPropertySet.FuncCreateTablePSByXML(gateSettings.putchTemplateXML, "FENCE_PILLAR")
+                                Dim foundationPS = FuncPropertySet.FuncCreateTablePSByXML(gateSettings.putchTemplateXML, "FENCE_PILLAR_FOUNDATION")
+                                Dim leftAxis = midpoint - direction * postOffsetFromCenter
+                                Dim rightAxis = midpoint + direction * postOffsetFromCenter
+                                Dim leftPost As New FencePost With {
+                                    .Axis = leftAxis, .Ground = FindFenceElevation(tr, surfaceIds, gateSettings.nameSurface, leftAxis.X, leftAxis.Y),
+                                    .Top = gateTop, .Number = gateNumber & "-1", .Rng = parentId}
+                                Dim rightPost As New FencePost With {
+                                    .Axis = rightAxis, .Ground = FindFenceElevation(tr, surfaceIds, gateSettings.nameSurface, rightAxis.X, rightAxis.Y),
+                                    .Top = gateTop, .Number = gateNumber & "-2", .Rng = parentId}
+                                BuildFencePost(tr, model, leftPost, templateSettings, runAngle, postLayer, foundationLayer, bedLayer,
+                                               Nothing, Nothing, runAngle, pillarPS, foundationPS, gateSettings.foundationType)
+                                BuildFencePost(tr, model, rightPost, templateSettings, runAngle, postLayer, foundationLayer, bedLayer,
+                                               Nothing, Nothing, runAngle, pillarPS, foundationPS, gateSettings.foundationType)
+                            End If
+
+                            Dim gateOrigin As New Point3d(midpoint.X, midpoint.Y, gateBottom - extents.MinPoint.Z * unitScale)
+                            Dim gateData As New Dictionary(Of String, String) From {
+                                {"LABEL", "Калитка сетчатого ограждения"}, {"NUMBER", gateNumber},
+                                {"HEIGHT", gateWidth}, {"WIDTH", gateHeight}, {"Foundation", gateSettings.foundationType},
+                                {"IDGNG", parentId}, {"FirstBlock", a.Number}, {"SecondBlock", b.Number}}
+                            InsertFenceGate(tr, model, gate, gateOrigin, runAngle, gateLayer, unitScale, parentId, gateData)
+
+                            tr.Commit()
+                            progress.StepProgress(1, 1)
+                            ed.WriteMessage(vbLf & "Калитка размером 1,000 × 1,900 м вставлена по центру между блоками " & a.Number & " и " & b.Number &
+                                            If(createSupports, ". Построены две отдельные стойки и фундаменты.", ". Расстояние между блоками меньше 1,000 м; стойки и фундаменты не создавались."))
+                        End Using
+                    End Using
+                End If
+
+            End Using
+        Catch ex As System.Exception
+            ed.WriteMessage(vbLf & "Ошибка вставки калитки: " & ex.Message)
+        End Try
+    End Sub
+
+    'Изменяет высоту надземной части металлической стойки, сохраняя её нижнюю отметку и заглубление.
+    <CommandMethod("ChangeFencePostHeight")>
+    Public Sub ChangeFencePostHeight()
+        Dim doc = Application.DocumentManager.MdiActiveDocument
+        If doc Is Nothing Then Return
+        Dim db = doc.Database
+        Dim ed = doc.Editor
+        Try
+            Dim options As New PromptEntityOptions(vbLf & "Выберите 3D-тело металлической стойки ограждения: ")
+            options.SetRejectMessage(vbLf & "Требуется 3D-тело металлической стойки.")
+            options.AddAllowedClass(GetType(Solid3d), True)
+            Dim selected = ed.GetEntity(options)
+            If selected.Status <> PromptStatus.OK Then Return
+
+            Dim oldHeight As Double
+            Dim depthGround As Double
+            Using tr = db.TransactionManager.StartTransaction()
+                Dim post = TryCast(tr.GetObject(selected.ObjectId, OpenMode.ForRead), Solid3d)
+                If post Is Nothing Then Throw New InvalidOperationException("Выбранный объект не является 3D-телом стойки.")
+                Dim structureData As CadastralTools.StructureElement = Nothing
+                If Not FuncXRecords.getXRecords(post, structureData) OrElse structureData Is Nothing OrElse
+                    Not String.Equals(structureData.Description, "Стойка сетчатого ограждения", StringComparison.OrdinalIgnoreCase) Then
+                    Throw New InvalidOperationException("У выбранного 3D-тела нет XData металлической стойки ограждения.")
+                End If
+                oldHeight = ReadFencePostDimension(structureData, "Height")
+                depthGround = ReadFencePostDimension(structureData, "DepthGround")
+                If oldHeight <= 0 OrElse depthGround < 0 Then Throw New InvalidOperationException("В XData указаны некорректные Height или DepthGround.")
+                If post.GeometricExtents.MaxPoint.Z <= post.GeometricExtents.MinPoint.Z Then
+                    Throw New InvalidOperationException("У стойки некорректная вертикальная геометрия.")
+                End If
+            End Using
+
+            Dim valueOptions As New PromptDoubleOptions(vbLf & "Введите новую высоту стойки над землёй, м <" &
+                                                        oldHeight.ToString("0.###", Globalization.CultureInfo.CurrentCulture) & ">: ")
+            valueOptions.AllowNegative = False
+            valueOptions.AllowZero = False
+            valueOptions.AllowNone = True
+            valueOptions.UseDefaultValue = True
+            valueOptions.DefaultValue = oldHeight
+            Dim newHeightResult = ed.GetDouble(valueOptions)
+            If newHeightResult.Status <> PromptStatus.OK Then Return
+            Dim newHeight = newHeightResult.Value
+            If newHeight <= 0 Then Throw New InvalidOperationException("Новая высота стойки должна быть больше нуля.")
+            If Math.Abs(newHeight - oldHeight) < 0.000001 Then
+                ed.WriteMessage(vbLf & "Высота стойки не изменилась.")
+                Return
+            End If
+
+            Using tr = db.TransactionManager.StartTransaction()
+                Dim post = TryCast(tr.GetObject(selected.ObjectId, OpenMode.ForWrite), Solid3d)
+                If post Is Nothing Then Throw New InvalidOperationException("Не удалось открыть выбранную стойку для изменения.")
+                Dim structureData As CadastralTools.StructureElement = Nothing
+                If Not FuncXRecords.getXRecords(post, structureData) OrElse structureData Is Nothing OrElse
+                    Not String.Equals(structureData.Description, "Стойка сетчатого ограждения", StringComparison.OrdinalIgnoreCase) Then
+                    Throw New InvalidOperationException("XData стойки изменились или отсутствуют.")
+                End If
+                Dim currentHeight = ReadFencePostDimension(structureData, "Height")
+                Dim currentDepth = ReadFencePostDimension(structureData, "DepthGround")
+                If Math.Abs(currentHeight - oldHeight) > 0.000001 OrElse Math.Abs(currentDepth - depthGround) > 0.000001 Then
+                    Throw New InvalidOperationException("Параметры стойки изменились во время ввода новой высоты. Повторите команду.")
+                End If
+
+                Dim extents = post.GeometricExtents
+                Dim currentGeometryHeight = extents.MaxPoint.Z - extents.MinPoint.Z
+                Dim targetGeometryHeight = newHeight + depthGround
+                If currentGeometryHeight <= 0 OrElse targetGeometryHeight <= 0 Then
+                    Throw New InvalidOperationException("Не удалось рассчитать новую длину стойки.")
+                End If
+                Dim originalBaseZ = extents.MinPoint.Z
+                Dim heightDifference = targetGeometryHeight - currentGeometryHeight
+                If heightDifference > 0.000001 Then
+                    'Увеличиваем стойку копиями исходного тела с перекрытием, чтобы сохранить её сечение и ориентацию.
+                    Dim maximumSegmentOffset = currentGeometryHeight * 0.8
+                    If maximumSegmentOffset <= 0 Then Throw New InvalidOperationException("Некорректная длина исходной стойки.")
+                    Using sourcePost As Solid3d = DirectCast(post.Clone(), Solid3d)
+                        Dim segmentOffset As Double = 0
+                        While segmentOffset < heightDifference
+                            segmentOffset = Math.Min(segmentOffset + maximumSegmentOffset, heightDifference)
+                            Using extension As Solid3d = DirectCast(sourcePost.Clone(), Solid3d)
+                                extension.TransformBy(Matrix3d.Displacement(Vector3d.ZAxis * segmentOffset))
+                                post.BooleanOperation(BooleanOperationType.BoolUnite, extension)
+                            End Using
+                        End While
+                    End Using
+                ElseIf heightDifference < -0.000001 Then
+                    'Для укорачивания оставляем пересечение стойки с копией, смещённой вниз на снимаемую длину.
+                    Using cutter As Solid3d = DirectCast(post.Clone(), Solid3d)
+                        cutter.TransformBy(Matrix3d.Displacement(Vector3d.ZAxis * heightDifference))
+                        post.BooleanOperation(BooleanOperationType.BoolIntersect, cutter)
+                    End Using
+                End If
+                Dim rebuiltExtents = post.GeometricExtents
+                Dim rebuiltHeight = rebuiltExtents.MaxPoint.Z - rebuiltExtents.MinPoint.Z
+                If Math.Abs(rebuiltHeight - targetGeometryHeight) > 0.001 OrElse
+                    Math.Abs(rebuiltExtents.MinPoint.Z - originalBaseZ) > 0.001 Then
+                    Throw New InvalidOperationException("После перестроения не совпали высота или нижняя отметка стойки.")
+                End If
+
+                structureData.KeyParameter = CadastralTools.JsonValidator.SetJsonFieldValue(
+                    structureData.KeyParameter, "Height", newHeight)
+                If Not CadastralTools.JsonValidator.IsValidJson(structureData.KeyParameter) Then
+                    Throw New InvalidOperationException("Не удалось обновить Height в XData стойки.")
+                End If
+                UpdateFencePostHeightProperty(tr, post, newHeight)
+                Dim target As Entity = post
+                If Not FuncXRecords.setXRecords(target, structureData, tr) Then
+                    Throw New InvalidOperationException("Не удалось сохранить обновлённые XData стойки.")
+                End If
+                tr.Commit()
+            End Using
+
+            ed.WriteMessage(vbLf & "Высота стойки изменена с " & oldHeight.ToString("0.###") & " м на " &
+                            newHeight.ToString("0.###") & " м. Заглубление " & depthGround.ToString("0.###") & " м сохранено.")
+        Catch ex As System.Exception
+            ed.WriteMessage(vbLf & "Ошибка изменения высоты стойки: " & ex.Message)
+        End Try
+    End Sub
+
+    <CommandMethod("DeleteProjectMeshFence")>
+    Public Sub DeleteProjectMeshFence()
+        Dim doc = Application.DocumentManager.MdiActiveDocument
+        If doc Is Nothing Then Return
+        Dim db = doc.Database
+        Dim ed = doc.Editor
+        Try
+            Dim options As New PromptEntityOptions(vbLf & "Выберите полилинию-ограждение для удаления связанных элементов: ")
+            options.SetRejectMessage(vbLf & "Требуется полилиния.")
+            options.AddAllowedClass(GetType(Polyline), True)
+            Dim selected = ed.GetEntity(options)
+            If selected.Status <> PromptStatus.OK Then Return
+
+            Dim parentLocalId As String = Nothing
+            Dim relatedIds As New List(Of ObjectId)
+            Using tr = db.TransactionManager.StartTransaction()
+                Dim route = TryCast(tr.GetObject(selected.ObjectId, OpenMode.ForRead), Polyline)
+                If route Is Nothing Then Throw New InvalidOperationException("Не удалось прочитать выбранную полилинию.")
+                Dim owner = TryCast(tr.GetObject(route.OwnerId, OpenMode.ForRead), BlockTableRecord)
+                If owner Is Nothing OrElse (Not owner.IsLayout AndAlso
+                    Not owner.Name.Equals(BlockTableRecord.ModelSpace, StringComparison.OrdinalIgnoreCase)) Then
+                    Throw New InvalidOperationException("Выберите полилинию в пространстве модели или листа, а не внутри определения блока.")
+                End If
+
+                Dim routeData As CadastralTools.StructureElement = Nothing
+                If Not FuncXRecords.getXRecords(route, routeData) OrElse routeData Is Nothing Then
+                    Throw New InvalidOperationException("У выбранной полилинии нет StructureElement в XRecord PROJECT_STRUCTURES.")
+                End If
+                ' StructureElement.IdElement — локальный ID полилинии; связанные элементы хранят его в IdStructure.
+                parentLocalId = If(routeData.IdElement, "").Trim()
+                If String.IsNullOrWhiteSpace(parentLocalId) Then
+                    Throw New InvalidOperationException("У выбранной полилинии не задан локальный идентификатор StructureElement.IdElement.")
+                End If
+
+                Dim blockTable = DirectCast(tr.GetObject(db.BlockTableId, OpenMode.ForRead), BlockTable)
+                For Each recordId As ObjectId In blockTable
+                    Dim space = TryCast(tr.GetObject(recordId, OpenMode.ForRead), BlockTableRecord)
+                    If space Is Nothing OrElse (Not space.IsLayout AndAlso
+                        Not space.Name.Equals(BlockTableRecord.ModelSpace, StringComparison.OrdinalIgnoreCase)) Then Continue For
+
+                    For Each entityId As ObjectId In space
+                        If entityId = selected.ObjectId Then Continue For
+                        Dim entity = TryCast(tr.GetObject(entityId, OpenMode.ForRead), Entity)
+                        If entity Is Nothing OrElse entity.ExtensionDictionary.IsNull Then Continue For
+                        Dim elementData As CadastralTools.StructureElement = Nothing
+                        If FuncXRecords.getXRecords(entity, elementData) AndAlso elementData IsNot Nothing AndAlso
+                            String.Equals(If(elementData.IdStructure, "").Trim(), parentLocalId, StringComparison.OrdinalIgnoreCase) Then
+                            relatedIds.Add(entityId)
+                        End If
+                    Next
+                Next
+            End Using
+
+            If relatedIds.Count = 0 Then
+                ed.WriteMessage(vbLf & "Не найдено элементов с IdStructure, равным IdElement выбранной полилинии.")
+                Return
+            End If
+
+            Dim confirmation As New PromptKeywordOptions(vbLf & "Найдено элементов: " & relatedIds.Count & ". Удалить? [Да/Нет] <Нет>: ")
+            confirmation.Keywords.Add("Да")
+            confirmation.Keywords.Add("Нет")
+            confirmation.AllowNone = True
+            Dim answer = ed.GetKeywords(confirmation)
+            If answer.Status <> PromptStatus.OK OrElse Not answer.StringResult.Equals("Да", StringComparison.OrdinalIgnoreCase) Then Return
+
+            Dim deleted = 0
+            Using tr = db.TransactionManager.StartTransaction()
+                For Each entityId In relatedIds
+                    If entityId.IsNull OrElse entityId.IsErased Then Continue For
+                    Dim entity = TryCast(tr.GetObject(entityId, OpenMode.ForWrite), Entity)
+                    If entity Is Nothing OrElse entity.IsErased Then Continue For
+                    entity.Erase()
+                    deleted += 1
+                Next
+                tr.Commit()
+            End Using
+            ed.WriteMessage(vbLf & "Удалено элементов ограждения: " & deleted & ".")
+        Catch ex As System.Exception
+            ed.WriteMessage(vbLf & "Ошибка удаления элементов ограждения: " & ex.Message)
         End Try
     End Sub
 
@@ -313,8 +651,61 @@ Public Class ProjectFence
         Throw New InvalidOperationException("Не удалось определить отметку поверхности у выбранной стойки " & post.Number & ".")
     End Function
 
-    Private Shared Sub BuildMeshFence(db As Database, ed As Editor, routeId As ObjectId, surfaceIds As Dictionary(Of String, ObjectId),
-                                      settings As CadastralTools.FormProjectFence)
+    Private Shared Function ReadGateAnchor(tr As Transaction, db As Database, reference As BlockReference) As FencePost
+        If reference Is Nothing Then Throw New InvalidOperationException("Выбранный объект не является блоком.")
+        Dim space = DirectCast(tr.GetObject(reference.OwnerId, OpenMode.ForRead), BlockTableRecord)
+        If Not space.Name.Equals(BlockTableRecord.ModelSpace, StringComparison.OrdinalIgnoreCase) Then
+            Throw New InvalidOperationException("Выбирайте блоки в пространстве модели.")
+        End If
+        Dim anchor As New FencePost With {
+            .Axis = New Point3d(reference.Position.X, reference.Position.Y, 0),
+            .Number = AttributeCadastralBlock.readTextStringByAttribute(db, reference, "NUMBER"), .Rng = ""}
+        If String.IsNullOrWhiteSpace(anchor.Number) Then anchor.Number = reference.Handle.ToString()
+        Dim record As CadastralTools.StructureElement = Nothing
+        If FuncXRecords.getXRecords(reference, record) AndAlso record IsNot Nothing Then anchor.Rng = record.IdStructure
+        Return anchor
+    End Function
+
+    Private Shared Function ReadFencePostDimension(structureData As CadastralTools.StructureElement, fieldName As String) As Double
+        If structureData Is Nothing OrElse String.IsNullOrWhiteSpace(structureData.KeyParameter) Then
+            Throw New InvalidOperationException("В XData стойки отсутствует набор параметров.")
+        End If
+        Dim parameters = CadastralTools.JsonValidator.DeserializeJsonToDictionary(structureData.KeyParameter)
+        Dim rawValue As Object = Nothing
+        If parameters Is Nothing OrElse Not parameters.TryGetValue(fieldName, rawValue) OrElse rawValue Is Nothing Then
+            Throw New InvalidOperationException("В XData стойки отсутствует параметр «" & fieldName & "».")
+        End If
+        Dim value As Double
+        Dim invariantText = Convert.ToString(rawValue, Globalization.CultureInfo.InvariantCulture)
+        Dim localText = Convert.ToString(rawValue, Globalization.CultureInfo.CurrentCulture)
+        If Not Double.TryParse(invariantText, Globalization.NumberStyles.Float,
+                               Globalization.CultureInfo.InvariantCulture, value) AndAlso
+            Not Double.TryParse(localText, Globalization.NumberStyles.Float,
+                                Globalization.CultureInfo.CurrentCulture, value) Then
+            Throw New InvalidOperationException("Параметр «" & fieldName & "» в XData не является числом.")
+        End If
+        If Double.IsNaN(value) OrElse Double.IsInfinity(value) Then
+            Throw New InvalidOperationException("Параметр «" & fieldName & "» в XData не является конечным числом.")
+        End If
+        Return value
+    End Function
+
+    Private Shared Function FindFenceElevation(tr As Transaction, surfaces As Dictionary(Of String, ObjectId),
+                                                surfaceName As String, x As Double, y As Double) As Double
+        Dim surfaceId As ObjectId
+        If Not surfaces.TryGetValue(surfaceName, surfaceId) Then
+            Throw New InvalidOperationException("Не найдена выбранная поверхность «" & surfaceName & "».")
+        End If
+        Dim surface = TryCast(tr.GetObject(surfaceId, OpenMode.ForRead), TinSurface)
+        If surface Is Nothing Then Throw New InvalidOperationException("Выбранный объект не является поверхностью TIN.")
+        Try
+            Return surface.FindElevationAtXY(x, y)
+        Catch ex As Autodesk.Civil.PointNotOnEntityException
+            Throw New InvalidOperationException("Точка вставки калитки находится вне покрытия поверхности «" & surfaceName & "».")
+        End Try
+    End Function
+
+    Private Shared Sub BuildMeshFence(db As Database, ed As Editor, routeId As ObjectId, surfaceIds As Dictionary(Of String, ObjectId), settings As CadastralTools.FormProjectFence)
         Dim templateXML As String = settings.putchTemplateXML
         If Not IO.File.Exists(templateXML) Then Throw New InvalidOperationException("Не найден выбранный XML: " & templateXML)
         Dim templateDWG = IO.Path.ChangeExtension(templateXML, ".dwg")
@@ -335,7 +726,7 @@ Public Class ProjectFence
             progress.Refresh()
             Dim table = DirectCast(tr.GetObject(db.BlockTableId, OpenMode.ForRead), BlockTable)
             Dim model = DirectCast(tr.GetObject(table(BlockTableRecord.ModelSpace), OpenMode.ForWrite), BlockTableRecord)
-            Dim profileData = ReadFenceBlockRow(templateXML, settings.namePanel)
+            Dim profileData = ReadFenceBlockRow(templateXML, settings.namePanel, StructureElement.typeGeometryObject.block)
             Dim profileId = FenceBlock(tr, db, CadastralTools.MathFunction.findValueToArray2d(profileData, "Name"), templateDWG)
             Dim profileLine = LongestFenceProfile(tr, DirectCast(tr.GetObject(profileId, OpenMode.ForRead), BlockTableRecord))
             If profileLine Is Nothing Then Throw New InvalidOperationException("В выбранном блоке нет открытой полилинии профиля.")
@@ -380,11 +771,11 @@ Public Class ProjectFence
                     post.LowPanel = Math.Min(post.LowPanel, tops(i) - height)
                 Next
             Next
-
-            Dim cap = ReadFenceFitting(tr, db, templateXML, templateDWG, settings.nameZg)
+            'вычисление и построение стоек, заглушек и хомутов.
+            Dim cap = ReadFenceFitting(tr, db, templateXML, templateDWG, settings.nameZg, StructureElement.typeGeometryObject.model)
             Dim middle As FenceFitting = Nothing, last As FenceFitting = Nothing
-            If route.Closed OrElse posts.Count > 2 Then middle = ReadFenceFitting(tr, db, templateXML, templateDWG, settings.nameMiddleHm)
-            If Not route.Closed Then last = ReadFenceFitting(tr, db, templateXML, templateDWG, settings.nameLastHm)
+            If route.Closed OrElse posts.Count > 2 Then middle = ReadFenceFitting(tr, db, templateXML, templateDWG, settings.nameMiddleHm, StructureElement.typeGeometryObject.model)
+            If Not route.Closed Then last = ReadFenceFitting(tr, db, templateXML, templateDWG, settings.nameLastHm, StructureElement.typeGeometryObject.model)
 
             Dim layers = DirectCast(tr.GetObject(db.LayerTableId, OpenMode.ForRead), LayerTable)
 
@@ -416,9 +807,11 @@ Public Class ProjectFence
                     Dim width = widths(i)
                     Dim panel = BuildFencePanel(tr, model, wire, rails, a.Axis, b.Axis, starts(i), width, tops(i) - height, settings.sizeBox, radius)
                     panel.LayerId = panelLayer
-                    SetFenceProperties(tr, panel, panelPS, New Dictionary(Of String, Object) From {
+                    Dim panelData As New Dictionary(Of String, String) From {
                         {"NumberPillar1", a.Number}, {"NumberPillar2", b.Number}, {"Height", height}, {"Width", width},
-                        {"OffsetUpPillar", settings.offsetUpPillar}, {"Size", settings.sizeBox}, {"Material", settings.materialPillar}, {"IDRNG", b.Rng}})
+                        {"OffsetUpPillar", settings.offsetUpPillar}, {"Size", settings.sizeBox}, {"Material", settings.materialPillar}, {"IDRNG", b.Rng}}
+                    SetFenceProperties(tr, panel, panelPS, New Dictionary(Of String, String)(panelData))
+                    SetFenceXData(tr, panel, "Секция сетчатого ограждения", b.Rng, panelData)
                     completed += 1
                     progress.StepProgress(completed, totalSteps)
                 Next
@@ -432,15 +825,41 @@ Public Class ProjectFence
         End Using
     End Sub
 
-    Private Shared Function ReadFenceBlockRow(xml As String, description As String) As String(,)
+    Private Shared Function ReadFenceBlockRow(xml As String, description As String, typeGeometry As StructureElement.typeGeometryObject) As String(,)
         Dim row As String(,) = {}
         If String.IsNullOrWhiteSpace(description) OrElse Not CadastralTools.TemplateXML.FuncReadPropertiesObjectToXML(
-            xml, "Благоустройство и озеленение территории", "Профиль сетки ограждения",
-            CadastralTools.StructureElement.typeGeometryObject.block, description, row) OrElse
+            xml, "Благоустройство и озеленение территории", "Сетчатое ограждение автомобильной дороги",
+            typeGeometry, description, row) OrElse
             row.Length = 0 OrElse String.IsNullOrWhiteSpace(CadastralTools.MathFunction.findValueToArray2d(row, "Name")) Then
             Throw New InvalidOperationException("Не найдено определение блока «" & description & "» в " & xml)
         End If
         Return row
+    End Function
+
+    Private Shared Function GetBlockDefinitionExtents(tr As Transaction, definition As BlockTableRecord) As Extents3d
+        Dim hasExtents = False
+        Dim minX As Double = Double.MaxValue, minY As Double = Double.MaxValue, minZ As Double = Double.MaxValue
+        Dim maxX As Double = Double.MinValue, maxY As Double = Double.MinValue, maxZ As Double = Double.MinValue
+
+        For Each id As ObjectId In definition
+            Dim entity = TryCast(tr.GetObject(id, OpenMode.ForRead), Entity)
+            If entity Is Nothing Then Continue For
+            Try
+                Dim current = entity.GeometricExtents
+                minX = Math.Min(minX, current.MinPoint.X)
+                minY = Math.Min(minY, current.MinPoint.Y)
+                minZ = Math.Min(minZ, current.MinPoint.Z)
+                maxX = Math.Max(maxX, current.MaxPoint.X)
+                maxY = Math.Max(maxY, current.MaxPoint.Y)
+                maxZ = Math.Max(maxZ, current.MaxPoint.Z)
+                hasExtents = True
+            Catch ex As System.Exception
+                'Некоторые служебные сущности не имеют геометрических габаритов.
+            End Try
+        Next
+
+        If Not hasExtents Then Throw New InvalidOperationException("В определении блока калитки нет геометрии с доступными габаритами.")
+        Return New Extents3d(New Point3d(minX, minY, minZ), New Point3d(maxX, maxY, maxZ))
     End Function
 
     Private Class FenceFitting
@@ -448,8 +867,8 @@ Public Class ProjectFence
         Public LayerName, Description As String
     End Class
 
-    Private Shared Function ReadFenceFitting(tr As Transaction, db As Database, templateXML As String, templateDWG As String, description As String) As FenceFitting
-        Dim row = ReadFenceBlockRow(templateXML, description)
+    Private Shared Function ReadFenceFitting(tr As Transaction, db As Database, templateXML As String, templateDWG As String, description As String, typeGeometry As StructureElement.typeGeometryObject) As FenceFitting
+        Dim row = ReadFenceBlockRow(templateXML, description, typeGeometry)
         Dim name = CadastralTools.MathFunction.findValueToArray2d(row, "Name")
         Dim style As New CadastralBlockStyle With {.DBDrawing = db, .TemplateDWG = templateDWG, .TemplateXML = templateXML}
         If Not style.createBlockStyle(row) Then Throw New InvalidOperationException("Не удалось применить стиль блока «" & name & "».")
@@ -502,6 +921,8 @@ Public Class ProjectFence
             If Not IO.File.Exists(file) Then Continue For
             Using source As New Database(False, True)
                 source.ReadDwgFile(file, IO.FileShare.Read, True, "")
+                'Сразу завершаем чтение и освобождаем файловый дескриптор шаблона.
+                source.CloseInput(True)
                 Using st = source.TransactionManager.StartTransaction()
                     Dim blocks = DirectCast(st.GetObject(source.BlockTableId, OpenMode.ForRead), BlockTable)
                     If Not blocks.Has(name) Then Continue For
@@ -565,7 +986,8 @@ Public Class ProjectFence
 
     Private Shared Sub BuildFencePost(tr As Transaction, model As BlockTableRecord, p As FencePost, s As CadastralTools.FormProjectFence,
                                       angle As Double, layer As ObjectId, foundationLayer As ObjectId, bedLayer As ObjectId,
-                                      cap As FenceFitting, clamp As FenceFitting, clampAngle As Double, pillarPS As ObjectId, foundationPS As ObjectId)
+                                      cap As FenceFitting, clamp As FenceFitting, clampAngle As Double, pillarPS As ObjectId, foundationPS As ObjectId,
+                                      Optional foundationType As String = "")
         Dim baseZ = p.Ground - s.depthPillar
         Dim halfSize = If(s.widthPillar = 0, s.diameterPillar, Math.Min(s.diameterPillar, s.widthPillar)) / 2
         If p.Top <= baseZ OrElse s.heightFund <= s.heightPg OrElse s.diametrFund <= 0 OrElse s.heightPg < 0 OrElse s.tichnessPillar <= 0 OrElse
@@ -593,8 +1015,12 @@ Public Class ProjectFence
                 body.LayerId = If(isBed, bedLayer, foundationLayer)
                 model.AppendEntity(body)
                 tr.AddNewlyCreatedDBObject(body, True)
-                SetFenceProperties(tr, body, foundationPS, New Dictionary(Of String, Object) From {
-                    {"NumberPillar", p.Number}, {"Height", h}, {"Size", sizeText}, {"Material", If(isBed, s.materialPg, s.materialFund)}, {"IDRNG", p.Rng}})
+                Dim bodyData As New Dictionary(Of String, String) From {
+                    {"NumberPillar", p.Number}, {"Height", h}, {"Size", sizeText},
+                    {"Material", If(isBed, s.materialPg, s.materialFund)}, {"IDRNG", p.Rng}}
+                If Not String.IsNullOrWhiteSpace(foundationType) Then bodyData("Foundation") = foundationType
+                SetFenceProperties(tr, body, foundationPS, New Dictionary(Of String, String)(bodyData))
+                SetFenceXData(tr, body, If(isBed, "Подготовка под фундамент стойки ограждения", "Фундамент стойки ограждения"), p.Rng, bodyData)
             End Using
         Next
         Dim pipeHeight = p.Top - baseZ
@@ -616,24 +1042,28 @@ Public Class ProjectFence
             tr.AddNewlyCreatedDBObject(pipe, True)
             Dim size As String = CStr(s.diameterPillar)
             If s.widthPillar > 0 Then size &= "x" & s.widthPillar
-            SetFenceProperties(tr, pipe, pillarPS, New Dictionary(Of String, Object) From {
+            Dim pipeData As New Dictionary(Of String, String) From {
                 {"NumberPillar", p.Number}, {"Number", p.Number}, {"Height", p.Top - p.Ground}, {"DepthGround", s.depthPillar},
-                {"Size", size}, {"Thickness", s.tichnessPillar * 1000}, {"Material", s.materialPillar}, {"IDRNG", p.Rng}})
+                {"Size", size}, {"Thickness", s.tichnessPillar * 1000}, {"Material", s.materialPillar}, {"IDRNG", p.Rng}}
+            SetFenceProperties(tr, pipe, pillarPS, New Dictionary(Of String, String)(pipeData))
+            SetFenceXData(tr, pipe, "Стойка сетчатого ограждения", p.Rng, pipeData)
         End Using
-        If cap IsNot Nothing Then InsertFenceFitting(tr, model, cap, New Point3d(p.Axis.X, p.Axis.Y, p.Top), angle, layer, p.Rng)
+        If cap IsNot Nothing Then InsertFenceFitting(tr, model, cap, New Point3d(p.Axis.X, p.Axis.Y, p.Top), angle, layer,
+                                                     p.Rng, "Заглушка стойки ограждения")
         If clamp IsNot Nothing Then
             Dim bottom = Math.Max(p.Ground, p.LowPanel)
             Dim top = p.Top - s.offsetUpPillar
             If top <= bottom Then Throw New InvalidOperationException("Недостаточная высота стойки для размещения хомутов.")
             For k = 0 To 4
                 Dim z = bottom + (k + 0.5) * (top - bottom) / 5
-                InsertFenceFitting(tr, model, clamp, New Point3d(p.Axis.X, p.Axis.Y, z), clampAngle, layer, p.Rng)
+                InsertFenceFitting(tr, model, clamp, New Point3d(p.Axis.X, p.Axis.Y, z), clampAngle, layer,
+                                   p.Rng, "Хомут стойки ограждения")
             Next
         End If
     End Sub
 
     Private Shared Sub InsertFenceFitting(tr As Transaction, model As BlockTableRecord, spec As FenceFitting, at As Point3d, angle As Double,
-                                          layer As ObjectId, rng As String)
+                                          layer As ObjectId, rng As String, description As String)
         Dim definition = DirectCast(tr.GetObject(spec.BlockId, OpenMode.ForRead), BlockTableRecord)
         Using fitting As New BlockReference(at, spec.BlockId)
             fitting.SetDatabaseDefaults(model.Database)
@@ -645,8 +1075,61 @@ Public Class ProjectFence
             fitting.Rotation = angle
             model.AppendEntity(fitting)
             tr.AddNewlyCreatedDBObject(fitting, True)
-            SetFenceProperties(tr, fitting, spec.PropertySetId, New Dictionary(Of String, Object) From {{"LABEL", spec.Description}, {"IDRNG", rng}})
+            SetFenceProperties(tr, fitting, spec.PropertySetId, New Dictionary(Of String, String) From {{"LABEL", spec.Description}, {"IDRNG", rng}})
+            SetFenceXData(tr, fitting, description, rng, New Dictionary(Of String, String), StructureElement.typeGeometryObject.block)
         End Using
+    End Sub
+
+    Private Shared Sub InsertFenceGate(tr As Transaction, model As BlockTableRecord, spec As FenceFitting,
+                                       at As Point3d, angle As Double, layer As ObjectId, unitScale As Double,
+                                       rng As String, values As Dictionary(Of String, String))
+        Dim definition = DirectCast(tr.GetObject(spec.BlockId, OpenMode.ForRead), BlockTableRecord)
+        Using gate As New BlockReference(at, spec.BlockId)
+            gate.SetDatabaseDefaults(model.Database)
+            gate.ScaleFactors = New Scale3d(unitScale)
+            gate.Rotation = angle
+            gate.LayerId = layer
+            model.AppendEntity(gate)
+            tr.AddNewlyCreatedDBObject(gate, True)
+
+            For Each id As ObjectId In definition
+                Dim attributeDefinition = TryCast(tr.GetObject(id, OpenMode.ForRead), AttributeDefinition)
+                If attributeDefinition Is Nothing OrElse attributeDefinition.Constant Then Continue For
+                Dim attributeReference As New AttributeReference()
+                attributeReference.SetAttributeFromBlock(attributeDefinition, gate.BlockTransform)
+                If attributeReference.Tag.Equals("NUMBER", StringComparison.OrdinalIgnoreCase) AndAlso values.ContainsKey("NUMBER") Then
+                    attributeReference.TextString = values("NUMBER")
+                End If
+                gate.AttributeCollection.AppendAttribute(attributeReference)
+                tr.AddNewlyCreatedDBObject(attributeReference, True)
+            Next
+
+            SetFenceProperties(tr, gate, spec.PropertySetId, values)
+            SetFenceXData(tr, gate, "Калитка сетчатого ограждения", rng, values,
+                          StructureElement.typeGeometryObject.block)
+        End Using
+    End Sub
+
+    Private Shared Sub SetFenceXData(tr As Transaction, entity As Entity, description As String, idStructure As String,
+                                     properties As Dictionary(Of String, String),
+                                     Optional geometryType As StructureElement.typeGeometryObject = StructureElement.typeGeometryObject.model)
+        If tr Is Nothing OrElse entity Is Nothing Then Throw New ArgumentNullException("Не задана транзакция или создаваемый объект.")
+        Dim data As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+        If properties IsNot Nothing Then
+            For Each item In properties
+                data(item.Key) = item.Value
+            Next
+        End If
+        If Not data.ContainsKey("IDRNG") Then data("IDRNG") = If(idStructure, "")
+        Dim structureData = FenceProject.createFenceLineStructures(
+            description, "Сетчатое ограждение автомобильной дороги", geometryType,
+            If(idStructure, ""), data, entity.Handle.ToString())
+        If structureData Is Nothing Then Throw New InvalidOperationException("Не удалось сформировать StructureElement для «" & description & "».")
+        If String.IsNullOrWhiteSpace(structureData.KeyParameter) Then structureData.KeyParameter = "{}"
+        Dim target As Entity = entity
+        If Not FuncXRecords.setXRecords(target, structureData, tr) Then
+            Throw New InvalidOperationException("Не удалось записать XData объекта «" & description & "» (" & entity.Handle.ToString() & ").")
+        End If
     End Sub
 
     Private Shared Function FenceLayer(tr As Transaction, layers As LayerTable, name As String) As ObjectId
@@ -669,7 +1152,7 @@ Public Class ProjectFence
         Return id
     End Function
 
-    Private Shared Sub SetFenceProperties(tr As Transaction, body As Entity, definition As ObjectId, values As Dictionary(Of String, Object))
+    Private Shared Sub SetFenceProperties(tr As Transaction, body As Entity, definition As ObjectId, values As Dictionary(Of String, String))
         If definition.IsNull Then Return
         values("LOCALID") = Guid.NewGuid().ToString()
         Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.AddPropertySet(body, definition)
@@ -687,6 +1170,33 @@ Public Class ProjectFence
                     ps.SetAt(field.Id, Convert.ToString(value))
             End Select
         Next
+    End Sub
+
+    Private Shared Sub UpdateFencePostHeightProperty(tr As Transaction, post As Solid3d, newHeight As Double)
+        Dim propertySetIds = Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(post)
+        For Each propertySetId As ObjectId In propertySetIds
+            Dim propertySet = TryCast(tr.GetObject(propertySetId, OpenMode.ForWrite, False, False),
+                                      Autodesk.Aec.PropertyData.DatabaseServices.PropertySet)
+            If propertySet Is Nothing OrElse
+                Not propertySet.PropertySetDefinitionName.Equals("FENCE_PILLAR", StringComparison.OrdinalIgnoreCase) Then Continue For
+
+            For Each propertyData As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetData In propertySet.PropertySetData
+                If Not propertySet.PropertyIdToName(propertyData.Id).Equals("Height", StringComparison.OrdinalIgnoreCase) Then Continue For
+                Select Case propertyData.DataType
+                    Case Autodesk.Aec.PropertyData.DataType.Real
+                        propertyData.SetData(newHeight)
+                    Case Autodesk.Aec.PropertyData.DataType.Integer
+                        propertyData.SetData(CInt(Math.Round(newHeight)))
+                    Case Autodesk.Aec.PropertyData.DataType.Text
+                        propertyData.SetData(newHeight.ToString("0.###", Globalization.CultureInfo.InvariantCulture))
+                    Case Else
+                        Throw New InvalidOperationException("Поле Height в PropertySet FENCE_PILLAR имеет неподдерживаемый тип данных.")
+                End Select
+                Return
+            Next
+            Throw New InvalidOperationException("В PropertySet FENCE_PILLAR нет поля Height.")
+        Next
+        Throw New InvalidOperationException("У выбранной стойки не найден PropertySet FENCE_PILLAR.")
     End Sub
 
     ' Локальные оси панели: X вдоль пролёта, Y поперёк, Z вверх.
@@ -919,11 +1429,13 @@ Public Class ProjectFence
             Dim btr As BlockTableRecord = tr.GetObject(db.CurrentSpaceId, OpenMode.ForWrite)
             btr.AppendEntity(clamp)
             tr.AddNewlyCreatedDBObject(clamp, True)
+            SetFenceXData(tr, clamp, "Хомут стойки ограждения", "", New Dictionary(Of String, String))
             listId.Add(clamp.ObjectId)
             For Each boltSolid As Solid3d In listBoltSolid
                 boltSolid.TransformBy(xform)
                 btr.AppendEntity(boltSolid)
                 tr.AddNewlyCreatedDBObject(boltSolid, True)
+                SetFenceXData(tr, boltSolid, "Болт крепления хомута стойки ограждения", "", New Dictionary(Of String, String))
                 listId.Add(boltSolid.ObjectId)
             Next
 
