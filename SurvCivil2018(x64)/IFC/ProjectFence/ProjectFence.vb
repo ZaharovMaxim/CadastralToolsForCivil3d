@@ -19,7 +19,7 @@ Public Class ProjectFence
     ''' <param name="profileId">ObjectId профиля (замкнутая кривая: Circle, Polyline, Region)</param>
     ''' <param name="trajectoryId">ObjectId траектории (Polyline, Line, Arc, Spline)</param>
     ''' <param name="db">База данных чертежа</param>
-    ''' <returns>ObjectId созданного тела или ObjectId.Null при ошибке</returns>
+    ''' <returns>Созданный объект Solid3d или Nothing, если профиль, траектория или операция сдвига некорректны.</returns>
     Public Shared Function CreateSweptSolid(profileId As ObjectId, trajectoryId As ObjectId, db As Database) As Solid3d
         ' Проверка входных данных
         Dim result As Solid3d = Nothing
@@ -64,6 +64,7 @@ Public Class ProjectFence
         Return result
     End Function
     'процедура трансформирует полилинию из вида сверху в вид СПЕРЕДИ
+    ''' <summary>Переносит вершину полилинии к началу координат и поворачивает её из плана в вертикальную плоскость XZ; изменения сохраняются транзакцией чертежа.</summary>
     Public Shared Sub TransformPolylineToFrontView(polylineId As ObjectId, db As Database)
         Using trans As Transaction = db.TransactionManager.StartTransaction()
             Dim polyline As Polyline = TryCast(trans.GetObject(polylineId, OpenMode.ForWrite), Polyline)
@@ -78,6 +79,7 @@ Public Class ProjectFence
         End Using
     End Sub
     'перемещение солида в нужную точку и его поворот в плоскости XY
+    ''' <summary>Перемещает 3D-тело заданной базовой точкой в целевую точку, затем поворачивает вокруг вертикальной оси; результат изменяет выбранный объект чертежа.</summary>
     Public Shared Sub MoveAndRotateSolidByBasePoint(solidId As ObjectId, basePoint As Point3d, targetPoint As Point3d, angleDegrees As Double, db As Database)
 
         Using trans As Transaction = db.TransactionManager.StartTransaction()
@@ -97,6 +99,7 @@ Public Class ProjectFence
     End Sub
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'автоматическое построение сетчатого ограждения по полилинии
+    ''' <summary>Команда построения сетчатого ограждения по выбранной полилинии: показывает параметры, рассчитывает отметки и размеры пролётов, создаёт стойки, фундаменты, подготовку, панели, заглушки и крепёж, записывая PropertySet и XRecord.</summary>
     <CommandMethod("CreateProjectMeshFence")>
     Public Sub CreateProjectMeshFence()
         Dim doc = Application.DocumentManager.MdiActiveDocument
@@ -112,14 +115,14 @@ Public Class ProjectFence
                 Next
             End Using
             If surfaceIds.Count = 0 Then Throw New InvalidOperationException("В чертеже нет поверхностей TIN.")
+            Dim options As New PromptEntityOptions(vbLf & "Выберите полилинию ограждения: ")
+            options.SetRejectMessage(vbLf & "Требуется полилиния.")
+            options.AddAllowedClass(GetType(Polyline), True)
+            Dim selected = ed.GetEntity(options)
+            If selected.Status <> PromptStatus.OK Then Return
             Using settings As New CadastralTools.FormProjectFence(root, surfaceIds.Keys.ToList(), surfaceIds.Keys.ToList())
                 Application.ShowModalDialog(settings)
                 If Not settings.boolShow Then Return
-                Dim options As New PromptEntityOptions(vbLf & "Выберите полилинию ограждения: ")
-                options.SetRejectMessage(vbLf & "Требуется полилиния.")
-                options.AddAllowedClass(GetType(Polyline), True)
-                Dim selected = ed.GetEntity(options)
-                If selected.Status <> PromptStatus.OK Then Return
                 BuildMeshFence(db, ed, selected.ObjectId, surfaceIds, settings)
             End Using
         Catch ex As System.Exception
@@ -127,6 +130,7 @@ Public Class ProjectFence
         End Try
     End Sub
     'вставка стоек сетчатого ограждения вручную в выбранной точке
+    ''' <summary>Команда установки одиночной стойки ограждения по выбранному блоку: получает отметку поверхности, использует параметры фундамента и стойки из формы и создаёт связанные 3D-тела и фурнитуру.</summary>
     <CommandMethod("CreateFencePostManual")>
     Public Sub CreateFencePostManual()
         Dim doc = Application.DocumentManager.MdiActiveDocument
@@ -181,6 +185,7 @@ Public Class ProjectFence
         End Try
     End Sub
     'вставка секции сетчатого ограждения вручную между двумя выбранными стойками
+    ''' <summary>Команда создания секции сетчатого ограждения между двумя выбранными стойками: рассчитывает направление и ширину пролёта, строит панель и присваивает ей данные семантики.</summary>
     <CommandMethod("CreateMeshFenceSection")>
     Public Sub CreateMeshFenceSection()
         Dim doc = Application.DocumentManager.MdiActiveDocument
@@ -270,8 +275,8 @@ Public Class ProjectFence
             ed.WriteMessage(vbLf & "Ошибка построения секции: " & ex.Message)
         End Try
     End Sub
-
     'Вставка калитки между выбранными стойками с устройством двух новых стоек и фундаментов.
+    ''' <summary>Команда вставки калитки по двум выбранным опорным блокам: определяет центр, отметку выбранной поверхности, ориентацию створки и при достаточном месте размещает стойки с фундаментами.</summary>
     <CommandMethod("CreateMeshFenceGate")>
     Public Sub CreateMeshFenceGate()
         Dim doc = Application.DocumentManager.MdiActiveDocument
@@ -403,8 +408,8 @@ Public Class ProjectFence
             ed.WriteMessage(vbLf & "Ошибка вставки калитки: " & ex.Message)
         End Try
     End Sub
-
     'Изменяет высоту надземной части металлической стойки, сохраняя её нижнюю отметку и заглубление.
+    ''' <summary>Команда изменения высоты существующей металлической стойки: считывает её параметры, перестраивает 3D-геометрию и обновляет высоту в XRecord и PropertySet.</summary>
     <CommandMethod("ChangeFencePostHeight")>
     Public Sub ChangeFencePostHeight()
         Dim doc = Application.DocumentManager.MdiActiveDocument
@@ -521,7 +526,7 @@ Public Class ProjectFence
             ed.WriteMessage(vbLf & "Ошибка изменения высоты стойки: " & ex.Message)
         End Try
     End Sub
-
+    ''' <summary>Команда удаления элементов ограждения, связанных с выбранной полилинией: читает её локальный идентификатор и удаляет объекты, у которых IDStructures указывает на этот идентификатор.</summary>
     <CommandMethod("DeleteProjectMeshFence")>
     Public Sub DeleteProjectMeshFence()
         Dim doc = Application.DocumentManager.MdiActiveDocument
@@ -603,7 +608,7 @@ Public Class ProjectFence
             ed.WriteMessage(vbLf & "Ошибка удаления элементов ограждения: " & ex.Message)
         End Try
     End Sub
-
+    ''' <summary>Собирает имена и ObjectId поверхностей TIN в чертеже; возвращает словарь для выбора поверхностей и последующего вычисления отметок.</summary>
     Private Shared Function ReadFenceSurfaceIds(db As Database) As Dictionary(Of String, ObjectId)
         Dim result As New Dictionary(Of String, ObjectId)(StringComparer.OrdinalIgnoreCase)
         Using tr = db.TransactionManager.StartTransaction()
@@ -614,13 +619,13 @@ Public Class ProjectFence
         End Using
         Return result
     End Function
-
+    ''' <summary>Проверяет обязательные XML- и DWG-файлы выбранного шаблона и сообщает об отсутствующем или несогласованном шаблоне исключением.</summary>
     Private Shared Sub ValidateFenceTemplate(settings As CadastralTools.FormProjectFence)
         If Not IO.File.Exists(settings.putchTemplateXML) Then Throw New IO.FileNotFoundException("Не найден выбранный XML-шаблон.", settings.putchTemplateXML)
         Dim templateDWG = IO.Path.ChangeExtension(settings.putchTemplateXML, ".dwg")
         If Not IO.File.Exists(templateDWG) Then Throw New IO.FileNotFoundException("Для XML-шаблона не найден одноимённый DWG.", templateDWG)
     End Sub
-
+    ''' <summary>Читает параметры выбранной стойки и её PropertySet/XRecord, формирует внутреннее описание стойки для дальнейшего изменения или размещения фундамента.</summary>
     Private Shared Function ReadSelectedFencePost(tr As Transaction, db As Database, reference As BlockReference,
                                                    surfaceIds As Dictionary(Of String, ObjectId),
                                                    settings As CadastralTools.FormProjectFence) As FencePost
@@ -650,7 +655,7 @@ Public Class ProjectFence
         Next
         Throw New InvalidOperationException("Не удалось определить отметку поверхности у выбранной стойки " & post.Number & ".")
     End Function
-
+    ''' <summary>Считывает выбранный блок стойки как опорную точку калитки, извлекает номер и связь IDRNG из его семантической записи.</summary>
     Private Shared Function ReadGateAnchor(tr As Transaction, db As Database, reference As BlockReference) As FencePost
         If reference Is Nothing Then Throw New InvalidOperationException("Выбранный объект не является блоком.")
         Dim space = DirectCast(tr.GetObject(reference.OwnerId, OpenMode.ForRead), BlockTableRecord)
@@ -665,7 +670,7 @@ Public Class ProjectFence
         If FuncXRecords.getXRecords(reference, record) AndAlso record IsNot Nothing Then anchor.Rng = record.IdStructure
         Return anchor
     End Function
-
+    ''' <summary>Извлекает указанное числовое значение из JSON-параметров StructureElement стойки; проверяет наличие, числовой формат и конечность числа.</summary>
     Private Shared Function ReadFencePostDimension(structureData As CadastralTools.StructureElement, fieldName As String) As Double
         If structureData Is Nothing OrElse String.IsNullOrWhiteSpace(structureData.KeyParameter) Then
             Throw New InvalidOperationException("В XData стойки отсутствует набор параметров.")
@@ -689,7 +694,7 @@ Public Class ProjectFence
         End If
         Return value
     End Function
-
+    ''' <summary>Находит поверхность TIN по имени и вычисляет её отметку в XY-точке; преобразует выход точки за границы поверхности в понятную ошибку.</summary>
     Private Shared Function FindFenceElevation(tr As Transaction, surfaces As Dictionary(Of String, ObjectId),
                                                 surfaceName As String, x As Double, y As Double) As Double
         Dim surfaceId As ObjectId
@@ -704,20 +709,33 @@ Public Class ProjectFence
             Throw New InvalidOperationException("Точка вставки калитки находится вне покрытия поверхности «" & surfaceName & "».")
         End Try
     End Function
-
+    ''' <summary>Выполняет основную транзакцию построения ограждения: обновляет FENCE_PANEL выбранной полилинии, читает стойки и поверхность, рассчитывает пролёты, строит 3D-тела и записывает их PropertySet/XRecord.</summary>
     Private Shared Sub BuildMeshFence(db As Database, ed As Editor, routeId As ObjectId, surfaceIds As Dictionary(Of String, ObjectId), settings As CadastralTools.FormProjectFence)
         Dim templateXML As String = settings.putchTemplateXML
         If Not IO.File.Exists(templateXML) Then Throw New InvalidOperationException("Не найден выбранный XML: " & templateXML)
         Dim templateDWG = IO.Path.ChangeExtension(templateXML, ".dwg")
         If Not IO.File.Exists(templateDWG) Then Throw New IO.FileNotFoundException("Для шаблона «" & templateXML & "» требуется файл «" & templateDWG & "».", templateDWG)
-
         Using tr = db.TransactionManager.StartTransaction(),
               progress As New ProgressImportForm(1, "Сетчатое ограждение — подготовка")
             progress.lbl.Text = "Поиск стоек на выбранной полилинии…"
             progress.Show()
             progress.Refresh()
-            Dim route = DirectCast(tr.GetObject(routeId, OpenMode.ForRead), Polyline)
+            Dim route = DirectCast(tr.GetObject(routeId, OpenMode.ForWrite), Polyline)
+            Dim routeLocalId = ReadFenceProperty(tr, route, "FENCE_PANEL", "LOCALID")
+            If String.IsNullOrWhiteSpace(routeLocalId) Then Throw New InvalidOperationException("У выбранной полилинии не задан LOCALID в PropertySet FENCE_PANEL.")
+            Dim panelSettings As New Dictionary(Of String, String) From {
+                {"TypePanel", settings.namePanel}, {"DiameterRod", (settings.diameterPr * 1000).ToString("0.###", Globalization.CultureInfo.InvariantCulture)},
+                {"HorizontalSizeRow", (settings.sizeBox * 1000).ToString("0.###", Globalization.CultureInfo.InvariantCulture)},
+                {"HeightUpGround", settings.offsetUpPillar.ToString("0.###", Globalization.CultureInfo.InvariantCulture)},
+                {"OffsetCenterPillar", settings.panelEdgeClearance.ToString("0.###", Globalization.CultureInfo.InvariantCulture)},
+                {"Fastening", "Крайний: " & settings.nameLastHm & ", средний: " & settings.nameMiddleHm},
+                {"FirstUpGrountFastening", settings.firstUpGroundFastening.ToString("0.###", Globalization.CultureInfo.InvariantCulture)},
+                {"DistanceFastening", settings.distanceFastening.ToString("0.###", Globalization.CultureInfo.InvariantCulture)}}
+            WriteFenceProperties(tr, route, "FENCE_PANEL", panelSettings)
             Dim posts = ReadFencePosts(tr, db, route, surfaceIds, settings)
+            For Each post In posts
+                post.Rng = routeLocalId
+            Next
             Dim spanCount = If(route.Closed, posts.Count, posts.Count - 1)
             ' Подготовка, каждая стойка, каждый пролёт и фиксация транзакции.
             Dim totalSteps = 1 + posts.Count + spanCount + 1
@@ -749,7 +767,7 @@ Public Class ProjectFence
                 End If
                 post.Angle = Math.Atan2(direction.Y, direction.X)
             Next
-            Dim tops(spanCount - 1), widths(spanCount - 1), starts(spanCount - 1) As Double
+            Dim tops(spanCount - 1), widths(spanCount - 1), starts(spanCount - 1), lateralOffsets(spanCount - 1) As Double
 
             For i = 0 To spanCount - 1
                 Dim a = posts(i), b = posts((i + 1) Mod posts.Count)
@@ -758,16 +776,19 @@ Public Class ProjectFence
                 Dim runAngle = Math.Atan2(b.Axis.Y - a.Axis.Y, b.Axis.X - a.Axis.X)
                 Dim leftFace = DistanceToPostFace(settings, runAngle - a.Angle)
                 Dim rightFace = DistanceToPostFace(settings, runAngle - b.Angle)
-                Dim opening = distance - leftFace - rightFace
                 Const standardWidth As Double = 2.4
-                widths(i) = Math.Min(standardWidth, opening - 2 * settings.panelEdgeClearance)
+                Dim centerOffset = settings.panelEdgeClearance
+                Dim opening = distance - 2 * centerOffset
+                widths(i) = Math.Min(standardWidth, opening)
                 If widths(i) <= settings.diameterPr Then Throw New InvalidOperationException(
-                    "Недостаточно места для панели и двух отступов между стойками " & a.Number & " и " & b.Number & ".")
-                starts(i) = leftFace + (opening - widths(i)) / 2
+                    "Недостаточно места для панели между стойками " & a.Number & " и " & b.Number & ".")
+                starts(i) = centerOffset + (opening - widths(i)) / 2
+                Dim postThickness = If(settings.widthPillar > 0, settings.widthPillar, settings.diameterPillar)
+                If opening < postThickness / 2 Then lateralOffsets(i) = postThickness / 2
 
-                tops(i) = Math.Max(a.Ground, b.Ground) + height
+                tops(i) = Math.Min(a.Ground, b.Ground) + settings.offsetUpPillar + height
                 For Each post In {a, b}
-                    post.Top = Math.Max(post.Top, tops(i) + settings.offsetUpPillar)
+                    post.Top = Math.Round(Math.Max(post.Top, tops(i) + settings.offsetUpPillar), 3, MidpointRounding.AwayFromZero)
                     post.LowPanel = Math.Min(post.LowPanel, tops(i) - height)
                 Next
             Next
@@ -783,17 +804,22 @@ Public Class ProjectFence
             Dim foundationLayer = FenceLayer(tr, layers, "Сетчатое ограждение 3D-Фундаменты")
             Dim bedLayer = FenceLayer(tr, layers, "Сетчатое ограждение 3D-Подготовка фундаментов")
             Dim panelLayer = FenceLayer(tr, layers, "Сетчатое ограждение 3D-Сетка")
-            Dim pillarPS = FuncPropertySet.FuncCreateTablePSByXML(templateXML, "FENCE_PILLAR")
-            Dim foundationPS = FuncPropertySet.FuncCreateTablePSByXML(templateXML, "FENCE_PILLAR_FOUNDATION")
+            Dim pillarPS = FuncPropertySet.FuncCreateTablePSByXML(templateXML, "PROJECT_PILLAR")
             Dim panelPS = FuncPropertySet.FuncCreateTablePSByXML(templateXML, "FENCE_PANEL")
+            Dim objectPS = FuncPropertySet.FuncCreateTablePSByXML(templateXML, "OBJECT")
             Dim completed = 1
             progress.Text = "Сетчатое ограждение — стойки и крепления"
             progress.StepProgress(completed, totalSteps)
             For i = 0 To posts.Count - 1
                 Dim terminal = Not route.Closed AndAlso (i = 0 OrElse i = posts.Count - 1)
                 Dim post = posts(i)
+                Dim postReference = DirectCast(tr.GetObject(post.BlockId, OpenMode.ForWrite), BlockReference)
+                If Math.Abs(postReference.Position.Z - post.Ground) > 0.000001 Then
+                    postReference.TransformBy(Matrix3d.Displacement(New Vector3d(0, 0, post.Ground - postReference.Position.Z)))
+                End If
+                WriteFenceProperties(tr, postReference, "PROJECT_PILLAR", New Dictionary(Of String, String) From {{"HeightUpGroundPillar", (post.Top - post.Ground).ToString("0.###", Globalization.CultureInfo.InvariantCulture)}})
                 BuildFencePost(tr, model, post, settings, post.Angle, postLayer, foundationLayer, bedLayer,
-                               cap, If(terminal, last, middle), If(terminal, post.Angle + Math.PI, post.Angle), pillarPS, foundationPS)
+                               cap, If(terminal, last, middle), If(terminal, post.Angle + Math.PI, post.Angle), objectPS, objectPS)
                 completed += 1
                 progress.StepProgress(completed, totalSteps)
             Next
@@ -805,13 +831,14 @@ Public Class ProjectFence
                 For i = 0 To spanCount - 1
                     Dim a = posts(i), b = posts((i + 1) Mod posts.Count)
                     Dim width = widths(i)
-                    Dim panel = BuildFencePanel(tr, model, wire, rails, a.Axis, b.Axis, starts(i), width, tops(i) - height, settings.sizeBox, radius)
+                    Dim panel = BuildFencePanel(tr, model, wire, rails, a.Axis, b.Axis, starts(i), width, tops(i) - height, settings.sizeBox, radius, lateralOffsets(i))
                     panel.LayerId = panelLayer
                     Dim panelData As New Dictionary(Of String, String) From {
                         {"NumberPillar1", a.Number}, {"NumberPillar2", b.Number}, {"Height", height}, {"Width", width},
                         {"OffsetUpPillar", settings.offsetUpPillar}, {"Size", settings.sizeBox}, {"Material", settings.materialPillar}, {"IDRNG", b.Rng}}
                     SetFenceProperties(tr, panel, panelPS, New Dictionary(Of String, String)(panelData))
-                    SetFenceXData(tr, panel, "Секция сетчатого ограждения", b.Rng, panelData)
+                    SetFenceProperties(tr, panel, objectPS, New Dictionary(Of String, String) From {{"LABEL", "Сетка ограждения"}, {"KeyParameters", "Расчетная ширина: " & width.ToString("0.###", Globalization.CultureInfo.InvariantCulture) & " м, Высота: " & height.ToString("0.###", Globalization.CultureInfo.InvariantCulture) & " м"}})
+                    SetFenceObjectXData(tr, panel, "Сетка ограждения", routeLocalId, "Расчетная ширина: " & width.ToString("0.###", Globalization.CultureInfo.InvariantCulture) & " м, Высота: " & height.ToString("0.###", Globalization.CultureInfo.InvariantCulture) & " м")
                     completed += 1
                     progress.StepProgress(completed, totalSteps)
                 Next
@@ -821,10 +848,10 @@ Public Class ProjectFence
             tr.Commit()
             progress.StepProgress(totalSteps, totalSteps)
             ed.WriteMessage(vbLf & "Ограждение построено. Стоек: " & posts.Count & ", панелей: " & spanCount &
-                            ", заглушек: " & posts.Count & ", хомутов: " & (5 * posts.Count) & ".")
+                            ", заглушек: " & posts.Count & ", крепежи размещены по заданному шагу.")
         End Using
     End Sub
-
+    ''' <summary>Находит в XML строку описания выбранного блока или модели и проверяет, что у неё задано имя блока; возвращает массив свойств строки.</summary>
     Private Shared Function ReadFenceBlockRow(xml As String, description As String, typeGeometry As StructureElement.typeGeometryObject) As String(,)
         Dim row As String(,) = {}
         If String.IsNullOrWhiteSpace(description) OrElse Not CadastralTools.TemplateXML.FuncReadPropertiesObjectToXML(
@@ -835,7 +862,7 @@ Public Class ProjectFence
         End If
         Return row
     End Function
-
+    ''' <summary>Обходит геометрию определения блока и вычисляет общий параллелепипед габаритов; пропускает сущности без доступных габаритов и сообщает ошибку, если геометрии нет.</summary>
     Private Shared Function GetBlockDefinitionExtents(tr As Transaction, definition As BlockTableRecord) As Extents3d
         Dim hasExtents = False
         Dim minX As Double = Double.MaxValue, minY As Double = Double.MaxValue, minZ As Double = Double.MaxValue
@@ -867,6 +894,8 @@ Public Class ProjectFence
         Public LayerName, Description As String
     End Class
 
+    ''' <summary>Читает описание фитинга из XML, применяет стиль слоя, загружает определение блока и находит связанный PropertySet; возвращает сведения для последующей вставки.</summary>
+
     Private Shared Function ReadFenceFitting(tr As Transaction, db As Database, templateXML As String, templateDWG As String, description As String, typeGeometry As StructureElement.typeGeometryObject) As FenceFitting
         Dim row = ReadFenceBlockRow(templateXML, description, typeGeometry)
         Dim name = CadastralTools.MathFunction.findValueToArray2d(row, "Name")
@@ -880,11 +909,14 @@ Public Class ProjectFence
 
     Private Class FencePost
         Public Axis As Point3d
+        Public BlockId As ObjectId
         Public Station, Ground, Angle As Double
         Public Top As Double = Double.NegativeInfinity
         Public LowPanel As Double = Double.PositiveInfinity
         Public Number, Rng As String
     End Class
+
+    ''' <summary>Вычисляет расстояние от оси стойки до её грани по заданному направлению с учётом круглого или прямоугольного сечения.</summary>
 
     Private Shared Function DistanceToPostFace(s As CadastralTools.FormProjectFence, relativeAngle As Double) As Double
         If s.widthPillar = 0 Then Return s.diameterPillar / 2
@@ -892,6 +924,8 @@ Public Class ProjectFence
         Return 0.5 / Math.Max(Math.Abs(Math.Cos(relativeAngle)) / s.diameterPillar,
                               Math.Abs(Math.Sin(relativeAngle)) / s.widthPillar)
     End Function
+
+    ''' <summary>Находит в определении блока самую длинную открытую полилинию и возвращает её как профиль панели; если подходящего профиля нет, возвращает Nothing.</summary>
 
     Private Shared Function LongestFenceProfile(tr As Transaction, block As BlockTableRecord) As Polyline
         Dim longest As Polyline = Nothing
@@ -903,6 +937,8 @@ Public Class ProjectFence
         Return longest
     End Function
 
+    ''' <summary>Просматривает определения блоков чертежа и добавляет имена блоков с пригодным открытым профилем в переданный отсортированный набор.</summary>
+
     Private Shared Sub AddFenceProfiles(db As Database, names As SortedSet(Of String))
         Using tr = db.TransactionManager.StartTransaction()
             Dim table = DirectCast(tr.GetObject(db.BlockTableId, OpenMode.ForRead), BlockTable)
@@ -913,6 +949,8 @@ Public Class ProjectFence
             Next
         End Using
     End Sub
+
+    ''' <summary>Возвращает ObjectId уже загруженного блока или импортирует его из первого доступного DWG; при импорте освобождает файл шаблона и сохраняет запись в текущей базе.</summary>
 
     Private Shared Function FenceBlock(tr As Transaction, db As Database, name As String, ParamArray files() As String) As ObjectId
         Dim table = DirectCast(tr.GetObject(db.BlockTableId, OpenMode.ForRead), BlockTable)
@@ -938,6 +976,8 @@ Public Class ProjectFence
         Throw New InvalidOperationException("Не найден блок «" & name & "».")
     End Function
 
+    ''' <summary>Находит блоки стоек, расположенные на выбранной полилинии, считывает их номера и семантические связи, рассчитывает отметки по выбранным поверхностям и возвращает стойки в порядке пикетажа.</summary>
+
     Private Shared Function ReadFencePosts(tr As Transaction, db As Database, route As Polyline,
                                            surfaces As Dictionary(Of String, ObjectId), settings As CadastralTools.FormProjectFence) As List(Of FencePost)
         Const marker As String = "A-Стойка металлическая сетчатого ограждения"
@@ -962,7 +1002,7 @@ Public Class ProjectFence
             Dim xy As New Point3d(ref.Position.X, ref.Position.Y, 0)
             Dim nearest = route.GetClosestPointTo(xy, Vector3d.ZAxis, False)
             If xy.DistanceTo(New Point3d(nearest.X, nearest.Y, 0)) > tolerance Then Continue For
-            Dim post As New FencePost With {.Axis = xy, .Station = route.GetDistAtPoint(nearest),
+            Dim post As New FencePost With {.Axis = xy, .BlockId = ref.ObjectId, .Station = route.GetDistAtPoint(nearest),
                 .Number = AttributeCadastralBlock.readTextStringByAttribute(db, ref, "NUMBER"), .Rng = ""}
             If String.IsNullOrWhiteSpace(post.Number) Then post.Number = ref.Handle.ToString()
             Dim record As CadastralTools.StructureElement = Nothing
@@ -977,17 +1017,20 @@ Public Class ProjectFence
                 End Try
             Next
             If Not elevation.HasValue Then Throw New InvalidOperationException("Нет отметки поверхности у стойки " & post.Number & ".")
-            post.Ground = elevation.Value
+            post.Ground = Math.Round(elevation.Value, 3, MidpointRounding.AwayFromZero)
             result.Add(post)
         Next
         If result.Count < If(route.Closed, 3, 2) Then Throw New InvalidOperationException("На выбранной полилинии недостаточно стоек.")
         Return result.OrderBy(Function(p) p.Station).ToList()
     End Function
 
+    ''' <summary>Создаёт для одной стойки тела подготовки, фундамента и металлической трубы, записывает их параметры и семантику OBJECT, затем вставляет заглушку и крепежи на рассчитанных отметках.</summary>
+
     Private Shared Sub BuildFencePost(tr As Transaction, model As BlockTableRecord, p As FencePost, s As CadastralTools.FormProjectFence,
                                       angle As Double, layer As ObjectId, foundationLayer As ObjectId, bedLayer As ObjectId,
                                       cap As FenceFitting, clamp As FenceFitting, clampAngle As Double, pillarPS As ObjectId, foundationPS As ObjectId,
                                       Optional foundationType As String = "")
+        Dim objectPS = FuncPropertySet.FuncCreateTablePSByXML(s.putchTemplateXML, "OBJECT")
         Dim baseZ = p.Ground - s.depthPillar
         Dim halfSize = If(s.widthPillar = 0, s.diameterPillar, Math.Min(s.diameterPillar, s.widthPillar)) / 2
         If p.Top <= baseZ OrElse s.heightFund <= s.heightPg OrElse s.diametrFund <= 0 OrElse s.heightPg < 0 OrElse s.tichnessPillar <= 0 OrElse
@@ -1020,7 +1063,10 @@ Public Class ProjectFence
                     {"Material", If(isBed, s.materialPg, s.materialFund)}, {"IDRNG", p.Rng}}
                 If Not String.IsNullOrWhiteSpace(foundationType) Then bodyData("Foundation") = foundationType
                 SetFenceProperties(tr, body, foundationPS, New Dictionary(Of String, String)(bodyData))
-                SetFenceXData(tr, body, If(isBed, "Подготовка под фундамент стойки ограждения", "Фундамент стойки ограждения"), p.Rng, bodyData)
+                Dim objectLabel = If(isBed, "Подготовка фундамента", "Фундамент")
+                Dim objectParameters = If(isBed, "Объем: " & FenceFoundationVolume(length, s.widthFund + extra, h, s.widthFund = 0).ToString("0.###", Globalization.CultureInfo.InvariantCulture) & " м³, Материал: " & s.materialPg, "Объем: " & FenceFoundationVolume(length, s.widthFund, h, s.widthFund = 0).ToString("0.###", Globalization.CultureInfo.InvariantCulture) & " м³, Материал: " & s.materialFund)
+                SetFenceProperties(tr, body, objectPS, New Dictionary(Of String, String) From {{"LABEL", objectLabel}, {"KeyParameters", objectParameters}})
+                SetFenceObjectXData(tr, body, If(isBed, "Подготовка фундамента", "Фундамент"), p.Rng, If(isBed, "Объем: " & FenceFoundationVolume(length, s.widthFund + extra, h, s.widthFund = 0).ToString("0.###", Globalization.CultureInfo.InvariantCulture) & " м³, Материал: " & s.materialPg, "Объем: " & FenceFoundationVolume(length, s.widthFund, h, s.widthFund = 0).ToString("0.###", Globalization.CultureInfo.InvariantCulture) & " м³, Материал: " & s.materialFund))
             End Using
         Next
         Dim pipeHeight = p.Top - baseZ
@@ -1046,21 +1092,33 @@ Public Class ProjectFence
                 {"NumberPillar", p.Number}, {"Number", p.Number}, {"Height", p.Top - p.Ground}, {"DepthGround", s.depthPillar},
                 {"Size", size}, {"Thickness", s.tichnessPillar * 1000}, {"Material", s.materialPillar}, {"IDRNG", p.Rng}}
             SetFenceProperties(tr, pipe, pillarPS, New Dictionary(Of String, String)(pipeData))
-            SetFenceXData(tr, pipe, "Стойка сетчатого ограждения", p.Rng, pipeData)
+            SetFenceProperties(tr, pipe, objectPS, New Dictionary(Of String, String) From {{"LABEL", "Стойка сетчатого ограждения"}, {"KeyParameters", "Высота: " & (p.Top - p.Ground).ToString("0.###", Globalization.CultureInfo.InvariantCulture) & " м, Материал: " & s.materialPillar}})
+            SetFenceObjectXData(tr, pipe, "Стойка сетчатого ограждения", p.Rng, "Высота: " & (p.Top - p.Ground).ToString("0.###", Globalization.CultureInfo.InvariantCulture) & " м, Материал: " & s.materialPillar)
         End Using
         If cap IsNot Nothing Then InsertFenceFitting(tr, model, cap, New Point3d(p.Axis.X, p.Axis.Y, p.Top), angle, layer,
                                                      p.Rng, "Заглушка стойки ограждения")
         If clamp IsNot Nothing Then
-            Dim bottom = Math.Max(p.Ground, p.LowPanel)
+            Dim bottom = p.LowPanel
             Dim top = p.Top - s.offsetUpPillar
             If top <= bottom Then Throw New InvalidOperationException("Недостаточная высота стойки для размещения хомутов.")
-            For k = 0 To 4
-                Dim z = bottom + (k + 0.5) * (top - bottom) / 5
+            Dim firstOffset = s.firstUpGroundFastening
+            Dim fasteningStep = s.distanceFastening
+            If firstOffset <= 0 OrElse fasteningStep <= 0 Then Throw New InvalidOperationException("Высота первого крепежа и шаг крепежей должны быть больше нуля.")
+            Dim firstZ = p.Ground + firstOffset
+            Dim topZ = top - firstOffset
+            If firstZ > topZ Then Throw New InvalidOperationException("На панели недостаточно места для крепежей с заданными отступами.")
+            Dim z = firstZ
+            While z < topZ - 0.000001
                 InsertFenceFitting(tr, model, clamp, New Point3d(p.Axis.X, p.Axis.Y, z), clampAngle, layer,
                                    p.Rng, "Хомут стойки ограждения")
-            Next
+                z += fasteningStep
+            End While
+            InsertFenceFitting(tr, model, clamp, New Point3d(p.Axis.X, p.Axis.Y, topZ), clampAngle, layer,
+                               p.Rng, "Хомут стойки ограждения")
         End If
     End Sub
+
+    ''' <summary>Вставляет выбранный блок фитинга в указанную точку и с заданным поворотом; при наличии определения добавляет PropertySet, а затем записывает семантику объекта.</summary>
 
     Private Shared Sub InsertFenceFitting(tr As Transaction, model As BlockTableRecord, spec As FenceFitting, at As Point3d, angle As Double,
                                           layer As ObjectId, rng As String, description As String)
@@ -1076,9 +1134,11 @@ Public Class ProjectFence
             model.AppendEntity(fitting)
             tr.AddNewlyCreatedDBObject(fitting, True)
             SetFenceProperties(tr, fitting, spec.PropertySetId, New Dictionary(Of String, String) From {{"LABEL", spec.Description}, {"IDRNG", rng}})
-            SetFenceXData(tr, fitting, description, rng, New Dictionary(Of String, String), StructureElement.typeGeometryObject.block)
+            SetFenceObjectXData(tr, fitting, description, rng, "Описание блока: " & spec.Description, StructureElement.typeGeometryObject.block)
         End Using
     End Sub
+
+    ''' <summary>Вставляет блок створки калитки с заданным масштабом, поворотом и слоем, заполняет атрибут номера и назначает PropertySet и семантическую запись.</summary>
 
     Private Shared Sub InsertFenceGate(tr As Transaction, model As BlockTableRecord, spec As FenceFitting,
                                        at As Point3d, angle As Double, layer As ObjectId, unitScale As Double,
@@ -1110,6 +1170,21 @@ Public Class ProjectFence
         End Using
     End Sub
 
+    ''' <summary>Рассчитывает объём фундамента: для круглого сечения использует площадь круга, для прямоугольного — произведение длины и ширины; возвращает объём в кубических единицах входных размеров.</summary>
+
+    Private Shared Function FenceFoundationVolume(length As Double, width As Double, height As Double, circular As Boolean) As Double
+        If circular Then Return Math.PI * Math.Pow(length / 2, 2) * height
+        Return length * width * height
+    End Function
+    ''' <summary>Формирует StructureElement для таблицы OBJECT с заданной подписью и строкой KeyParameters и записывает его в XRecord объекта; при неудаче сообщает исключением.</summary>
+    Private Shared Sub SetFenceObjectXData(tr As Transaction, entity As Entity, description As String, idStructure As String, keyParameters As String,
+                                            Optional geometryType As StructureElement.typeGeometryObject = StructureElement.typeGeometryObject.model)
+        Dim structureData = FenceProject.createFenceLineStructures(description, "OBJECT", geometryType, idStructure, Nothing, entity.Handle.ToString())
+        If structureData Is Nothing Then Throw New InvalidOperationException("Не удалось сформировать семантику OBJECT для «" & description & "».")
+        structureData.KeyParameter = If(keyParameters, String.Empty)
+        If Not FuncXRecords.setXRecords(entity, structureData, tr) Then Throw New InvalidOperationException("Не удалось записать семантику OBJECT объекта «" & description & "».")
+    End Sub
+    ''' <summary>Формирует StructureElement ограждения с таблицей семантики, типом геометрии, связью IDRNG и набором параметров; записывает запись через FuncXRecords.</summary>
     Private Shared Sub SetFenceXData(tr As Transaction, entity As Entity, description As String, idStructure As String,
                                      properties As Dictionary(Of String, String),
                                      Optional geometryType As StructureElement.typeGeometryObject = StructureElement.typeGeometryObject.model)
@@ -1132,6 +1207,8 @@ Public Class ProjectFence
         End If
     End Sub
 
+    ''' <summary>Возвращает существующий слой с указанным именем либо создаёт его в таблице слоёв текущей транзакции.</summary>
+
     Private Shared Function FenceLayer(tr As Transaction, layers As LayerTable, name As String) As ObjectId
         If layers.Has(name) Then Return layers(name)
         If Not layers.IsWriteEnabled Then layers.UpgradeOpen()
@@ -1141,6 +1218,8 @@ Public Class ProjectFence
             Return id
         End Using
     End Function
+
+    ''' <summary>Находит определение PropertySet по имени; если его нет и доступен шаблон, копирует таблицу из шаблона и возвращает ObjectId определения.</summary>
 
     Private Shared Function FencePropertyDefinition(name As String, template As String) As ObjectId
         Dim id = FuncPropertySet.FuncReturnIDDictSetProperties(name)
@@ -1152,6 +1231,43 @@ Public Class ProjectFence
         Return id
     End Function
 
+    ''' <summary>Находит прикреплённый к объекту PropertySet указанного имени и возвращает значение заданного поля строкой; если набор или поле отсутствуют, возвращает Nothing.</summary>
+
+    Private Shared Function ReadFenceProperty(tr As Transaction, entity As Entity, setName As String, fieldName As String) As String
+        For Each propertySetId As ObjectId In Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entity)
+            Dim propertySet = TryCast(tr.GetObject(propertySetId, OpenMode.ForRead, False, False), Autodesk.Aec.PropertyData.DatabaseServices.PropertySet)
+            If propertySet Is Nothing OrElse Not propertySet.PropertySetDefinitionName.Equals(setName, StringComparison.OrdinalIgnoreCase) Then Continue For
+            For Each data As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetData In propertySet.PropertySetData
+                If propertySet.PropertyIdToName(data.Id).Equals(fieldName, StringComparison.OrdinalIgnoreCase) Then Return Convert.ToString(data.GetData(), Globalization.CultureInfo.InvariantCulture)
+            Next
+        Next
+        Return Nothing
+    End Function
+
+    ''' <summary>Обновляет существующий PropertySet объекта значениями словаря с учётом типов полей; если нужного набора нет, сообщает об этом исключением.</summary>
+
+    Private Shared Sub WriteFenceProperties(tr As Transaction, entity As Entity, setName As String, values As Dictionary(Of String, String))
+        For Each propertySetId As ObjectId In Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entity)
+            Dim propertySet = TryCast(tr.GetObject(propertySetId, OpenMode.ForWrite, False, False), Autodesk.Aec.PropertyData.DatabaseServices.PropertySet)
+            If propertySet Is Nothing OrElse Not propertySet.PropertySetDefinitionName.Equals(setName, StringComparison.OrdinalIgnoreCase) Then Continue For
+            For Each data As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetData In propertySet.PropertySetData
+                Dim name = propertySet.PropertyIdToName(data.Id)
+                Dim value As String = Nothing
+                If Not values.TryGetValue(name, value) Then Continue For
+                Select Case data.DataType
+                    Case Autodesk.Aec.PropertyData.DataType.Integer
+                        propertySet.SetAt(data.Id, Convert.ToInt32(value, Globalization.CultureInfo.InvariantCulture))
+                    Case Autodesk.Aec.PropertyData.DataType.Real
+                        propertySet.SetAt(data.Id, Convert.ToDouble(value, Globalization.CultureInfo.InvariantCulture))
+                    Case Autodesk.Aec.PropertyData.DataType.Text
+                        propertySet.SetAt(data.Id, value)
+                End Select
+            Next
+            Return
+        Next
+        Throw New InvalidOperationException("У выбранного объекта не найден PropertySet " & setName & ".")
+    End Sub
+    ''' <summary>Прикрепляет к объекту PropertySet по ObjectId определения, создаёт для него LOCALID и записывает совпадающие по имени значения с преобразованием к типу каждого поля.</summary>
     Private Shared Sub SetFenceProperties(tr As Transaction, body As Entity, definition As ObjectId, values As Dictionary(Of String, String))
         If definition.IsNull Then Return
         values("LOCALID") = Guid.NewGuid().ToString()
@@ -1171,6 +1287,8 @@ Public Class ProjectFence
             End Select
         Next
     End Sub
+
+    ''' <summary>Находит на 3D-стойке PropertySet FENCE_PILLAR и обновляет поле Height новым значением; сообщает ошибку при отсутствии набора или поля.</summary>
 
     Private Shared Sub UpdateFencePostHeightProperty(tr As Transaction, post As Solid3d, newHeight As Double)
         Dim propertySetIds = Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(post)
@@ -1200,6 +1318,7 @@ Public Class ProjectFence
     End Sub
 
     ' Локальные оси панели: X вдоль пролёта, Y поперёк, Z вверх.
+    ''' <summary>Строит базовое проволочное 3D-тело по профилю сетки, масштабирует высоту профиля и формирует точки горизонтальных направляющих для построения панели.</summary>
     Private Shared Function CreateFenceWire(profile As Polyline, radius As Double, rails As List(Of Point3d)) As Solid3d
         Dim target = profile.Length
         Using path = DirectCast(profile.Clone(), Polyline)
@@ -1258,8 +1377,10 @@ Public Class ProjectFence
         Throw New InvalidOperationException("Не удалось получить высоту панели по длине профиля.")
     End Function
 
+    ''' <summary>Копирует проволочное тело, добавляет горизонтальные и вертикальные прутки с заданным шагом, ориентирует панель между стойками и добавляет её в модель.</summary>
+
     Private Shared Function BuildFencePanel(tr As Transaction, model As BlockTableRecord, wire As Solid3d, rails As List(Of Point3d),
-                                            a As Point3d, b As Point3d, startOffset As Double, width As Double, bottom As Double, pitch As Double, radius As Double) As Solid3d
+                                            a As Point3d, b As Point3d, startOffset As Double, width As Double, bottom As Double, pitch As Double, radius As Double, Optional lateralOffset As Double = 0) As Solid3d
         Dim run = a.GetVectorTo(b).GetNormal()
         Dim rodRun = width - 2 * radius
         Dim intervals = CInt(Math.Ceiling(rodRun / pitch))
@@ -1281,7 +1402,8 @@ Public Class ProjectFence
                 End Using
             Next
             panel.TransformBy(Matrix3d.Rotation(Math.Atan2(run.Y, run.X), Vector3d.ZAxis, Point3d.Origin))
-            Dim origin = a + run * startOffset + New Vector3d(0, 0, bottom)
+            Dim perpendicular As New Vector3d(-run.Y, run.X, 0)
+            Dim origin = a + run * startOffset + perpendicular * lateralOffset + New Vector3d(0, 0, bottom)
             panel.TransformBy(Matrix3d.Displacement(origin - Point3d.Origin))
             panel.SetDatabaseDefaults(model.Database)
             model.AppendEntity(panel)
@@ -1446,6 +1568,7 @@ Public Class ProjectFence
 
     '/////////////////////////////////////////////////////////////////////////////////////////////////////////
     'команда: отрисовка хомута вокруг стойки (по запросу размеров, точки вставки и направления шва)
+    ''' <summary>Команда интерактивного построения хомута: запрашивает тип и размеры стойки, параметры ленты и болта, количество сторон с ушками, точку и направление шва.</summary>
     <CommandMethod("DrawClampFence")>
     Public Sub DrawClampFence()
         Dim acDoc As Document = Application.DocumentManager.MdiActiveDocument
@@ -1504,6 +1627,7 @@ Public Class ProjectFence
 
     '/////////////////////////////////////////////////////////////////////////////////////////////////////////
     'запрос положительного числа с значением по умолчанию (Enter). Возвращает -1 при отмене
+    ''' <summary>Запрашивает у пользователя числовое значение с подсказкой и значением по умолчанию; возвращает введённое положительное число либо отрицательное/нулевое значение при отмене или неверном вводе.</summary>
     Private Shared Function AskPositiveDouble(ByVal ed As Editor, ByVal prompt As String, ByVal defaultValue As Double) As Double
         Dim pdo As New PromptDoubleOptions(vbLf & prompt & If(defaultValue > 0, " <" & defaultValue.ToString() & ">", "") & ": ")
         pdo.AllowNegative = False
@@ -1519,6 +1643,7 @@ Public Class ProjectFence
 
     '/////////////////////////////////////////////////////////////////////////////////////////////////////////
     'параллелепипед с центром в заданной точке
+    ''' <summary>Создаёт прямоугольное 3D-тело заданных размеров, переносит его центр в указанную точку и возвращает Solid3d.</summary>
     Private Shared Function CreateBoxSolid(ByVal center As Point3d, ByVal sizeX As Double,
                                            ByVal sizeY As Double, ByVal sizeZ As Double) As Solid3d
         Dim solid As New Solid3d()
@@ -1529,6 +1654,7 @@ Public Class ProjectFence
 
     '/////////////////////////////////////////////////////////////////////////////////////////////////////////
     'цилиндр с центром в заданной точке, ось — заданный вектор
+    ''' <summary>Создаёт цилиндрическое 3D-тело заданного радиуса и высоты, центрированное в точке и ориентированное вдоль заданного вектора.</summary>
     Private Shared Function CreateCylSolid(ByVal radius As Double, ByVal height As Double,
                                            ByVal center As Point3d, ByVal axis As Vector3d) As Solid3d
         Dim solid As New Solid3d()
@@ -1540,6 +1666,7 @@ Public Class ProjectFence
 
     '/////////////////////////////////////////////////////////////////////////////////////////////////////////
     'шестигранная призма с центром в заданной точке, ось — заданный вектор
+    ''' <summary>Создаёт шестигранное призматическое 3D-тело заданного радиуса и высоты, устанавливает его в точку и ориентирует вдоль заданной оси.</summary>
     Private Shared Function CreateHexSolid(ByVal radius As Double, ByVal height As Double,
                                            ByVal center As Point3d, ByVal axis As Vector3d) As Solid3d
         Dim solid As New Solid3d()
@@ -1551,6 +1678,7 @@ Public Class ProjectFence
 
     '/////////////////////////////////////////////////////////////////////////////////////////////////////////
     'матрица поворота, переводящая ось +Z на заданное направление
+    ''' <summary>Строит матрицу поворота, переводящую вертикальную ось Z в заданное направление; используется для ориентации цилиндрических и шестигранных деталей.</summary>
     Private Shared Function RotationFromZ(ByVal target As Vector3d) As Matrix3d
         Dim zAxis As Vector3d = Vector3d.ZAxis
         Dim t As Vector3d = target.GetNormal()
