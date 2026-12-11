@@ -9,123 +9,79 @@ Imports Newtonsoft.Json.Linq
 Imports Newtonsoft.Json
 Public Class FuncXRecords
     'чтение данных XRecords из примитива
-    Public Shared Function getXRecords(
-        ByVal entity As Autodesk.AutoCAD.DatabaseServices.Entity,
-        ByRef dataXRecord As StructureElement,
-        Optional nameTableXRecords As StructureElement.tableXRecords = StructureElement.tableXRecords.PROJECT_STRUCTURES,
-        Optional db As Database = Nothing) As Boolean
-
-        If entity Is Nothing Then Return False
+    Public Shared Function getXRecords(ByVal entity As Entity, ByRef dataXRecord As StructureElement, Optional nameTableXRecords As StructureElement.tableXRecords = StructureElement.tableXRecords.PROJECT_STRUCTURES, Optional db As Database = Nothing) As Boolean
         dataXRecord = Nothing
-
-        ' Берём БД: если не передали — из самой сущности (работает и для side database)
+        If entity Is Nothing Then Return False
         Dim database As Database = If(db, entity.Database)
         If database Is Nothing Then Return False
-
         Try
             Using tr As Transaction = database.TransactionManager.StartTransaction()
-
                 Dim extId As ObjectId = entity.ExtensionDictionary
                 If extId.IsNull Then Return False
-
                 Dim userDict As DBDictionary = TryCast(tr.GetObject(extId, OpenMode.ForRead), DBDictionary)
                 If userDict Is Nothing OrElse userDict.Count = 0 Then Return False
-
                 Dim name As String = [Enum].GetName(GetType(StructureElement.tableXRecords), nameTableXRecords)
-                If String.IsNullOrEmpty(name) Then Return False
-
-                ' GetAt бросает eKeyNotFound, если ключа нет — проверяем через Contains
+                If name Is Nothing Then Return False
+                ' Сначала проверяем наличие ключа
                 If Not userDict.Contains(name) Then Return False
-
+                ' Затем безопасно получаем ObjectId
                 Dim idKeyDict As ObjectId = userDict.GetAt(name)
                 If idKeyDict.IsNull Then Return False
-
                 Dim rec As Xrecord = TryCast(tr.GetObject(idKeyDict, OpenMode.ForRead), Xrecord)
                 If rec Is Nothing Then Return False
-
                 Using rb As ResultBuffer = rec.Data
                     If rb Is Nothing Then Return False
-
-                    Dim tVal As TypedValue() = rb.AsArray
-                    If tVal Is Nothing OrElse tVal.Length = 0 Then Return False
-
                     dataXRecord = New StructureElement
-
-                    For j As Integer = 0 To tVal.Length - 1
-                        Dim valStr As String = tVal(j).ToString
-                        valStr = valStr.Replace("(1000,", "")
-                        If valStr.Length = 0 Then Continue For
-                        valStr = valStr.Remove(valStr.Length - 1)
-
-                        Dim valArrayStr As String() = valStr.Split("=")
-                        If valArrayStr.Length < 2 Then Continue For
-
-                        Dim nameField As String = valArrayStr(0).Trim()
-                        Dim lenZn As Integer = valArrayStr(0).Trim.Length
-                        Dim valueZn As String = Mid(valStr, lenZn + 2)
-
+                    For Each tv As TypedValue In rb
+                        Dim raw As String = TryCast(tv.Value, String)
+                        If raw Is Nothing Then Continue For
+                        ' если Value уже чистая строка — Replace/Remove не нужны;
+                        ' если нет — раскомментируйте:
+                        ' raw = raw.Replace("(1000,", "").Trim()
+                        ' If raw.EndsWith(")") Then raw = raw.Substring(0, raw.Length - 1)
+                        Dim parts As String() = raw.Split(New Char() {"="c}, 2)
+                        If parts.Length < 2 Then Continue For
+                        Dim nameField As String = parts(0).Trim()
+                        Dim valueZn As String = parts(1)   ' без Trim, если пробелы значимы
                         Select Case nameField
                             Case "Label"
                                 dataXRecord.Label = valueZn
                             Case "ClassObject"
-                                Try
-                                    dataXRecord.NameClassObject = CType([Enum].Parse(GetType(CadastralTools.StructureElement.classObject), valueZn), CadastralTools.StructureElement.classObject)
-                                Catch ex As TypeLoadException
-                                    dataXRecord.NameClassObject = classObject.OtherElement
-                                Catch ex As ArgumentException
-                                    dataXRecord.NameClassObject = classObject.OtherElement
-                                End Try
-
+                                Dim tmp As StructureElement.classObject
+                                dataXRecord.NameClassObject = If([Enum].TryParse(valueZn, tmp), tmp, classObject.OtherElement)
                             Case "TypeGeometry"
-                                Try
-                                    dataXRecord.TypeGeometry = CType([Enum].Parse(GetType(CadastralTools.StructureElement.typeGeometryObject), valueZn), CadastralTools.StructureElement.typeGeometryObject)
-                                Catch ex As TypeLoadException
-                                    dataXRecord.TypeGeometry = typeGeometryObject.none
-                                Catch ex As ArgumentException
-                                    dataXRecord.TypeGeometry = typeGeometryObject.none
-                                End Try
-
+                                Dim tmp As StructureElement.typeGeometryObject
+                                dataXRecord.TypeGeometry = If([Enum].TryParse(valueZn, tmp), tmp, typeGeometryObject.none)
                             Case "NameTypeObject"
-                                Try
-                                    dataXRecord.NameTypeObject = CType([Enum].Parse(GetType(CadastralTools.StructureElement.nameObject), valueZn), CadastralTools.StructureElement.nameObject)
-                                Catch ex As TypeLoadException
-                                    dataXRecord.NameTypeObject = nameObject.OtherObject
-                                Catch ex As ArgumentException
-                                    dataXRecord.NameTypeObject = nameObject.OtherObject
-                                End Try
-
+                                Dim tmp As StructureElement.nameObject
+                                dataXRecord.NameTypeObject = If([Enum].TryParse(valueZn, tmp), tmp, nameObject.OtherObject)
                             Case "TableObject"
                                 dataXRecord.TableObject = valueZn
-
                             Case "Description"
                                 dataXRecord.Description = valueZn
-
                             Case "tablePS"
                                 dataXRecord.TablePS = valueZn
-
                             Case "KeyParameter"
                                 dataXRecord.KeyParameter = valueZn
-
                             Case "IdStructure"
                                 dataXRecord.IdStructure = valueZn
-
                             Case "IdElement"
                                 dataXRecord.IdElement = valueZn
-
                             Case "Note"
                                 dataXRecord.Note = valueZn
-
                             Case "IdObject"
                                 dataXRecord.IdObject = entity.Handle.ToString
                         End Select
-                    Next j
+                    Next
                 End Using
-
-                ' Не Commit, т.к. читали только ForRead — транзакция закроется через Using
                 Return True
             End Using
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+            System.Diagnostics.Debug.WriteLine("[getXRecords] " & ex.ToString())
+            dataXRecord = Nothing
+            Return False
         Catch ex As System.Exception
-            System.Diagnostics.Trace.WriteLine("[getXRecords] " & ex.ToString())
+            System.Diagnostics.Debug.WriteLine("[getXRecords] " & ex.ToString())
             dataXRecord = Nothing
             Return False
         End Try

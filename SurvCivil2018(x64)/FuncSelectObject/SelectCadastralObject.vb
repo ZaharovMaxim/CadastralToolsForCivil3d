@@ -1,4 +1,5 @@
 Imports System.IO
+Imports System.Xml
 Imports Autodesk.AutoCAD.ApplicationServices
 Imports Autodesk.AutoCAD.DatabaseServices
 Imports Autodesk.AutoCAD.EditorInput
@@ -9,6 +10,127 @@ Imports NetTopologySuite
 Imports NetTopologySuite.Geometries
 
 Public Class SelectCadastralObject
+    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+    'фильтрация объектов чертежа
+    Public Shared Function getCadastralObject(db As Database, Optional selectionObject As SelectionSet = Nothing, Optional updatePS As Boolean = False) As List(Of StructureElement)
+        Dim result As New List(Of StructureElement)
+        If db Is Nothing Then Return result
+        ' 1. Определяем источник ObjectId:
+        '    - selectionObject задан  -> берём его ObjectId
+        '    - selectionObject Is Nothing -> все примитивы ModelSpace
+        Dim ids As ObjectId()
+        If selectionObject IsNot Nothing Then
+            ids = selectionObject.GetObjectIds()
+        Else
+            ' собираем все ObjectId из пространства модели
+            Dim modelIds As New List(Of ObjectId)()
+            Using tr As Transaction = db.TransactionManager.StartTransaction()
+                Dim bt As BlockTable = TryCast(tr.GetObject(db.BlockTableId, OpenMode.ForRead), BlockTable)
+                Dim ms As BlockTableRecord = TryCast(tr.GetObject(bt(BlockTableRecord.ModelSpace), OpenMode.ForRead), BlockTableRecord)
+                If ms Is Nothing Then Return result
+                For Each id As ObjectId In ms
+                    modelIds.Add(id)
+                Next
+                tr.Commit()
+            End Using
+            ids = modelIds.ToArray()
+        End If
+
+        If ids Is Nothing OrElse ids.Length = 0 Then Return result
+        ' 2. Одна read-only транзакция на разбор
+        Using tr As Transaction = db.TransactionManager.StartTransaction()
+            Dim key As StructureElement.typeGeometryObject
+            Dim list As List(Of StructureElement)
+            Dim dataCadastralObject As StructureElement
+            For Each id As ObjectId In ids
+                Dim acEnt As Entity = TryCast(tr.GetObject(id, OpenMode.ForRead, False), Entity)
+                If acEnt Is Nothing Then Continue For
+                dataCadastralObject = Nothing
+                If Not FuncXRecords.getXRecords(acEnt, dataCadastralObject) Then Continue For
+                If dataCadastralObject Is Nothing Then Continue For
+                If updatePS = True Then
+                    Dim dictParam As New Dictionary(Of String, String)
+                    'получаем таблицу PS и пытаемся обновить данные KeyParameter
+                    Dim tablePS As String = dataCadastralObject.TablePS
+                    If IsNothing(tablePS) = False Then
+                        'читаем PropertySet
+                        Dim setIds As ObjectIdCollection = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(acEnt)
+                        If IsNothing(setIds) = False Then
+                            If setIds.Count > 0 Then
+                                For Each psId As ObjectId In setIds
+                                    If IsNothing(psId) Then Continue For
+                                    If psId.IsNull = True Then Continue For
+                                    Try
+                                        Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet = tr.GetObject(psId, OpenMode.ForRead, False, False)
+                                        If pset.PropertySetDefinitionName Like tablePS Then
+                                            Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
+                                            If IsNothing(psetDataColl) Then Continue For
+                                            If psetDataColl.Count > 0 Then
+                                                For i As Integer = 0 To psetDataColl.Count - 1
+                                                    Try
+                                                        Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData = psetDataColl.Item(i)
+                                                        Dim dataField As String = pset.PropertyIdToName(pTempData.Id) 'имя поля
+                                                        If IsNothing(dataField) Then Continue For
+                                                        If dataField.Trim.Length = 0 Then Continue For
+                                                        Dim data As String = pTempData.GetData().ToString 'значение
+                                                        If IsNothing(data) Then data = ""
+                                                        If dataField Like "LABEL" Or dataField Like "Label" Then
+                                                            If data.Trim.Length > 0 Then
+                                                                dataCadastralObject.Description = data
+                                                            End If
+                                                        ElseIf dataField Like "LOCALID" Or dataField Like "LocalID" Then
+                                                            If data.Trim.Length > 0 Then
+                                                                dataCadastralObject.IdElement = data
+                                                            End If
+                                                        ElseIf dataField Like "GLOBALID" Or dataField Like "GlobalID" Then
+                                                            If data.Trim.Length > 0 Then
+                                                                dataCadastralObject.IdStructure = data
+                                                            End If
+                                                        ElseIf dataField Like "IDRNG" Then
+                                                            If data.Trim.Length > 0 Then
+                                                                dataCadastralObject.IdStructure = data
+                                                            End If
+                                                        ElseIf dataField Like "NOTE" Or dataField Like "Note" Then
+                                                            If data.Trim.Length > 0 Then
+                                                                dataCadastralObject.Note = data
+                                                            End If
+                                                        Else
+                                                            If dictParam.ContainsKey(dataField) = False Then
+                                                                dictParam.Add(dataField, data)
+                                                            End If
+                                                        End If
+                                                    Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                                                    Catch ex As System.Exception
+                                                    End Try
+                                                Next i
+                                            End If
+                                            If dictParam.Count > 0 Then
+                                                Dim keyParameter As String = CadastralTools.JsonValidator.convertDictionaryToJson(dictParam)
+                                                dataCadastralObject.KeyParameter = keyParameter
+                                            End If
+                                            Dim boolRecData As Boolean = FuncXRecords.setXRecords(acEnt, dataCadastralObject)
+                                        End If
+                                    Catch ex1 As System.InvalidCastException
+                                    Catch ex As System.Exception
+                                    End Try
+                                Next
+                            End If
+                        End If
+                    End If
+                End If
+                result.Add(dataCadastralObject)
+            Next
+            tr.Commit()
+        End Using
+        Return result
+    End Function
+
+
+
+
+
+
+
     'функция фильтрует все объекты с чертежа и заносит их в словарь key=NameObject, value=list(of Geometry)
     Public Shared Function selectAllObject(ByRef Db As Database) As Dictionary(Of StructureElement.nameObject, List(Of Geometries.Geometry))
         Dim result As Dictionary(Of StructureElement.nameObject, List(Of Geometries.Geometry)) = New Dictionary(Of StructureElement.nameObject, List(Of Geometries.Geometry))

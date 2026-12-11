@@ -17,6 +17,10 @@ Imports NetTopologySuite.IO
 Imports NetTopologySuite.Operation.Buffer
 Imports System.Windows.Forms
 Imports CadastralTools
+Imports Microsoft.Office.Interop.Word
+Imports Document = Autodesk.AutoCAD.ApplicationServices.Document
+Imports Editor = Autodesk.AutoCAD.EditorInput.Editor
+Imports XmlNode = System.Xml.XmlNode
 
 Public Class XRefHighlighter
     Public Shared Sub HighlightXRefEntity(xrefName As String, handleID As String)
@@ -63,9 +67,11 @@ Public Class TerritoryPlanProject
     Public PutchFileTemplateXml As String = ""
     Public PutchSemanticData As String = ""
     Public Shared custdata As ObservableCollection(Of Customer) = New ObservableCollection(Of Customer)
+
     Private WithEvents _editor As Autodesk.AutoCAD.EditorInput.Editor
     Private foundNodes As New List(Of TreeNode)()
     Private currentIndex As Integer = -1
+    Public listCadastralObject As New List(Of StructureElement)
 
     Public Enum SearchFromEndMode
         EndsWith        ' Точное совпадение с конца
@@ -1038,116 +1044,145 @@ Public Class TerritoryPlanProject
                     PropertyGridObject.Tag = arrayTagItemSelect
                     PropertyGridObject.ItemsSource = custdata
                 ElseIf typeItem Like "xRefDwg" Then
+                    'считываем все объекты с чертежа
                     Dim arrayTagItemSelect As String() = ItemSelect.Tag 'считываем скрытые данные
                     If ItemSelect.Items.Count = 0 Then
                         Dim nameDrawing As String = arrayTagItemSelect(1)
                         Dim putchDrawing As String = arrayTagItemSelect(2)
                         Dim statusXRef As String = arrayTagItemSelect(3)
-
-                        Dim dictionarySelectObject As Dictionary(Of String, Dictionary(Of String, String(,))) = New Dictionary(Of String, Dictionary(Of String, String(,)))
+                        Dim dictCadastralObject As New Dictionary(Of String, List(Of StructureElement))
+                        Dim listTag As List(Of Object) = New List(Of Object)
                         If statusXRef.Trim.Length > 0 Then
                             If File.Exists(putchDrawing) = True Then
-                                dictionarySelectObject = getPropertySetEntityXRef(putchDrawing)
+                                Using sourceDb As New Database(False, True)
+                                    Try
+                                        sourceDb.ReadDwgFile(putchDrawing, System.IO.FileShare.Read, True, String.Empty)
+                                        listCadastralObject = SelectCadastralObject.getCadastralObject(sourceDb)
+                                        listTag.Add(sourceDb)
+                                    Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                                    End Try
+                                End Using
                             End If
                         Else
-                            dictionarySelectObject = getPropertySetEntity()
+                            Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+                            Dim db As Database = acDoc.Database
+                            listCadastralObject = SelectCadastralObject.getCadastralObject(db)
+                            listTag.Add(db)
                         End If
-                        If dictionarySelectObject.Count > 0 Then
-                            For i As Integer = 0 To dictionarySelectObject.Count - 1
-                                Dim nameTable As String = dictionarySelectObject.ElementAt(i).Key
+                        If listCadastralObject.Count > 0 Then
+                            dictCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectByTablePS(listCadastralObject)
+                        End If
+                        If dictCadastralObject.Count > 0 Then
+                            For i As Integer = 0 To dictCadastralObject.Count - 1
+                                'получаем имя таблицы
+                                Dim nameTable As String = dictCadastralObject.ElementAt(i).Key
+                                'находим по имени таблицы ее описание на сусском
                                 Dim deskTable As String = FuncPropertySet.getDeskriptionPSTable(nameTable)
                                 If deskTable.Trim.Length = 0 Then deskTable = nameTable
-                                Dim dictionaryData As Dictionary(Of String, String(,)) = dictionarySelectObject.ElementAt(i).Value
                                 Dim Node0 As TreeViewItem = New TreeViewItem
                                 Node0.Header = deskTable
-                                Dim arrayTag As String() = {nameTable, nameDrawing, putchDrawing, statusXRef}
-                                Node0.Tag = arrayTag
+                                Node0.Name = "TablePS"
+                                listTag.Add(nameTable)
+                                listTag.Add(dictCadastralObject)
+                                Node0.Tag = listTag
                                 Node0.FontSize = 12
                                 ItemSelect.Items.Add(Node0)
-                                If dictionaryData.Count > 0 Then
-                                    For j As Integer = 0 To dictionaryData.Count - 1
-                                        Dim handleID As String = dictionaryData.ElementAt(j).Key
-                                        Dim arrayData As String(,) = dictionaryData.ElementAt(j).Value
-                                        Dim nameNode1 As String = ""
-                                        Dim nameNode2 As String = ""
-                                        If IsArray(arrayData) = True Then
-                                            For k As Integer = 0 To arrayData.GetUpperBound(1)
-                                                Dim nameField As String = arrayData(0, k)
-                                                Dim value As String = arrayData(1, k)
-                                                If nameField Like "LABEL" Then
-                                                    If value.Trim.Length > 0 And nameNode1.Trim.Length = 0 Then
-                                                        nameNode1 = value
-                                                    End If
-                                                ElseIf nameField Like "Name" Or nameField Like "NAME" Then
-                                                    If value.Trim.Length > 0 Then
-                                                        nameNode1 = value
-                                                    End If
-                                                ElseIf nameField Like "Type_line" Then
-                                                    If value.Trim.Length > 0 Then
-                                                        nameNode1 = value
-                                                    End If
-                                                End If
-                                                If nameField Like "Cad_number" Then
-                                                    If value.Trim.Length > 0 Then
-                                                        nameNode2 = value
-                                                    End If
-                                                ElseIf nameField Like "Reg_numb_border" Then
-                                                    If value.Trim.Length > 0 Then
-                                                        nameNode2 = value
-                                                    End If
-                                                ElseIf nameField Like "ConditionalNumber" Then
-                                                    If value.Trim.Length > 0 Then
-                                                        nameNode2 = value
-                                                    End If
-                                                End If
-                                            Next k
-                                            Dim Node1 As TreeViewItem = New TreeViewItem
-                                            Node1.Header = nameNode1 & nameNode2
-                                            Node0.Items.Add(Node1)
-                                            Dim newDictData As Dictionary(Of String, String(,)) = New Dictionary(Of String, String(,))
-                                            newDictData.Add(handleID, arrayData)
-                                            Node1.Tag = newDictData
-                                            Node1.Name = "Object"
-                                            Node0.FontSize = 12
-                                        End If
-                                    Next j
+                            Next i
+                        End If
+                    End If
+                ElseIf typeItem Like "TablePS" Then
+                    Dim listTagSelect As List(Of Object) = ItemSelect.Tag 'считываем скрытые данные
+                    If ItemSelect.Items.Count = 0 Then
+                        Dim nameTablePS As String = listTagSelect(1)
+                        Dim dictParentCadastralObject As Dictionary(Of String, List(Of StructureElement)) = listTagSelect(2)
+                        Dim dictCadastralObject As New Dictionary(Of String, List(Of StructureElement))
+                        dictCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectByDesk(nameTablePS, dictParentCadastralObject)
+                        If dictCadastralObject.Count > 0 Then
+                            For i As Integer = 0 To dictCadastralObject.Count - 1
+                                'получаем имя таблицы
+                                Dim deskObject As String = dictCadastralObject.ElementAt(i).Key
+                                Dim Node0 As TreeViewItem = New TreeViewItem
+                                Node0.Header = deskObject
+                                Node0.Name = "DeskObject"
+                                Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), deskObject, dictCadastralObject}
+                                Node0.Tag = listTag
+                                Node0.FontSize = 12
+                                ItemSelect.Items.Add(Node0)
+                            Next i
+                        End If
+                    End If
+                ElseIf typeItem Like "DeskObject" Then
+                    Dim listTagSelect As List(Of Object) = ItemSelect.Tag 'считываем скрытые данные
+                    If ItemSelect.Items.Count = 0 Then
+                        Dim deskObject As String = listTagSelect(1)
+                        Dim dictParentCadastralObject As Dictionary(Of String, List(Of StructureElement)) = listTagSelect(2)
+                        Dim dictCadastralObject As New Dictionary(Of String, List(Of StructureElement))
+                        dictCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectByNumber(deskObject, dictParentCadastralObject)
+                        If dictCadastralObject.Count > 0 Then
+                            For i As Integer = 0 To dictCadastralObject.Count - 1
+                                'получаем имя таблицы
+                                Dim nameObject As String = dictCadastralObject.ElementAt(i).Key
+                                Dim listElement As List(Of StructureElement) = dictCadastralObject.ElementAt(i).Value
+                                If listElement.Count = 1 Then
+                                    Dim Node0 As TreeViewItem = New TreeViewItem
+                                    Node0.Header = nameObject
+                                    Node0.Name = "Object"
+                                    Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), nameObject, listElement(0)}
+                                    Node0.Tag = listTag
+                                    Node0.FontSize = 12
+                                    ItemSelect.Items.Add(Node0)
+                                ElseIf listElement.Count > 1 Then
+                                    Dim Node0 As TreeViewItem = New TreeViewItem
+                                    Node0.Header = nameObject
+                                    Node0.Name = "NameObject"
+                                    Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), nameObject, listElement}
+                                    Node0.Tag = listTag
+                                    Node0.FontSize = 12
+                                    ItemSelect.Items.Add(Node0)
                                 End If
                             Next i
+                        End If
+                    End If
+                ElseIf typeItem Like "NameObject" Then
+                    Dim listTagSelect As List(Of Object) = ItemSelect.Tag 'считываем скрытые данные
+                    If ItemSelect.Items.Count = 0 Then
+                        Dim nameObject As String = listTagSelect(1)
+                        Dim listObject As List(Of StructureElement) = listTagSelect(2)
+                        If listObject.Count > 0 Then
+                            For i As Integer = 0 To listObject.Count - 1
+                                'получаем имя таблицы
+                                Dim dataElement As StructureElement = listObject(i)
+                                Dim keyParam As String = dataElement.KeyParameter
 
+                                Dim Node0 As TreeViewItem = New TreeViewItem
+                                Node0.Header = nameObject
+                                Node0.Name = "Object"
+                                Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), nameObject, listObject(i)}
+                                Node0.Tag = listTag
+                                Node0.FontSize = 12
+                                ItemSelect.Items.Add(Node0)
+                            Next i
                         End If
                     End If
                 ElseIf typeItem Like "Object" Then
                     'заполняем таблицу
                     Dim parentItem As TreeViewItem = ItemSelect.Parent
-                    Dim arrayTagItemSelect As String() = parentItem.Tag 'считываем скрытые данные
-                    Dim nameDrawing As String = arrayTagItemSelect(1)
-                    Dim putchDrawing As String = arrayTagItemSelect(2)
-                    Dim statusXRef As String = arrayTagItemSelect(3)
-                    Dim dictDataTag As Dictionary(Of String, String(,)) = ItemSelect.Tag
-                    Dim handleID As String = ""
-                    If dictDataTag.Count > 0 Then
-                        Dim arrayData As String(,) = dictDataTag.ElementAt(0).Value
-                        handleID = dictDataTag.ElementAt(0).Key
-                        If IsArray(arrayData) = True Then
-                            custdata.Clear()
-                            For i As Integer = 1 To arrayData.GetUpperBound(1)
-                                Dim nameField As String = arrayData(0, i)
-                                Dim valStr As String = arrayData(1, i)
-                                Dim deskField As String = arrayData(2, i)
-                                Dim Acustim As Customer = New Customer()
-                                'Acustim.name_Field = nameField
-                                Acustim.Имя_свойства = deskField
-                                Acustim.Значение = valStr
-                                custdata.Add(Acustim)
-                            Next i
-                        End If
-                    End If
+                    Dim listTagItemSelect As List(Of Object) = ItemSelect.Tag 'считываем скрытые данные
+                    Dim dbDrawing As Database = listTagItemSelect(0)
+                    Dim dataObject As StructureElement = listTagItemSelect(2)
+                    Dim tablePS As String = dataObject.TablePS
+                    Dim arrayFieldPS As String(,) = {}
+                    Dim boolReadTablePS As Boolean = CadastralTools.TemplateXML.FuncReadTablePSToXML(PutchFileTemplateXml, tablePS, arrayFieldPS)
+                    Dim keyParam As String = dataObject.KeyParameter
+                    Dim dictParam As Dictionary(Of String, Object) = CadastralTools.JsonValidator.DeserializeJsonToDictionary(keyParam)
+                    Dim custdata As ObservableCollection(Of WPFDataGrid) = New ObservableCollection(Of WPFDataGrid)
+                    custdata = CadastralTools.WPFDataGrid.createDataForCustomerDataGrid(arrayFieldPS, keyParam)
+                    PropertyGridObject.ItemsSource = custdata
                     PropertyGridObject.HeadersVisibility = False
                     PropertyGridObject.Columns(0).Visibility = False
                     Dim pI As TreeViewItem = ItemSelect.Parent
-                    Dim arrayDataTag As String() = {pI.Header, handleID, nameDrawing, putchDrawing, statusXRef}
-                    PropertyGridObject.Tag = arrayDataTag
-                    PropertyGridObject.ItemsSource = custdata
+                    'Dim arrayDataTag As String() = {pI.Header, handleID, nameDrawing, putchDrawing, statusXRef}
+                    'PropertyGridObject.Tag = arrayDataTag
                 End If
             End If
         End If

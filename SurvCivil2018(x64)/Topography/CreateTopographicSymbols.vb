@@ -54,7 +54,7 @@ Public Class CreateTopographicSymbols
             If IO.File.Exists(PutchFileTemplateDwg) = True Then
                 PutchFileTemplateXml = TOPOSymbols.createTemplateXML(PutchFileTemplateDwg)
                 If IO.File.Exists(PutchFileTemplateXml) = True Then
-                    MsgBox("Шаблон успешно сосдан!!!")
+                    MsgBox("Шаблон успешно создан!!!")
                 End If
             End If
         Else
