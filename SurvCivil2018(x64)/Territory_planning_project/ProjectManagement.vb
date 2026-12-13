@@ -12,7 +12,7 @@ Public Class ProjectManagement
         '========================================================================================
         Dim UserSize As Drawing.Size = New Drawing.Size(350, 620)
         'landProject.DockEnabled = DockSides.Left + DockSides.Right
-        landProject.AddVisual("Диспетчер проектов", PaletteLandProject)
+        landProject.AddVisual("Диспетчер проектов", PaletteLandProject, True)
         landProject.Size = UserSize
         landProject.Visible = True
     End Sub

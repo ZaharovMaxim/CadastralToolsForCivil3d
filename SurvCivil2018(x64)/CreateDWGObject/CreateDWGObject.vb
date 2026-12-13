@@ -21,6 +21,12 @@ Public Class CreateDWGObject
     '===================================================================================================
     'создание полилинии из полигона (внешний контур + внутренние островки)
     Public Function createPolylineByPolygon(ByVal polygon As NetTopologySuite.Geometries.Polygon, Optional ByRef ringPolyline As Polyline = Nothing) As Polyline
+        Return createPolylineByPolygon(polygon, ringPolyline, Nothing)
+    End Function
+
+    ' Возвращает также идентификаторы островков в порядке внутренних колец полигона.
+    Public Function createPolylineByPolygon(ByVal polygon As NetTopologySuite.Geometries.Polygon, ByRef ringPolyline As Polyline,
+                                            ByVal islandIds As List(Of ObjectId)) As Polyline
         createPolylineByPolygon = Nothing
         If IsNothing(DBDrawing) = False Then
             If IsNothing(polygon) = False Then
@@ -95,6 +101,7 @@ Public Class CreateDWGObject
                                 islandPolyline.LineWeight = ringPolyline.LineWeight
                                 acBlkTblRec.AppendEntity(islandPolyline)
                                 acTrans.AddNewlyCreatedDBObject(islandPolyline, True)
+                                If islandIds IsNot Nothing Then islandIds.Add(islandPolyline.ObjectId)
                             End If
                         Next j
                         acTrans.Commit()

@@ -1,4 +1,5 @@
-﻿Imports System.Collections.ObjectModel
+﻿Imports AecPS = Autodesk.Aec.PropertyData.DatabaseServices
+Imports System.Collections.ObjectModel
 Imports System.IO
 Imports System.Windows
 Imports System.Windows.Controls
@@ -10,7 +11,6 @@ Imports Autodesk.AutoCAD.EditorInput
 Imports Autodesk.AutoCAD.Geometry
 Imports Application = Autodesk.AutoCAD.ApplicationServices.Application
 Imports System.Environment
-Imports System.Xml
 Imports System.ComponentModel
 Imports NetTopologySuite.Geometries
 Imports NetTopologySuite.IO
@@ -20,7 +20,6 @@ Imports CadastralTools
 Imports Microsoft.Office.Interop.Word
 Imports Document = Autodesk.AutoCAD.ApplicationServices.Document
 Imports Editor = Autodesk.AutoCAD.EditorInput.Editor
-Imports XmlNode = System.Xml.XmlNode
 
 Public Class XRefHighlighter
     Public Shared Sub HighlightXRefEntity(xrefName As String, handleID As String)
@@ -67,10 +66,129 @@ Public Class TerritoryPlanProject
     Public PutchFileTemplateXml As String = ""
     Public PutchSemanticData As String = ""
     Public Shared custdata As ObservableCollection(Of Customer) = New ObservableCollection(Of Customer)
+    Private WithEvents selectionDocument As Document
+    Private WithEvents selectionDocuments As DocumentCollection
+    Private ReadOnly pickOrder As New List(Of ObjectId)
+    Private screenRows As ObservableCollection(Of WPFDataGrid)
+    Private dictPropertyTablePs As Dictionary(Of String, String(,)) = New Dictionary(Of String, String(,))
 
-    Private WithEvents _editor As Autodesk.AutoCAD.EditorInput.Editor
-    Private foundNodes As New List(Of TreeNode)()
-    Private currentIndex As Integer = -1
+    ' Два доступных только для чтения столбца для свойств из чертежа.
+    Public Class ScreenProperty
+        Public ReadOnly Property Свойство As String
+        Public ReadOnly Property Значение As String
+
+        Public Sub New(caption As String, value As String)
+            Свойство = caption
+            Значение = value
+        End Sub
+    End Class
+
+    Private Sub StartSelectionTracking(sender As Object, e As RoutedEventArgs) Handles Me.Loaded
+        selectionDocuments = Application.DocumentManager
+        TrackSelectionIn(selectionDocuments.MdiActiveDocument)
+    End Sub
+
+    Private Sub StopSelectionTracking(sender As Object, e As RoutedEventArgs) Handles Me.Unloaded
+        TrackSelectionIn(Nothing)
+        selectionDocuments = Nothing
+    End Sub
+
+    Private Sub ActiveDrawingChanged(sender As Object, e As DocumentCollectionEventArgs) Handles selectionDocuments.DocumentActivated
+        TrackSelectionIn(e.Document)
+    End Sub
+
+    Private Sub DrawingClosing(sender As Object, e As DocumentCollectionEventArgs) Handles selectionDocuments.DocumentToBeDestroyed
+        If e.Document Is selectionDocument Then TrackSelectionIn(Nothing)
+    End Sub
+
+    Private Sub TrackSelectionIn(doc As Document)
+        If selectionDocument IsNot doc Then
+            selectionDocument = doc
+            pickOrder.Clear()
+            ClearScreenProperties()
+        End If
+        If doc IsNot Nothing Then ShowLastSelectedProperties()
+    End Sub
+
+    Private Sub ClearScreenProperties()
+        If screenRows IsNot Nothing AndAlso PropertyGridObject.ItemsSource Is screenRows Then
+            PropertyGridObject.ItemsSource = Nothing
+            PropertyGridObject.Tag = Nothing
+        End If
+        screenRows = Nothing
+    End Sub
+
+    ''' <summary>Показывает в палитре наборы PropertySet последнего добавленного к выделению объекта.
+    ''' При снятии его выделения показывает предыдущий объект, который ещё выделен.</summary>
+    Private Sub ShowLastSelectedProperties() Handles selectionDocument.ImpliedSelectionChanged
+        Dim doc = selectionDocument
+        If doc Is Nothing OrElse doc IsNot Application.DocumentManager.MdiActiveDocument Then Return
+        Try
+            Dim selection = doc.Editor.SelectImplied()
+            If selection.Status <> PromptStatus.OK OrElse selection.Value.Count = 0 Then
+                pickOrder.Clear()
+                ClearScreenProperties()
+                Return
+            End If
+
+            Dim ids = selection.Value.GetObjectIds()
+            Dim selected As New HashSet(Of ObjectId)(ids)
+            pickOrder.RemoveAll(Function(id) Not selected.Contains(id))
+            Dim known As New HashSet(Of ObjectId)(pickOrder)
+            For Each id In ids
+                If known.Add(id) Then pickOrder.Add(id)
+            Next
+
+            Using tr = doc.Database.TransactionManager.StartOpenCloseTransaction()
+                Dim entity = DirectCast(tr.GetObject(pickOrder(pickOrder.Count - 1), OpenMode.ForRead), Entity)
+                Dim dataObject As CadastralTools.StructureElement = Nothing
+                Dim boolReadData As Boolean = FuncXRecords.getXRecords(entity, dataObject)
+                If Not boolReadData OrElse dataObject Is Nothing Then
+                    ClearScreenProperties()
+                    Return
+                End If
+                Dim tablePS As String = dataObject.TablePS
+                Dim arrayFieldPS As String(,) = {}
+                Dim boolReadTablePS As Boolean = CadastralTools.TemplateXML.FuncReadTablePSToXML(PutchFileTemplateXml, tablePS, arrayFieldPS)
+                Dim keyParam As String = dataObject.KeyParameter
+                Dim dictParam As Dictionary(Of String, Object) = CadastralTools.JsonValidator.DeserializeJsonToDictionary(keyParam)
+                Dim custdata As ObservableCollection(Of WPFDataGrid) = New ObservableCollection(Of WPFDataGrid)
+                custdata = CadastralTools.WPFDataGrid.createDataForCustomerDataGrid(arrayFieldPS, keyParam)
+                screenRows = custdata
+                PropertyGridObject.Tag = Nothing
+                DisplayEditableProperties(screenRows, entity.ObjectId, dataObject)
+            End Using
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+            ClearScreenProperties()
+            doc.Editor.WriteMessage(vbLf & "Не удалось прочитать PropertySet выбранного объекта: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub ShowObjectPropertyRows(rows As ObservableCollection(Of WPFDataGrid))
+        PropertyGridObject.ItemsSource = rows
+        PropertyGridObject.HeadersVisibility = System.Windows.Controls.DataGridHeadersVisibility.None
+    End Sub
+
+    Private Sub ShowEmptyPropertySet(nameTablePS As String, group As TreeViewItem)
+        PropertyGridObject.Tag = group
+        Dim fields As String(,) = Nothing
+        If Not String.IsNullOrWhiteSpace(nameTablePS) AndAlso Not dictPropertyTablePs.TryGetValue(nameTablePS, fields) Then
+            If TemplateXML.FuncReadTablePSToXML(PutchFileTemplateXml, nameTablePS, fields) Then
+                dictPropertyTablePs(nameTablePS) = fields
+            End If
+        End If
+
+        Dim rows As New ObservableCollection(Of WPFDataGrid)
+        If fields IsNot Nothing AndAlso fields.Length > 0 Then
+            rows = WPFDataGrid.createDataForCustomerDataGrid(fields, "{}")
+            For Each row In rows
+                row.Значение = String.Empty
+            Next
+        End If
+        ShowObjectPropertyRows(rows)
+    End Sub
+
+    Private lastSearchMatch As TreeViewItem
     Public listCadastralObject As New List(Of StructureElement)
 
     Public Enum SearchFromEndMode
@@ -308,7 +426,7 @@ Public Class TerritoryPlanProject
                     End If
 
                     Dim setIds As ObjectIdCollection =
-                    Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entObject)
+                    Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entObject)
                     If setIds Is Nothing OrElse setIds.Count = 0 Then
                         Continue For
                     End If
@@ -320,9 +438,9 @@ Public Class TerritoryPlanProject
                             Continue For
                         End If
 
-                        Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet =
+                        Dim pset As Autodesk.Aec.PropertyData.DatabaseServices.PropertySet =
                         TryCast(acTrans.GetObject(psId, OpenMode.ForRead, False, False),
-                                Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
+                                Autodesk.Aec.PropertyData.DatabaseServices.PropertySet)
                         If pset Is Nothing Then
                             Continue For
                         End If
@@ -332,7 +450,7 @@ Public Class TerritoryPlanProject
                             Continue For
                         End If
 
-                        Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection =
+                        Dim psetDataColl As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetDataCollection =
                         pset.PropertySetData
                         If psetDataColl Is Nothing OrElse psetDataColl.Count = 0 Then
                             Continue For
@@ -342,7 +460,7 @@ Public Class TerritoryPlanProject
                         Dim countArrayData As Integer = 0
                         For j As Integer = 0 To psetDataColl.Count - 1
                             Try
-                                Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData =
+                                Dim pTempData As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetData =
                                 psetDataColl.Item(j)
                                 If pTempData Is Nothing Then
                                     Continue For
@@ -383,7 +501,6 @@ Public Class TerritoryPlanProject
         End Try
         Return result
     End Function
-
     '===================================================================================================================
     'функция читает характеристики объектов из внешних ссылок
     Public Shared Function getPropertySetEntityXRef(ByVal putchDWG As String) As Dictionary(Of String, Dictionary(Of String, String(,)))
@@ -416,7 +533,7 @@ Public Class TerritoryPlanProject
                             Continue For
                         End If
 
-                        Dim setIds As ObjectIdCollection = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entObject)
+                        Dim setIds As ObjectIdCollection = Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entObject)
                         If setIds Is Nothing OrElse setIds.Count = 0 Then
                             Continue For
                         End If
@@ -428,9 +545,9 @@ Public Class TerritoryPlanProject
                                 Continue For
                             End If
 
-                            Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet =
+                            Dim pset As Autodesk.Aec.PropertyData.DatabaseServices.PropertySet =
                             TryCast(sourceTr.GetObject(psId, OpenMode.ForRead, False, False),
-                                    Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
+                                    Autodesk.Aec.PropertyData.DatabaseServices.PropertySet)
                             If pset Is Nothing Then
                                 Continue For
                             End If
@@ -447,7 +564,7 @@ Public Class TerritoryPlanProject
                                 deskTable = nameTable
                             End If
 
-                            Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
+                            Dim psetDataColl As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
                             If psetDataColl Is Nothing OrElse psetDataColl.Count = 0 Then
                                 Continue For
                             End If
@@ -456,7 +573,7 @@ Public Class TerritoryPlanProject
                             Dim countArrayData As Integer = 0
                             For j As Integer = 0 To psetDataColl.Count - 1
                                 Try
-                                    Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData = psetDataColl.Item(j)
+                                    Dim pTempData As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetData = psetDataColl.Item(j)
                                     If pTempData Is Nothing Then
                                         Continue For
                                     End If
@@ -575,7 +692,7 @@ Public Class TerritoryPlanProject
                         End If
 
                         Dim setIds As ObjectIdCollection =
-                        Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(acEnt)
+                        Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(acEnt)
                         If setIds Is Nothing OrElse setIds.Count = 0 Then
                             tr.Abort()
                             Return False
@@ -586,9 +703,9 @@ Public Class TerritoryPlanProject
                                 Continue For
                             End If
 
-                            Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet =
+                            Dim pset As Autodesk.Aec.PropertyData.DatabaseServices.PropertySet =
                             TryCast(tr.GetObject(psId, OpenMode.ForRead, False, False),
-                                    Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
+                                    Autodesk.Aec.PropertyData.DatabaseServices.PropertySet)
                             If pset Is Nothing Then
                                 Continue For
                             End If
@@ -614,14 +731,14 @@ Public Class TerritoryPlanProject
                             ' Открываем pset на запись (только теперь, когда знаем, что будем писать)
                             pset.UpgradeOpen()
 
-                            Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection =
+                            Dim psetDataColl As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetDataCollection =
                             pset.PropertySetData
                             If psetDataColl Is Nothing OrElse psetDataColl.Count = 0 Then
                                 Continue For
                             End If
 
                             For j As Integer = 0 To psetDataColl.Count - 1
-                                Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData =
+                                Dim pTempData As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetData =
                                 psetDataColl.Item(j)
                                 If pTempData Is Nothing Then
                                     Continue For
@@ -641,14 +758,14 @@ Public Class TerritoryPlanProject
                                     If String.Equals(dataField, nameField, StringComparison.OrdinalIgnoreCase) Then
                                         Try
                                             Select Case pTempData.DataType
-                                                Case Autodesk.AEC.PropertyData.DataType.Real
+                                                Case Autodesk.Aec.PropertyData.DataType.Real
                                                     Dim realData As Double = 0
                                                     If Not String.IsNullOrWhiteSpace(value) Then
                                                         Double.TryParse(value, Globalization.NumberStyles.Any,
                                                                     Globalization.CultureInfo.InvariantCulture, realData)
                                                     End If
                                                     pTempData.SetData(realData)
-                                                Case Autodesk.AEC.PropertyData.DataType.Integer
+                                                Case Autodesk.Aec.PropertyData.DataType.Integer
                                                     Dim intData As Integer = 0
                                                     If Not String.IsNullOrWhiteSpace(value) Then
                                                         Integer.TryParse(value, intData)
@@ -689,9 +806,6 @@ Public Class TerritoryPlanProject
 
         Return setPropertySetEntityXRef
     End Function
-
-
-
     Private Function IsObjectInXRef(objId As ObjectId, tr As Transaction) As Boolean
         Dim blkRef As BlockReference = TryCast(tr.GetObject(objId, OpenMode.ForRead), BlockReference)
 
@@ -703,47 +817,6 @@ Public Class TerritoryPlanProject
         End If
 
         Return False
-    End Function
-
-    Public Shared Function SelectXRefEntityByPoint(xrefName As String) As ObjectId
-        Dim doc As Document = Application.DocumentManager.MdiActiveDocument
-        Dim db As Database = doc.Database
-        Dim ed As Editor = doc.Editor
-
-        ' Запрос точки выбора у пользователя
-        Dim ppo As New PromptPointOptions(vbLf & "Выберите примитив во внешней ссылке: ")
-        Dim ppr As PromptPointResult = ed.GetPoint(ppo)
-
-        If ppr.Status <> PromptStatus.OK Then
-            Return ObjectId.Null
-        End If
-
-        Using trans As Transaction = db.TransactionManager.StartTransaction()
-            Try
-                ' Используем выбор по точке
-                'Dim psr As PromptSelectionResult = ed.SelectAtPoint(ppr.Value)
-
-                'If psr.Status = PromptStatus.OK Then
-                '    For Each selectedId As ObjectId In psr.Value.GetObjectIds()
-                '        Dim ent As Entity = trans.GetObject(selectedId, OpenMode.ForRead)
-
-                '        ' Проверяем, принадлежит ли объект нужной внешней ссылке
-                '        If IsEntityInXRef(ent, xrefName, trans) Then
-                '            trans.Commit()
-                '            ed.WriteMessage(vbLf & "Выбран примитив: " & ent.Handle.ToString())
-                '            Return selectedId
-                '        End If
-                '    Next
-                'End If
-
-                trans.Commit()
-            Catch ex As Exception
-                ed.WriteMessage(vbLf & "Ошибка выбора: " & ex.Message)
-                trans.Abort()
-            End Try
-        End Using
-
-        Return ObjectId.Null
     End Function
 
     Private Function IsEntityInXRef(ent As Entity, xrefName As String, trans As Transaction) As Boolean
@@ -786,6 +859,7 @@ Public Class TerritoryPlanProject
     'запуск палитры
     Public Sub New()
         InitializeComponent()
+        AddHandler TreeViewDWG.PreviewMouseLeftButtonUp, AddressOf PaletteTree.ExpandClickedBranch
         Dim arrayXRef As String(,) = {}
         'ветка чертежей
         Dim node0 As TreeViewItem = New TreeViewItem
@@ -793,14 +867,6 @@ Public Class TerritoryPlanProject
         node0.Name = "FileNameDWG"
         node0.FontSize = 16
         node0.Tag = {"FileNameDWG"}
-
-        'ветка буферные зоны
-        Dim node1 As TreeViewItem = New TreeViewItem
-        node1.Header = "Буферные зоны"
-        node1.Name = "BufferZone"
-        node1.FontSize = 16
-        node1.Tag = {"BufferZone"}
-
         Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
         Dim db As Database = acDoc.Database
         Try
@@ -819,6 +885,7 @@ Public Class TerritoryPlanProject
         Dim dictTemplates As Dictionary(Of String, String) = TemplateXML.readTemplatesXML(generalDidectory)
         If dictTemplates.Count > 0 Then
             PutchFileTemplateXml = dictTemplates.ElementAt(0).Value
+            dictPropertyTablePs.Clear()
             PutchFileTemplateDwg = PutchFileTemplateXml.Replace(".xml", ".dwg")
             PutchSemanticData = generalDidectory & "\FileResources\Sample\Semantic\FieldData.xml"
         Else
@@ -826,30 +893,9 @@ Public Class TerritoryPlanProject
             Exit Sub
         End If
         TreeViewDWG.Items.Add(node0)
-        TreeViewDWG.Items.Add(node1)
     End Sub
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'изменение размера палитры
-    Private Sub TerritoryPlanProject_SizeChanged(sender As Object, e As SizeChangedEventArgs) Handles Me.SizeChanged
-        Try
-            Dim s1 As Double = Me.Height 'ширина формы (палитры)
-            Dim s2 As Double = Me.Width
-            If s1 > 620 Then
-                GridDWG.Height = s1 - 10
-                TreeViewDWG.Height = s1 - 300
-            End If
-            If s2 > 350 Then
-                GridDWG.Width = s2 - 10
-                TreeViewDWG.Width = s2 - 20
-                PropertyGridObject.Width = s2 - 20
-            Else
-                GridDWG.Width = 340
-                TreeViewDWG.Width = 320
-                PropertyGridObject.Width = 320
-            End If
-        Catch ex As Exception
-        End Try
-    End Sub
+
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'выбор узла дерева
     Private Sub TreeViewDWG_SelectedItemChanged(sender As Object, e As RoutedPropertyChangedEventArgs(Of Object)) Handles TreeViewDWG.SelectedItemChanged
@@ -864,185 +910,23 @@ Public Class TerritoryPlanProject
             If IsNothing(ItemSelect) = False Then
                 Dim typeItem As String = ItemSelect.Name 'тип выбранной ветки
                 If typeItem Like "FileNameDWG" Then
-                    Dim arrayXRef As String(,) = {}
-                    Dim boolReadXRef As Boolean = getXRefDwg(arrayXRef)
-                    If arrayXRef.Length > 0 Then
-                        For i As Integer = 0 To arrayXRef.GetUpperBound(1)
-                            Dim nameDrawing As String = arrayXRef(0, i)
-                            Dim putchDrawing As String = arrayXRef(1, i)
-                            Dim statusXRef As String = arrayXRef(2, i)
-                            Dim Node0 As TreeViewItem = New TreeViewItem
-                            Node0.Header = nameDrawing
-                            Node0.Tag = {"xRefDwg", nameDrawing, putchDrawing, statusXRef}
-                            Node0.Name = "xRefDwg"
-                            Node0.FontSize = 14
-                            ItemSelect.Items.Add(Node0)
-                        Next i
+                    If ItemSelect.Items.Count = 0 Then
+                        Dim arrayXRef As String(,) = {}
+                        Dim boolReadXRef As Boolean = getXRefDwg(arrayXRef)
+                        If arrayXRef.Length > 0 Then
+                            For i As Integer = 0 To arrayXRef.GetUpperBound(1)
+                                Dim nameDrawing As String = arrayXRef(0, i)
+                                Dim putchDrawing As String = arrayXRef(1, i)
+                                Dim statusXRef As String = arrayXRef(2, i)
+                                Dim Node0 As TreeViewItem = New TreeViewItem
+                                Node0.Header = nameDrawing
+                                Node0.Tag = {"xRefDwg", nameDrawing, putchDrawing, statusXRef}
+                                Node0.Name = "xRefDwg"
+                                Node0.FontSize = 15
+                                ItemSelect.Items.Add(Node0)
+                            Next i
+                        End If
                     End If
-                ElseIf typeItem Like "BufferZone" Then
-                    Dim arrayTagItemSelect As String() = ItemSelect.Tag 'считываем скрытые данные
-                    Dim putchXML As String = arrayTagItemSelect(1)
-                    If Directory.Exists(putchXML) = True Then
-                        For Each fileXML As String In Directory.GetFiles(putchXML, "*.xml")
-                            Dim reader As XmlReader = XmlReader.Create(fileXML)
-                            Try
-                                While reader.Read()
-                                    If reader.NodeType = XmlNodeType.Element Then
-                                        If reader.Name Like "TypeBuffer" Then
-                                            If reader.HasAttributes = True Then
-                                                While reader.MoveToNextAttribute()
-                                                    Dim name As String = reader.Name
-                                                    Dim value As String = reader.Value
-                                                    If name Like "Desk" Then
-                                                        If value.Trim.Length > 0 Then
-                                                            Dim Node0 As TreeViewItem = New TreeViewItem
-                                                            Node0.Header = value
-                                                            Dim arrayRec As String() = {"TypeBuffer", name, value, fileXML}
-                                                            Node0.Tag = arrayRec
-                                                            Node0.Name = "TypeBuffer"
-                                                            Node0.FontSize = 14
-                                                            ItemSelect.Items.Add(Node0)
-                                                        End If
-                                                    End If
-                                                End While
-                                            End If
-                                        End If
-                                    End If
-                                End While
-                            Catch ex As System.Xml.XmlException
-                            End Try
-                            reader.Close()
-                        Next
-                    End If
-                ElseIf typeItem Like "TypeBuffer" Then
-                    Dim arrayTagItemSelect As String() = ItemSelect.Tag 'считываем скрытые данные
-                    Dim nameType As String = arrayTagItemSelect(2)
-                    Dim putchXML As String = arrayTagItemSelect(3)
-                    If File.Exists(putchXML) = True Then
-                        Dim reader As XmlReader = XmlReader.Create(putchXML)
-                        Dim boolReadFile As Boolean = False
-                        While reader.Read()
-                            Try
-                                If reader.NodeType = XmlNodeType.Element Then
-                                    If reader.Name Like "TypeBuffer" Then
-                                        If reader.HasAttributes = True Then
-                                            While reader.MoveToNextAttribute()
-                                                Dim name As String = reader.Name
-                                                Dim value As String = reader.Value
-                                                If name Like "Desk" Then
-                                                    If value.Trim.Length > 0 Then
-                                                        If value Like nameType Then
-                                                            boolReadFile = True
-                                                        Else
-                                                            boolReadFile = False
-                                                        End If
-                                                    End If
-                                                End If
-                                            End While
-                                        End If
-                                    Else
-                                        If boolReadFile = True Then
-                                            If reader.Name Like "NamePipeLine" Then
-                                                If reader.HasAttributes = True Then
-                                                    Dim arrayRec As String() = {"NamePipeLine", "", "", putchXML}
-                                                    Dim countArrayRec As Integer = 1
-                                                    While reader.MoveToNextAttribute()
-                                                        Dim name As String = reader.Name
-                                                        Dim value As String = reader.Value
-                                                        If name Like "Desk" Then
-                                                            arrayRec(1) = reader.Value
-                                                        ElseIf name Like "Document" Then
-                                                            arrayRec(2) = reader.Value
-                                                        End If
-                                                    End While
-                                                    If arrayRec(1).Trim.Length > 0 Then
-                                                        Dim Node0 As TreeViewItem = New TreeViewItem
-                                                        Node0.Header = arrayRec(1)
-                                                        Node0.Tag = arrayRec
-                                                        Node0.Name = arrayRec(0)
-                                                        Node0.FontSize = 12
-                                                        ItemSelect.Items.Add(Node0)
-                                                    End If
-                                                End If
-                                            End If
-                                        End If
-                                    End If
-                                End If
-                            Catch ex As System.Xml.XmlException
-                            End Try
-                        End While
-                        reader.Close()
-                    End If
-                ElseIf typeItem Like "NamePipeLine" Then
-                    Dim arrayTagItemSelect As String() = ItemSelect.Tag 'считываем скрытые данные
-                    Dim nameType As String = arrayTagItemSelect(1)
-                    Dim putchXML As String = arrayTagItemSelect(3)
-                    If File.Exists(putchXML) = True Then
-                        Dim reader As XmlReader = XmlReader.Create(putchXML)
-                        Dim boolReadFile As Boolean = False
-                        While reader.Read()
-                            Try
-                                If reader.NodeType = XmlNodeType.Element Then
-                                    If reader.Name Like "NamePipeLine" Then
-                                        If reader.HasAttributes = True Then
-                                            While reader.MoveToNextAttribute()
-                                                Dim name As String = reader.Name
-                                                Dim value As String = reader.Value
-                                                If name Like "Desk" Then
-                                                    If value.Trim.Length > 0 Then
-                                                        If value Like nameType Then
-                                                            boolReadFile = True
-                                                        Else
-                                                            boolReadFile = False
-                                                        End If
-                                                    End If
-                                                End If
-                                            End While
-                                        End If
-                                    Else
-                                        If boolReadFile = True Then
-                                            If reader.Name Like "PipeLine" Then
-                                                If reader.HasAttributes = True Then
-                                                    Dim arrayRec As String() = {"PipeLine", "", "", putchXML}
-                                                    Dim countArrayRec As Integer = 1
-                                                    While reader.MoveToNextAttribute()
-                                                        Dim name As String = reader.Name
-                                                        Dim value As String = reader.Value
-                                                        If name Like "Desk" Then
-                                                            arrayRec(1) = reader.Value
-                                                        ElseIf name Like "Offset" Then
-                                                            arrayRec(2) = reader.Value
-                                                        End If
-                                                    End While
-                                                    If arrayRec(1).Trim.Length > 0 Then
-                                                        Dim Node0 As TreeViewItem = New TreeViewItem
-                                                        Node0.Header = arrayRec(1)
-                                                        Node0.Tag = arrayRec
-                                                        Node0.Name = arrayRec(0)
-                                                        Node0.FontSize = 12
-                                                        ItemSelect.Items.Add(Node0)
-                                                    End If
-                                                End If
-                                            End If
-                                        End If
-                                    End If
-                                End If
-                            Catch ex As System.Xml.XmlException
-                            End Try
-                        End While
-                        reader.Close()
-                    End If
-                ElseIf typeItem Like "PipeLine" Then
-                    Dim arrayTagItemSelect As String() = ItemSelect.Tag 'считываем скрытые данные
-                    Dim offst As Double = Val(arrayTagItemSelect(2))
-                    custdata.Clear()
-                    Dim Acustim As Customer = New Customer()
-                    Acustim.Имя_свойства = "Размер зоны"
-                    Acustim.Значение = offst
-                    custdata.Add(Acustim)
-                    PropertyGridObject.HeadersVisibility = False
-                    PropertyGridObject.Tag = arrayTagItemSelect
-                    PropertyGridObject.ItemsSource = custdata
                 ElseIf typeItem Like "xRefDwg" Then
                     'считываем все объекты с чертежа
                     Dim arrayTagItemSelect As String() = ItemSelect.Tag 'считываем скрытые данные
@@ -1051,23 +935,29 @@ Public Class TerritoryPlanProject
                         Dim putchDrawing As String = arrayTagItemSelect(2)
                         Dim statusXRef As String = arrayTagItemSelect(3)
                         Dim dictCadastralObject As New Dictionary(Of String, List(Of StructureElement))
-                        Dim listTag As List(Of Object) = New List(Of Object)
-                        If statusXRef.Trim.Length > 0 Then
-                            If File.Exists(putchDrawing) = True Then
-                                Using sourceDb As New Database(False, True)
-                                    Try
-                                        sourceDb.ReadDwgFile(putchDrawing, System.IO.FileShare.Read, True, String.Empty)
-                                        listCadastralObject = SelectCadastralObject.getCadastralObject(sourceDb)
-                                        listTag.Add(sourceDb)
-                                    Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                                    End Try
-                                End Using
-                            End If
+                        Dim host = Application.DocumentManager.MdiActiveDocument.Database
+                        Dim drawing As Database = host
+                        If Not String.IsNullOrEmpty(statusXRef) Then
+                            drawing = Nothing
+                            Dim graph = host.GetHostDwgXrefGraph(False)
+                            For i = 1 To graph.NumNodes - 1
+                                Dim node = graph.GetXrefNode(i)
+                                If node.XrefStatus = XrefStatus.Resolved AndAlso String.Equals(node.Name, nameDrawing, StringComparison.OrdinalIgnoreCase) Then
+                                    drawing = node.Database
+                                    Exit For
+                                End If
+                            Next
+                        End If
+                        If drawing IsNot Nothing Then
+                            listCadastralObject = SelectCadastralObject.getCadastralObject(drawing)
+                        ElseIf File.Exists(putchDrawing) Then
+                            ' Для выгруженной ссылки доступен просмотр дерева, но приблизить её нельзя.
+                            Using sourceDb As New Database(False, True)
+                                sourceDb.ReadDwgFile(putchDrawing, IO.FileShare.Read, True, String.Empty)
+                                listCadastralObject = SelectCadastralObject.getCadastralObject(sourceDb)
+                            End Using
                         Else
-                            Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                            Dim db As Database = acDoc.Database
-                            listCadastralObject = SelectCadastralObject.getCadastralObject(db)
-                            listTag.Add(db)
+                            Return
                         End If
                         If listCadastralObject.Count > 0 Then
                             dictCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectByTablePS(listCadastralObject)
@@ -1082,9 +972,7 @@ Public Class TerritoryPlanProject
                                 Dim Node0 As TreeViewItem = New TreeViewItem
                                 Node0.Header = deskTable
                                 Node0.Name = "TablePS"
-                                listTag.Add(nameTable)
-                                listTag.Add(dictCadastralObject)
-                                Node0.Tag = listTag
+                                Node0.Tag = New List(Of Object) From {drawing, nameTable, dictCadastralObject}
                                 Node0.FontSize = 12
                                 ItemSelect.Items.Add(Node0)
                             Next i
@@ -1092,8 +980,9 @@ Public Class TerritoryPlanProject
                     End If
                 ElseIf typeItem Like "TablePS" Then
                     Dim listTagSelect As List(Of Object) = ItemSelect.Tag 'считываем скрытые данные
+                    Dim nameTablePS As String = listTagSelect(1)
+                    ShowEmptyPropertySet(nameTablePS, ItemSelect)
                     If ItemSelect.Items.Count = 0 Then
-                        Dim nameTablePS As String = listTagSelect(1)
                         Dim dictParentCadastralObject As Dictionary(Of String, List(Of StructureElement)) = listTagSelect(2)
                         Dim dictCadastralObject As New Dictionary(Of String, List(Of StructureElement))
                         dictCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectByDesk(nameTablePS, dictParentCadastralObject)
@@ -1104,7 +993,7 @@ Public Class TerritoryPlanProject
                                 Dim Node0 As TreeViewItem = New TreeViewItem
                                 Node0.Header = deskObject
                                 Node0.Name = "DeskObject"
-                                Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), deskObject, dictCadastralObject}
+                                Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), deskObject, dictCadastralObject, nameTablePS}
                                 Node0.Tag = listTag
                                 Node0.FontSize = 12
                                 ItemSelect.Items.Add(Node0)
@@ -1113,9 +1002,11 @@ Public Class TerritoryPlanProject
                     End If
                 ElseIf typeItem Like "DeskObject" Then
                     Dim listTagSelect As List(Of Object) = ItemSelect.Tag 'считываем скрытые данные
+                    Dim deskObject As String = listTagSelect(1)
+                    Dim dictParentCadastralObject As Dictionary(Of String, List(Of StructureElement)) = listTagSelect(2)
+                    Dim nameTablePS As String = listTagSelect(3)
+                    ShowEmptyPropertySet(nameTablePS, ItemSelect)
                     If ItemSelect.Items.Count = 0 Then
-                        Dim deskObject As String = listTagSelect(1)
-                        Dim dictParentCadastralObject As Dictionary(Of String, List(Of StructureElement)) = listTagSelect(2)
                         Dim dictCadastralObject As New Dictionary(Of String, List(Of StructureElement))
                         dictCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectByNumber(deskObject, dictParentCadastralObject)
                         If dictCadastralObject.Count > 0 Then
@@ -1135,7 +1026,7 @@ Public Class TerritoryPlanProject
                                     Dim Node0 As TreeViewItem = New TreeViewItem
                                     Node0.Header = nameObject
                                     Node0.Name = "NameObject"
-                                    Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), nameObject, listElement}
+                                    Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), nameObject, listElement, nameTablePS}
                                     Node0.Tag = listTag
                                     Node0.FontSize = 12
                                     ItemSelect.Items.Add(Node0)
@@ -1145,6 +1036,7 @@ Public Class TerritoryPlanProject
                     End If
                 ElseIf typeItem Like "NameObject" Then
                     Dim listTagSelect As List(Of Object) = ItemSelect.Tag 'считываем скрытые данные
+                    ShowEmptyPropertySet(CStr(listTagSelect(3)), ItemSelect)
                     If ItemSelect.Items.Count = 0 Then
                         Dim nameObject As String = listTagSelect(1)
                         Dim listObject As List(Of StructureElement) = listTagSelect(2)
@@ -1165,378 +1057,494 @@ Public Class TerritoryPlanProject
                         End If
                     End If
                 ElseIf typeItem Like "Object" Then
-                    'заполняем таблицу
-                    Dim parentItem As TreeViewItem = ItemSelect.Parent
-                    Dim listTagItemSelect As List(Of Object) = ItemSelect.Tag 'считываем скрытые данные
-                    Dim dbDrawing As Database = listTagItemSelect(0)
-                    Dim dataObject As StructureElement = listTagItemSelect(2)
-                    Dim tablePS As String = dataObject.TablePS
-                    Dim arrayFieldPS As String(,) = {}
-                    Dim boolReadTablePS As Boolean = CadastralTools.TemplateXML.FuncReadTablePSToXML(PutchFileTemplateXml, tablePS, arrayFieldPS)
-                    Dim keyParam As String = dataObject.KeyParameter
-                    Dim dictParam As Dictionary(Of String, Object) = CadastralTools.JsonValidator.DeserializeJsonToDictionary(keyParam)
-                    Dim custdata As ObservableCollection(Of WPFDataGrid) = New ObservableCollection(Of WPFDataGrid)
-                    custdata = CadastralTools.WPFDataGrid.createDataForCustomerDataGrid(arrayFieldPS, keyParam)
-                    PropertyGridObject.ItemsSource = custdata
-                    PropertyGridObject.HeadersVisibility = False
-                    PropertyGridObject.Columns(0).Visibility = False
-                    Dim pI As TreeViewItem = ItemSelect.Parent
-                    'Dim arrayDataTag As String() = {pI.Header, handleID, nameDrawing, putchDrawing, statusXRef}
-                    'PropertyGridObject.Tag = arrayDataTag
+                    ShowTreeObjectProperties(ItemSelect)
                 End If
             End If
         End If
+    End Sub
+
+    Private Sub ShowTreeObjectProperties(item As TreeViewItem)
+        Dim tag = DirectCast(item.Tag, List(Of Object))
+        Dim dbDrawing = TryCast(tag(0), Database)
+        Dim dataObject = DirectCast(tag(2), StructureElement)
+        Dim arrayFieldPS As String(,) = {}
+        TemplateXML.FuncReadTablePSToXML(PutchFileTemplateXml, dataObject.TablePS, arrayFieldPS)
+        Dim rows = WPFDataGrid.createDataForCustomerDataGrid(arrayFieldPS, dataObject.KeyParameter)
+        Dim objectIdInTree = ObjectId.Null
+        Dim handleValue As Long
+        If dbDrawing IsNot Nothing AndAlso Not dbDrawing.IsDisposed AndAlso
+            Long.TryParse(dataObject.IdObject, Globalization.NumberStyles.HexNumber, Globalization.CultureInfo.InvariantCulture, handleValue) Then
+            dbDrawing.TryGetObjectId(New Handle(handleValue), objectIdInTree)
+        End If
+        DisplayEditableProperties(rows, objectIdInTree, dataObject)
     End Sub
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'кнопка наити объект
     Private Sub ButtonZoom_Click(sender As Object, e As RoutedEventArgs) Handles ButtonZoom.Click
-        Dim TreeViewControl As System.Windows.Controls.TreeView = TreeViewDWG
-        If IsNothing(TreeViewControl) = False Then
-            Dim itemSelectObject As Object = TreeViewControl.SelectedValue
-            If IsNothing(itemSelectObject) = False Then
-                If TypeOf itemSelectObject Is TreeViewItem Then
-                    Dim ItemSelect As TreeViewItem = itemSelectObject
-                    'Dim parentItem As TreeViewItem = FindRootTreeViewItem(ItemSelect)
-                    Dim parentItem As TreeViewItem = ItemSelect.Parent
-                    Dim arrayTagItemSelect As String() = parentItem.Tag 'считываем скрытые данные
-                    Dim typeXRef As String = arrayTagItemSelect(3)
-                    Dim putchDwg As String = arrayTagItemSelect(1)
-                    Dim dictDataTag As Dictionary(Of String, String(,)) = ItemSelect.Tag
-                    If dictDataTag.Count > 0 Then
-                        Dim idHandle As String = dictDataTag.ElementAt(0).Key
-                        If typeXRef.Trim.Length > 0 Then
-                            If File.Exists(putchDwg) = True Then
-                                Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = getEntityXRef(putchDwg, idHandle)
-                                Dim bound As Extents3d = acEnt.Bounds
-                                SubZoom.Zoom(bound.MinPoint, bound.MaxPoint, New Point3d(), 1)
-                                'XRefHighlighter.HighlightXRefEntity(arrayTagItemSelect(1), idHandle)
-                            End If
-                        Else
-                            Dim acDoc As Document = Application.DocumentManager.MdiActiveDocument
-                            Dim db As Database = acDoc.Database
-                            Dim ed As Editor = acDoc.Editor
-                            Using tr As Transaction = db.TransactionManager.StartTransaction()
-                                Dim idEnt As ObjectId = AcadFunction.FuncReturnObjectID(idHandle)
-                                Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(idEnt, OpenMode.ForRead)
-                                Dim bound As Extents3d = acEnt.Bounds
-                                'Dim centerPoint As Point3d = New Point3d((bound.MaxPoint.X + bound.MinPoint.X) / 2, (bound.MaxPoint.Y + bound.MinPoint.Y) / 2, 0)
-                                'Dim minPoint1 As Point3d = New Point3d(centerPoint.X - 10, centerPoint.Y - 10, 0)
-                                'Dim maxPoint1 As Point3d = New Point3d(centerPoint.X + 10, centerPoint.Y + 10, 0)
-                                SubZoom.Zoom(bound.MaxPoint, bound.MinPoint, New Point3d(), 1)
-                                tr.Commit()
-                                'SubZoom.Zoom(bound.MinPoint, bound.MaxPoint, New Point3d(), 1)
-                            End Using
-                        End If
-                    End If
-                End If
+        Dim item = TryCast(TreeViewDWG.SelectedItem, TreeViewItem)
+        If item Is Nothing OrElse item.Name <> "Object" Then Return
+        Dim doc = Application.DocumentManager.MdiActiveDocument
+        If doc Is Nothing Then Return
+        Try
+            Dim tag = TryCast(item.Tag, List(Of Object))
+            If tag Is Nothing OrElse tag.Count < 3 Then Throw New InvalidOperationException("Узел не содержит данных объекта.")
+            Dim source = TryCast(tag(0), Database)
+            Dim data = TryCast(tag(2), StructureElement)
+            Dim number As Long
+            If data Is Nothing OrElse Not Long.TryParse(data.IdObject, Globalization.NumberStyles.HexNumber,
+                    Globalization.CultureInfo.InvariantCulture, number) OrElse number <= 0 Then
+                Throw New InvalidOperationException("У объекта отсутствует корректный Handle.")
             End If
-        End If
+
+            Using docLock = doc.LockDocument()
+                Dim host = doc.Database
+                Dim bounds As Extents3d?
+                If source.Filename Like host.Filename Then
+                    bounds = ReadZoomBounds(host, number)
+                Else
+                    ' Проверяем, что база по-прежнему принадлежит загруженной ссылке этого чертежа.
+                    Dim graph = host.GetHostDwgXrefGraph(False)
+                    Dim loaded = False
+                    For i = 1 To graph.NumNodes - 1
+                        Dim node = graph.GetXrefNode(i)
+                        If source IsNot Nothing AndAlso node.XrefStatus = XrefStatus.Resolved AndAlso
+                            Object.Equals(source, node.Database) Then
+                            loaded = True
+                            Exit For
+                        End If
+                    Next
+                    If Not loaded Then Throw New InvalidOperationException("Исходный чертёж недоступен. Обновите дерево чертежей.")
+                    Dim localBounds = ReadZoomBounds(source, number)
+                    Using tr = host.TransactionManager.StartOpenCloseTransaction()
+                        Dim table = DirectCast(tr.GetObject(host.BlockTableId, OpenMode.ForRead), BlockTable)
+                        CollectZoomBounds(host, table(BlockTableRecord.ModelSpace), Matrix3d.Identity, source, localBounds,
+                                          New HashSet(Of ObjectId), bounds)
+                    End Using
+                End If
+                If Not bounds.HasValue Then Throw New InvalidOperationException("В модели не найдена вставка выбранной ссылки.")
+                If Not host.TileMode AndAlso CInt(Application.GetSystemVariable("CVPORT")) = 1 Then host.TileMode = True
+                SubZoom.Zoom(bounds.Value, 1.1)
+            End Using
+        Catch ex As System.Exception
+            doc.Editor.WriteMessage(vbLf & "Не удалось приблизить объект: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Shared Function ReadZoomBounds(db As Database, handleValue As Long) As Extents3d
+        Dim id = db.GetObjectId(False, New Handle(handleValue), 0)
+        Using tr = db.TransactionManager.StartOpenCloseTransaction()
+            Dim ent = TryCast(tr.GetObject(id, OpenMode.ForRead), Entity)
+            If ent Is Nothing Then Throw New InvalidOperationException("По Handle не найден графический объект.")
+            Return ent.GeometricExtents
+        End Using
+    End Function
+
+    ' Один DWG может быть вставлен несколько раз, в том числе внутри другого блока.
+    Private Shared Sub CollectZoomBounds(db As Database, owner As ObjectId, toWorld As Matrix3d, source As Database,
+                                         local As Extents3d, path As HashSet(Of ObjectId), ByRef total As Extents3d?)
+        If Not path.Add(owner) Then Return
+        Try
+            Using tr = db.TransactionManager.StartOpenCloseTransaction()
+                Dim space = DirectCast(tr.GetObject(owner, OpenMode.ForRead), BlockTableRecord)
+                Dim refClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(GetType(BlockReference))
+                For Each id As ObjectId In space
+                    If Not id.ObjectClass.IsDerivedFrom(refClass) Then Continue For
+                    Dim inst = DirectCast(tr.GetObject(id, OpenMode.ForRead), BlockReference)
+                    Dim def = DirectCast(tr.GetObject(inst.BlockTableRecord, OpenMode.ForRead), BlockTableRecord)
+                    Dim transform = toWorld * inst.BlockTransform
+                    If def.IsFromExternalReference Then
+                        If def.IsUnloaded Then Continue For
+                        Dim nested = def.GetXrefDatabase(False)
+                        If nested Is Nothing Then Continue For
+                        If Object.Equals(nested, source) Then
+                            Dim box = local
+                            box.TransformBy(transform)
+                            If total.HasValue Then box.AddExtents(total.Value)
+                            total = box
+                        Else
+                            CollectZoomBounds(nested, SymbolUtilityServices.GetBlockModelSpaceId(nested), transform, source, local, path, total)
+                        End If
+                    Else
+                        CollectZoomBounds(db, def.ObjectId, transform, source, local, path, total)
+                    End If
+                Next
+            End Using
+        Finally
+            path.Remove(owner)
+        End Try
     End Sub
 
     'кнопка сформировать буферную зону для одиночного объекта
-    Private Sub ButtonSelectObject_Click(sender As Object, e As RoutedEventArgs) Handles ButtonSelectObject.Click
-        Dim collItem As ItemCollection = PropertyGridObject.Items
-        If IsNothing(collItem) = False Then
-            If collItem.Count > 0 Then
-                Dim dimBufferZona As Double = 0
-                For i As Integer = 0 To collItem.Count - 1
-                    Dim userItem As Object = collItem.Item(i)
-                    If TypeOf userItem Is Customer Then
-                        Dim custData As Customer = userItem
-                        If custData.Имя_свойства Like "Размер зоны" Then
-                            dimBufferZona = Val(custData.Значение)
-                            If dimBufferZona <= 0 Then
-                                MsgBox("Размер буферной зоны задан не корректно!!!")
-                                Exit Sub
-                            End If
-                        Else
-                            MsgBox("Для задания объекту буферной зоны необходимо быть в контексте Буферные зоны!!!")
-                            Exit Sub
-                        End If
+    ' Private Sub ButtonSelectObject_Click(sender As Object, e As RoutedEventArgs)
+    '     If screenRows IsNot Nothing AndAlso PropertyGridObject.ItemsSource Is screenRows Then Return
+    '     Dim collItem As ItemCollection = PropertyGridObject.Items
+    '     If IsNothing(collItem) = False Then
+    '         If collItem.Count > 0 Then
+    '             Dim dimBufferZona As Double = 0
+    '             For i As Integer = 0 To collItem.Count - 1
+    '                 Dim userItem As Object = collItem.Item(i)
+    '                 If TypeOf userItem Is Customer Then
+    '                     Dim custData As Customer = userItem
+    '                     If custData.Имя_свойства Like "Размер зоны" Then
+    '                         dimBufferZona = Val(custData.Значение)
+    '                         If dimBufferZona <= 0 Then
+    '                             MsgBox("Размер буферной зоны задан не корректно!!!")
+    '                             Exit Sub
+    '                         End If
+    '                     Else
+    '                         MsgBox("Для задания объекту буферной зоны необходимо быть в контексте Буферные зоны!!!")
+    '                         Exit Sub
+    '                     End If
 
-                    End If
-                Next i
-                Dim doc As Document = Application.DocumentManager.MdiActiveDocument
-                If doc Is Nothing Then Return
-                Dim ed As Editor = doc.Editor
-                Dim db As Database = doc.Database
-                Dim netTopo As FuncNetTopologySuite = New FuncNetTopologySuite
-                Dim idsEnt As List(Of ObjectId) = New List(Of ObjectId)
-                Do
-                    Dim rs As PromptNestedEntityResult = ed.GetNestedEntity(vbLf & "Выберите полилинию: ")
-                    If Not (rs.Status = PromptStatus.OK) Then
-                        Exit Do
-                    End If
-                    If rs.Status = PromptStatus.OK Then
-                        Dim ids As List(Of ObjectId) = New List(Of ObjectId)(rs.GetContainers())
-                        ids.Reverse()
-                        ids.Add(rs.ObjectId)
-                        For Each id As ObjectId In ids
-                            Dim idStr As String = id.ObjectClass.Name
-                            If idStr Like "AcDbPolyline" Then
-                                idsEnt.Add(id)
-                            End If
-                            'End If
-                            'If Not (id.Database.OriginalFileName Like db.Filename) Then
-                            'End If
-                        Next
-                    End If
-                Loop
-                Dim netBuffer As BufferZoneCreator = New BufferZoneCreator
-                Dim arrayPolyNS As List(Of Polygon) = New List(Of Polygon)
-                Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView()
-                Dim docLock As DocumentLock = Application.DocumentManager.MdiActiveDocument.LockDocument()
-                Using docLock
-                    Try
-                        For i As Integer = 0 To idsEnt.Count - 1
-                            Using acEnt As Entity = TryCast(idsEnt.Item(i).Open(OpenMode.ForRead), Entity)
-                                If Not IsDBNull(acEnt) Then
-                                    '===================================================================================================
-                                    'читаем расширенные данные
-                                    If TypeOf acEnt Is Autodesk.AutoCAD.DatabaseServices.Polyline Then
-                                        Dim acPolyLine As Polyline = acEnt
-                                        If acPolyLine.Closed = True Then
-                                            Dim lineNS As Polygon = netTopo.CreatePolygon(acPolyLine)
-                                            Dim coordLine As List(Of Coordinate) = lineNS.Coordinates.ToList
-                                            Dim polyNS As Polygon = netBuffer.CreatePolygonBuffer(coordLine, dimBufferZona)
-                                            arrayPolyNS.Add(polyNS)
-                                        Else
-                                            Dim lineNS As LineString = netTopo.CreateLineString(acPolyLine)
-                                            Dim coordLine As List(Of Coordinate) = lineNS.Coordinates.ToList
-                                            Dim polyNS As Polygon = netBuffer.CreateLineBuffer(coordLine, dimBufferZona)
-                                            arrayPolyNS.Add(polyNS)
-                                        End If
-                                    End If
-                                End If
-                            End Using            '   
-                        Next
-                        Dim tr As Transaction = db.TransactionManager.StartTransaction()
-                        Using tr
-                            If arrayPolyNS.Count > 0 Then
-                                If arrayPolyNS.Count = 1 Then
-                                    Dim polyGeo As Polygon = arrayPolyNS.Item(0)
-                                    Dim numGeo As Integer = polyGeo.NumGeometries
-                                    For i As Integer = 0 To numGeo - 1
-                                        Dim tempGeo As NetTopologySuite.Geometries.Geometry = polyGeo.GetGeometryN(i)
-                                        Dim coordPoly As List(Of Coordinate) = tempGeo.Coordinates.ToList
-                                        Dim arrayCoord As Double(,) = {}
-                                        Dim countArrayCoord As Integer = 0
-                                        Dim startPoint As Point2d = New Point2d(-1, -1)
-                                        For j As Integer = 0 To coordPoly.Count - 1
-                                            Dim coordPoint As Coordinate = coordPoly.Item(j)
-                                            ReDim Preserve arrayCoord(1, countArrayCoord)
-                                            arrayCoord(0, countArrayCoord) = coordPoint.X
-                                            arrayCoord(1, countArrayCoord) = coordPoint.Y
-                                            If coordPoint.X = startPoint.X And coordPoint.Y = startPoint.Y Then
-                                                If arrayCoord.GetUpperBound(1) > 0 Then
-                                                    Dim polyID1 As ObjectId = AcadFunction.FuncDrawPolyline(arrayCoord)
-                                                    arrayCoord = {}
-                                                    countArrayCoord = 0
-                                                    startPoint = New Point2d(-1, -1)
-                                                End If
-                                            End If
-                                            countArrayCoord += 1
-                                        Next j
-                                        If arrayCoord.GetUpperBound(1) > 0 Then
-                                            Dim polyID1 As ObjectId = AcadFunction.FuncDrawPolyline(arrayCoord)
-                                            arrayCoord = {}
-                                            countArrayCoord = 0
-                                            startPoint = New Point2d(-1, -1)
-                                        End If
-                                    Next
-                                End If
-                            End If
-                            tr.Commit()
-                        End Using
-                    Catch ex As System.Exception
-                    End Try
-                End Using
-            End If
-        End If
-    End Sub
+    '                 End If
+    '             Next i
+    '             Dim doc As Document = Application.DocumentManager.MdiActiveDocument
+    '             If doc Is Nothing Then Return
+    '             Dim ed As Editor = doc.Editor
+    '             Dim db As Database = doc.Database
+    '             Dim netTopo As FuncNetTopologySuite = New FuncNetTopologySuite
+    '             Dim idsEnt As List(Of ObjectId) = New List(Of ObjectId)
+    '             Do
+    '                 Dim rs As PromptNestedEntityResult = ed.GetNestedEntity(vbLf & "Выберите полилинию: ")
+    '                 If Not (rs.Status = PromptStatus.OK) Then
+    '                     Exit Do
+    '                 End If
+    '                 If rs.Status = PromptStatus.OK Then
+    '                     Dim ids As List(Of ObjectId) = New List(Of ObjectId)(rs.GetContainers())
+    '                     ids.Reverse()
+    '                     ids.Add(rs.ObjectId)
+    '                     For Each id As ObjectId In ids
+    '                         Dim idStr As String = id.ObjectClass.Name
+    '                         If idStr Like "AcDbPolyline" Then
+    '                             idsEnt.Add(id)
+    '                         End If
+    '                         'End If
+    '                         'If Not (id.Database.OriginalFileName Like db.Filename) Then
+    '                         'End If
+    '                     Next
+    '                 End If
+    '             Loop
+    '             Dim netBuffer As BufferZoneCreator = New BufferZoneCreator
+    '             Dim arrayPolyNS As List(Of Polygon) = New List(Of Polygon)
+    '             Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView()
+    '             Dim docLock As DocumentLock = Application.DocumentManager.MdiActiveDocument.LockDocument()
+    '             Using docLock
+    '                 Try
+    '                     For i As Integer = 0 To idsEnt.Count - 1
+    '                         Using acEnt As Entity = TryCast(idsEnt.Item(i).Open(OpenMode.ForRead), Entity)
+    '                             If Not IsDBNull(acEnt) Then
+    '                                 '===================================================================================================
+    '                                 'читаем расширенные данные
+    '                                 If TypeOf acEnt Is Autodesk.AutoCAD.DatabaseServices.Polyline Then
+    '                                     Dim acPolyLine As Polyline = acEnt
+    '                                     If acPolyLine.Closed = True Then
+    '                                         Dim lineNS As Polygon = netTopo.CreatePolygon(acPolyLine)
+    '                                         Dim coordLine As List(Of Coordinate) = lineNS.Coordinates.ToList
+    '                                         Dim polyNS As Polygon = netBuffer.CreatePolygonBuffer(coordLine, dimBufferZona)
+    '                                         arrayPolyNS.Add(polyNS)
+    '                                     Else
+    '                                         Dim lineNS As LineString = netTopo.CreateLineString(acPolyLine)
+    '                                         Dim coordLine As List(Of Coordinate) = lineNS.Coordinates.ToList
+    '                                         Dim polyNS As Polygon = netBuffer.CreateLineBuffer(coordLine, dimBufferZona)
+    '                                         arrayPolyNS.Add(polyNS)
+    '                                     End If
+    '                                 End If
+    '                             End If
+    '                         End Using            '
+    '                     Next
+    '                     Dim tr As Transaction = db.TransactionManager.StartTransaction()
+    '                     Using tr
+    '                         If arrayPolyNS.Count > 0 Then
+    '                             If arrayPolyNS.Count = 1 Then
+    '                                 Dim polyGeo As Polygon = arrayPolyNS.Item(0)
+    '                                 Dim numGeo As Integer = polyGeo.NumGeometries
+    '                                 For i As Integer = 0 To numGeo - 1
+    '                                     Dim tempGeo As NetTopologySuite.Geometries.Geometry = polyGeo.GetGeometryN(i)
+    '                                     Dim coordPoly As List(Of Coordinate) = tempGeo.Coordinates.ToList
+    '                                     Dim arrayCoord As Double(,) = {}
+    '                                     Dim countArrayCoord As Integer = 0
+    '                                     Dim startPoint As Point2d = New Point2d(-1, -1)
+    '                                     For j As Integer = 0 To coordPoly.Count - 1
+    '                                         Dim coordPoint As Coordinate = coordPoly.Item(j)
+    '                                         ReDim Preserve arrayCoord(1, countArrayCoord)
+    '                                         arrayCoord(0, countArrayCoord) = coordPoint.X
+    '                                         arrayCoord(1, countArrayCoord) = coordPoint.Y
+    '                                         If coordPoint.X = startPoint.X And coordPoint.Y = startPoint.Y Then
+    '                                             If arrayCoord.GetUpperBound(1) > 0 Then
+    '                                                 Dim polyID1 As ObjectId = AcadFunction.FuncDrawPolyline(arrayCoord)
+    '                                                 arrayCoord = {}
+    '                                                 countArrayCoord = 0
+    '                                                 startPoint = New Point2d(-1, -1)
+    '                                             End If
+    '                                         End If
+    '                                         countArrayCoord += 1
+    '                                     Next j
+    '                                     If arrayCoord.GetUpperBound(1) > 0 Then
+    '                                         Dim polyID1 As ObjectId = AcadFunction.FuncDrawPolyline(arrayCoord)
+    '                                         arrayCoord = {}
+    '                                         countArrayCoord = 0
+    '                                         startPoint = New Point2d(-1, -1)
+    '                                     End If
+    '                                 Next
+    '                             End If
+    '                         End If
+    '                         tr.Commit()
+    '                     End Using
+    '                 Catch ex As System.Exception
+    '                 End Try
+    '             End Using
+    '         End If
+    '     End If
+    ' End Sub
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'записать значение
-    Private Sub ButtonWritePS_Click(sender As Object, e As RoutedEventArgs) Handles ButtonWritePS.Click
-        Dim arrayProperty As Object = PropertyGridObject.Tag
-        If IsArray(arrayProperty) = True Then
-            Dim arrayPropertyTag As String() = arrayProperty
-            If arrayPropertyTag.Length = 5 Then
-                Dim nameTablePS As String = arrayPropertyTag(0)
-                Dim handleId As String = arrayPropertyTag(1)
-                Dim nameDrawing As String = arrayPropertyTag(2)
-                Dim putchDrawing As String = arrayPropertyTag(3)
-                Dim statusXRef As String = arrayPropertyTag(4)
-                If nameTablePS.Trim.Length > 0 And handleId.Trim.Length > 0 Then
-                    Dim itemColl As ItemCollection = PropertyGridObject.Items
-                    If itemColl.Count > 0 Then
-                        Dim arrayData As String(,) = {}
-                        Dim countArrayData As Integer = 0
-                        If statusXRef.Trim.Length > 0 Then
-                            For Each userItem As Object In itemColl
-                                If TypeOf userItem Is Customer Then
-                                    Dim userCustData As Customer = userItem
-                                    ReDim Preserve arrayData(1, countArrayData)
-                                    arrayData(0, countArrayData) = userCustData.Имя_свойства
-                                    arrayData(1, countArrayData) = userCustData.Значение
-                                    countArrayData += 1
-                                End If
-                            Next
-                            If arrayData.Length > 0 Then
-                                Dim dictWriteData As Dictionary(Of String, String(,)) = New Dictionary(Of String, String(,))
-                                dictWriteData.Add(nameTablePS, arrayData)
-                                Dim boolRecData As Boolean = setPropertySetEntityXRef(nameDrawing, handleId, dictWriteData)
-                                If boolRecData = True Then
-                                    ButtonWritePS.Background = New SolidColorBrush(Color.FromRgb(144, 238, 144))
-                                End If
-                            End If
-                        Else
-                            For Each userItem As Object In itemColl
-                                If TypeOf userItem Is Customer Then
-                                    Dim userCustData As Customer = userItem
-                                    ReDim Preserve arrayData(2, countArrayData)
-                                    arrayData(0, countArrayData) = nameTablePS
-                                    arrayData(1, countArrayData) = userCustData.Имя_свойства
-                                    arrayData(2, countArrayData) = userCustData.Значение
-                                    countArrayData += 1
-                                End If
-                            Next
-                            If arrayData.Length > 0 Then
-                                'находим таблицу
-                                Dim acDoc As Document = Application.DocumentManager.MdiActiveDocument
-                                Dim db As Database = acDoc.Database
-                                Try
-                                    Using docLock As DocumentLock = acDoc.LockDocument()
-                                        Using tr As Transaction = db.TransactionManager.StartTransaction()
-                                            Dim idEnt As ObjectId = AcadFunction.FuncReturnObjectID(handleId)
-                                            Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(idEnt, OpenMode.ForWrite)
-                                            If acEnt.Id.IsNull = False Then
-                                                Dim boolPSTables As Boolean = FuncPropertySet.FuncFindPSetTable(acEnt, nameTablePS)
-                                                If boolPSTables = True Then
-                                                    Dim boolADDDATA As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(acEnt, arrayData)
-                                                    If boolADDDATA = True Then
-                                                        ButtonWritePS.Background = New SolidColorBrush(Color.FromRgb(144, 238, 144))
-                                                    End If
-                                                End If
-                                            End If
-                                            tr.Commit()
-                                        End Using
-                                    End Using
-                                Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                                End Try
-                            End If
-                        End If
+    Private Class PropertyEditTarget
+        Public Id As ObjectId
+        Public Data As StructureElement
+        Public Original As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+    End Class
+
+    ' Снимок значений нужен, чтобы при сохранении не затирать поля, отредактированные вне палитры.
+    Private Sub DisplayEditableProperties(rows As ObservableCollection(Of WPFDataGrid), id As ObjectId, data As StructureElement)
+        PropertyGridObject.Tag = Nothing
+        ShowObjectPropertyRows(rows)
+        If id.IsNull OrElse id.IsErased Then Return
+        Dim target As New PropertyEditTarget With {.Id = id, .Data = data}
+        Using tr = id.Database.TransactionManager.StartOpenCloseTransaction()
+            Dim ent = DirectCast(tr.GetObject(id, OpenMode.ForRead), Entity)
+            Dim ps = FuncPropertySet.FindObjectPropertySet(tr, ent, data.TablePS)
+            If ps IsNot Nothing Then
+                For Each field As AecPS.PropertySetData In ps.PropertySetData
+                    target.Original(ps.PropertyIdToName(field.Id)) = Convert.ToString(field.GetData())
+                Next
+            End If
+        End Using
+        For Each row In rows
+            Dim actual As String = Nothing
+            If row.nameField IsNot Nothing AndAlso target.Original.TryGetValue(row.nameField, actual) Then row.Значение = actual
+        Next
+        PropertyGridObject.Items.Refresh()
+        PropertyGridObject.Tag = target
+    End Sub
+
+    Private Shared Function GetGroupObjects(item As TreeViewItem) As List(Of StructureElement)
+        ' Ветки создаются при раскрытии. В Tag уже есть все объекты, включая ещё не показанные.
+        Dim tag = DirectCast(item.Tag, List(Of Object))
+        Select Case item.Name
+            Case "TablePS", "DeskObject"
+                Dim groups = DirectCast(tag(2), Dictionary(Of String, List(Of StructureElement)))
+                Return groups(CStr(tag(1)))
+            Case "NameObject"
+                Return DirectCast(tag(2), List(Of StructureElement))
+            Case Else
+                Throw New InvalidOperationException("Выберите группу объектов.")
+        End Select
+    End Function
+
+    Private Shared Function GetPropertyEdits(rows As ObservableCollection(Of WPFDataGrid),
+                                             target As PropertyEditTarget) As Dictionary(Of String, String)
+        Dim edits As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+        For Each row In rows
+            If String.IsNullOrWhiteSpace(row.nameField) Then Continue For
+            If target Is Nothing Then
+                If String.IsNullOrWhiteSpace(row.Значение) Then Continue For
+            Else
+                Dim original As String = Nothing
+                If Not target.Original.TryGetValue(row.nameField, original) Then
+                    Throw New InvalidOperationException("В PropertySet отсутствует поле " & row.nameField)
+                End If
+                If String.Equals(original, row.Значение, StringComparison.Ordinal) Then Continue For
+            End If
+            edits.Add(row.nameField, If(row.Значение, ""))
+        Next
+        Return edits
+    End Function
+
+    Private Shared Function SaveProperties(doc As Document, db As Database, table As String,
+                                           objects As List(Of StructureElement), edits As Dictionary(Of String, String),
+                                           target As PropertyEditTarget) As Integer
+        Dim results As New Dictionary(Of String, Dictionary(Of String, String))(StringComparer.OrdinalIgnoreCase)
+        Dim originals = If(target Is Nothing, Nothing, target.Original)
+        FuncPropertySet.EditDrawing(doc, db,
+            Sub(tr As Transaction)
+                For Each data As StructureElement In objects
+                    If data Is Nothing OrElse String.IsNullOrWhiteSpace(data.IdObject) Then
+                        Throw New InvalidOperationException("У объекта отсутствует Handle. Обновите дерево.")
                     End If
+                    If results.ContainsKey(data.IdObject) Then Continue For
+                    Try
+                        Dim number As Long
+                        Dim id = ObjectId.Null
+                        If Not Long.TryParse(data.IdObject, Globalization.NumberStyles.HexNumber, Globalization.CultureInfo.InvariantCulture, number) OrElse
+                            number <= 0 OrElse Not db.TryGetObjectId(New Handle(number), id) OrElse id.IsNull OrElse id.IsErased OrElse
+                            (target IsNot Nothing AndAlso id <> target.Id) Then
+                            Throw New InvalidOperationException("Объект не найден. Обновите дерево.")
+                        End If
+                        Dim ent = DirectCast(tr.GetObject(id, OpenMode.ForRead), Entity)
+                        Dim written = FuncPropertySet.UpdatePropertyValues(tr, ent, table, edits, originals)
+                        results.Add(data.IdObject, FuncXRecords.UpdateStructureProperties(tr, ent, table, written))
+                    Catch ex As System.Exception
+                        Throw New InvalidOperationException("Handle " & data.IdObject & ": " & ex.Message, ex)
+                    End Try
+                Next
+            End Sub)
+
+        For Each data As StructureElement In objects
+            Dim fields = results(data.IdObject)
+            data.KeyParameter = fields("KeyParameter")
+            If fields.ContainsKey("Description") Then data.Description = fields("Description")
+            If fields.ContainsKey("Note") Then data.Note = fields("Note")
+            If fields.ContainsKey("IdElement") Then data.IdElement = fields("IdElement")
+            If fields.ContainsKey("IdStructure") Then data.IdStructure = fields("IdStructure")
+        Next
+        Return results.Count
+    End Function
+
+    Private Sub ButtonWritePS_Click(sender As Object, e As RoutedEventArgs) Handles ButtonWritePS.Click
+        Dim doc = Application.DocumentManager.MdiActiveDocument
+        Dim rows = TryCast(PropertyGridObject.ItemsSource, ObservableCollection(Of WPFDataGrid))
+        If doc Is Nothing OrElse rows Is Nothing Then Return
+        ButtonWritePS.Background = New SolidColorBrush(Color.FromRgb(221, 221, 221))
+        Try
+            If Not PropertyGridObject.CommitEdit(DataGridEditingUnit.Cell, True) OrElse
+                Not PropertyGridObject.CommitEdit(DataGridEditingUnit.Row, True) Then Return
+            Dim target = TryCast(PropertyGridObject.Tag, PropertyEditTarget)
+            Dim group = TryCast(PropertyGridObject.Tag, TreeViewItem)
+            Dim db As Database
+            Dim table As String
+            Dim objects As List(Of StructureElement)
+            If group IsNot Nothing AndAlso group Is TreeViewDWG.SelectedItem Then
+                Dim tag = DirectCast(group.Tag, List(Of Object))
+                db = TryCast(tag(0), Database)
+                table = CStr(tag(If(group.Name = "TablePS", 1, 3)))
+                objects = GetGroupObjects(group)
+            ElseIf target IsNot Nothing AndAlso target.Id.IsValid AndAlso Not target.Id.IsErased Then
+                db = target.Id.Database
+                table = target.Data.TablePS
+                objects = New List(Of StructureElement) From {target.Data}
+            Else
+                Throw New InvalidOperationException("Выберите доступный объект или группу. Для внешней ссылки загрузите её и обновите дерево.")
+            End If
+            If objects.Count = 0 Then Throw New InvalidOperationException("В группе нет объектов.")
+            Dim edits = GetPropertyEdits(rows, target)
+            If edits.Count = 0 Then
+                doc.Editor.WriteMessage(vbLf & "Нет значений для записи.")
+                Return
+            End If
+            Dim count = SaveProperties(doc, db, table, objects, edits, target)
+            If target IsNot Nothing AndAlso PropertyGridObject.Tag Is target Then
+                If Object.Equals(doc.Database, db) Then
+                    DisplayEditableProperties(rows, target.Id, target.Data)
+                Else
+                    PropertyGridObject.Tag = Nothing
                 End If
             End If
-        End If
+            ButtonWritePS.Background = New SolidColorBrush(Color.FromRgb(144, 238, 144))
+            doc.Editor.WriteMessage(vbLf & "Обновлено объектов: " & count & ". Полей на объект: " & edits.Count & ".")
+        Catch ex As System.Exception
+            Dim message = "Запись свойств: " & ex.Message
+            doc.Editor.WriteMessage(vbLf & message)
+            Application.ShowAlertDialog(message)
+        End Try
     End Sub
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'выбор
-    Private Sub PropertyGridObject_MouseRightButtonDown(sender As Object, e As MouseButtonEventArgs) Handles PropertyGridObject.MouseRightButtonDown
-        Dim selectedItem As Object = PropertyGridObject.SelectedItem
-        Dim newCustData As ObservableCollection(Of Customer) = New ObservableCollection(Of Customer)
-        If IsNothing(selectedItem) = False Then
-            Dim userCustomer As Customer = selectedItem
-            Dim nameField As String = userCustomer.Имя_свойства
-            If IsNothing(nameField) = False Then
-                If nameField.Trim.Length > 0 Then
-                    If File.Exists(PutchSemanticData) = True Then
-                        Dim doc As XmlDocument = New XmlDocument()
-                        doc.Load(PutchSemanticData)
-                        Dim nodes As XmlNodeList = doc.GetElementsByTagName(nameField)
-                        If nodes.Count > 0 Then
-                            For Each node As XmlNode In nodes
-                                Dim text As String = node.InnerXml
-                                Dim categories As List(Of LandCategory) = ParseLandCategories(text)
-                                Dim arraySelect As String() = {}
-                                If categories.Count > 0 Then
-                                    Dim countArraySelect As Integer = 0
-                                    For i As Integer = 0 To categories.Count - 1
-                                        ReDim Preserve arraySelect(countArraySelect)
-                                        arraySelect(countArraySelect) = categories.Item(i).Name
-                                        countArraySelect += 1
-                                    Next
-                                End If
-                                If arraySelect.Length > 0 Then
-                                    Dim selectForm As SelectTemplateFiles = New SelectTemplateFiles
-                                    selectForm.ListBox1.DataSource = arraySelect
-                                    selectForm.ShowDialog()
-                                    If selectForm.boolShow = True Then
-                                        Dim NewValue As String = selectForm.ListBox1.Text
-                                        userCustomer.Значение = NewValue
-                                        custdata.Clear()
-                                        PropertyGridObject.SelectedItem = userCustomer
-                                    End If
-                                End If
-                            Next
-                        End If
-                    End If
-                End If
-            End If
-        End If
+    Private Sub PropertyGridObject_MouseDoubleClick(sender As Object, e As MouseButtonEventArgs) Handles PropertyGridObject.PreviewMouseDoubleClick
+        If e.ChangedButton = MouseButton.Left Then SelectPropertyValue(e)
+    End Sub
+
+    Private Sub PropertyGridObject_MouseRightButtonDown(sender As Object, e As MouseButtonEventArgs) Handles PropertyGridObject.PreviewMouseRightButtonDown
+        If e.ClickCount = 1 Then SelectPropertyValue(e)
+    End Sub
+
+    ''' <summary>Открывает справочник значений поля. Выбор изменяет строку таблицы до сохранения кнопкой PS.</summary>
+    Private Sub SelectPropertyValue(e As MouseButtonEventArgs)
+        Dim rows = TryCast(PropertyGridObject.ItemsSource, ObservableCollection(Of WPFDataGrid))
+        Dim source = TryCast(e.OriginalSource, DependencyObject)
+        If rows Is Nothing OrElse source Is Nothing Then Return
+        Dim container = TryCast(ItemsControl.ContainerFromElement(PropertyGridObject, source), DataGridRow)
+        If container Is Nothing Then Return
+        Dim row = TryCast(container.Item, WPFDataGrid)
+        If row Is Nothing OrElse String.IsNullOrWhiteSpace(row.nameField) Then Return
+
+        Dim values As String() = {}
+        If Not TemplateXML.readFieldDataToXML(PutchSemanticData, row.nameField, values) OrElse values.Length = 0 Then Return
+        e.Handled = True
+        If Not PropertyGridObject.CommitEdit(DataGridEditingUnit.Cell, True) OrElse
+            Not PropertyGridObject.CommitEdit(DataGridEditingUnit.Row, True) Then Return
+
+        Using picker As New CadastralTools.FormSelectObject()
+            picker.SetListBoxValue = values
+            Application.ShowModalDialog(picker)
+            If Not picker.boolShow OrElse String.IsNullOrWhiteSpace(picker.listBoxValue) Then Return
+            If PropertyGridObject.ItemsSource IsNot rows Then Return
+            Dim index = rows.IndexOf(row)
+            If index < 0 OrElse String.Equals(row.Значение, picker.listBoxValue, StringComparison.Ordinal) Then Return
+
+            ' WPFDataGrid не реализует INotifyPropertyChanged. Замена строки уведомляет таблицу через коллекцию.
+            rows(index) = New WPFDataGrid With {
+                .nameField = row.nameField, .Имя_свойства = row.Имя_свойства, .Значение = picker.listBoxValue}
+            PropertyGridObject.SelectedItem = rows(index)
+        End Using
     End Sub
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'найти узел
     Private Sub Button_Click(sender As Object, e As RoutedEventArgs)
-        Dim searchText As String = txtSearch.Text.Trim()
-        If String.IsNullOrEmpty(searchText) Then Return
-        FindAndSelectNode(searchText)
+        FindAndSelectNode()
     End Sub
-    Private Sub FindAndSelectNode(searchText As String)
-        ' Снимаем предыдущее выделение
-        ClearSelection()
-        Dim foundItem As TreeViewItem = FindTreeViewItemAdvancedFromEnd(TreeViewDWG, searchText, SearchFromEndMode.EndsWith)
-        If foundItem IsNot Nothing Then
-            foundItem.IsSelected = True
-            foundItem.BringIntoView()
-            foundItem.Focus()
-        Else
-            MsgBox($"Узел с текстом '{searchText}' не найден", "Поиск")
+
+    Private Sub SearchTextChanged(sender As Object, e As TextChangedEventArgs) Handles txtSearch.TextChanged
+        lastSearchMatch = Nothing
+    End Sub
+
+    Private Sub SearchKeyDown(sender As Object, e As System.Windows.Input.KeyEventArgs) Handles txtSearch.PreviewKeyDown, TreeViewDWG.PreviewKeyDown
+        If e.Key <> System.Windows.Input.Key.Enter OrElse Keyboard.Modifiers <> ModifierKeys.None Then Return
+        If sender Is TreeViewDWG AndAlso (lastSearchMatch Is Nothing OrElse TreeViewDWG.SelectedItem IsNot lastSearchMatch) Then Return
+        e.Handled = True
+        If Not e.IsRepeat Then FindAndSelectNode()
+    End Sub
+
+    Private Sub FindAndSelectNode()
+        Dim searchText = txtSearch.Text.Trim()
+        If searchText.Length = 0 Then Return
+        Dim matches As New List(Of TreeViewItem)
+        CollectObjectMatches(TreeViewDWG, searchText, matches)
+        If matches.Count = 0 Then
+            lastSearchMatch = Nothing
+            MsgBox($"Среди загруженных объектов не найдено «{searchText}».", MsgBoxStyle.Information, "Поиск")
+            txtSearch.Focus()
+            Return
         End If
+
+        Dim nextIndex = (matches.IndexOf(lastSearchMatch) + 1) Mod matches.Count
+        Dim foundItem = matches(nextIndex)
+        Dim ancestor = TryCast(foundItem.Parent, TreeViewItem)
+        While ancestor IsNot Nothing
+            ancestor.IsExpanded = True
+            ancestor = TryCast(ancestor.Parent, TreeViewItem)
+        End While
+        TreeViewDWG.UpdateLayout()
+        If foundItem.IsSelected Then
+            If PropertyGridObject.Tag Is Nothing OrElse PropertyGridObject.ItemsSource Is screenRows Then ShowTreeObjectProperties(foundItem)
+        Else
+            foundItem.IsSelected = True
+        End If
+        foundItem.BringIntoView()
+        foundItem.Focus()
+        lastSearchMatch = foundItem
     End Sub
 
-    Private Shared Function FindTreeViewItemAdvancedFromEnd(parent As ItemsControl, searchText As String,
-                                               mode As SearchFromEndMode,
-                                               Optional comparisonType As StringComparison = StringComparison.OrdinalIgnoreCase) As TreeViewItem
-
-        For i As Integer = 0 To parent.Items.Count - 1
-            Dim treeViewItem As TreeViewItem = TryCast(parent.ItemContainerGenerator.ContainerFromIndex(i), TreeViewItem)
-
-            If treeViewItem IsNot Nothing Then
-                Dim headerText As String = treeViewItem.Header.ToString()
-                Dim isMatch As Boolean = False
-
-                Select Case mode
-                    Case SearchFromEndMode.EndsWith
-                        ' Точное совпадение с конца
-                        isMatch = headerText.EndsWith(searchText, comparisonType)
-
-                    Case SearchFromEndMode.ContainsFromEnd
-                        ' Текст содержится ближе к концу строки (последняя треть)
-                        Dim lastThirdStart As Integer = Math.Max(0, headerText.Length - headerText.Length \ 3)
-                        isMatch = headerText.IndexOf(searchText, lastThirdStart, comparisonType) >= 0
-
-                    Case SearchFromEndMode.LastIndexOf
-                        ' Последнее вхождение текста
-                        Dim lastIndex As Integer = headerText.LastIndexOf(searchText, comparisonType)
-                        Dim threshold As Integer = headerText.Length \ 2 ' Во второй половине строки
-                        isMatch = lastIndex >= threshold
-                End Select
-
-                If isMatch Then
-                    Return treeViewItem
-                End If
-
-                ' Рекурсивный поиск в дочерних элементах
-                treeViewItem.IsExpanded = True
-                Dim foundChild As TreeViewItem = FindTreeViewItemAdvancedFromEnd(treeViewItem, searchText, mode, comparisonType)
-                If foundChild IsNot Nothing Then
-                    Return foundChild
-                End If
+    ' В Items уже находятся сами TreeViewItem, даже если ветка свёрнута и её строки не отрисованы.
+    Private Shared Sub CollectObjectMatches(parent As ItemsControl, searchText As String, matches As List(Of TreeViewItem))
+        For Each child In parent.Items
+            Dim node = TryCast(child, TreeViewItem)
+            If node Is Nothing Then Continue For
+            If node.Name = "Object" AndAlso Convert.ToString(node.Header).IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0 Then
+                matches.Add(node)
             End If
+            If node.HasItems Then CollectObjectMatches(node, searchText, matches)
         Next
-        Return Nothing
-    End Function
+    End Sub
 
     Private Shared Function FindVisualChild(Of T As DependencyObject)(parent As DependencyObject) As T
         For i As Integer = 0 To VisualTreeHelper.GetChildrenCount(parent) - 1

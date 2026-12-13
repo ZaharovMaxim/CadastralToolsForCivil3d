@@ -1,4 +1,4 @@
-Imports System.Windows
+﻿Imports System.Windows
 Imports System.IO
 Imports Autodesk.AutoCAD.ApplicationServices
 Imports Autodesk.AutoCAD.DatabaseServices
@@ -1274,6 +1274,7 @@ Public Class TOPOSymbols
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'первый запуск палитры условных знаков
     Private Sub TopoZNPalette2_Initialized(sender As Object, e As EventArgs) Handles Me.Initialized
+        AddHandler TreeView1.PreviewMouseLeftButtonUp, AddressOf PaletteTree.ExpandClickedBranch
         'подключаем глобальный перехват и логирование фатальных ошибок палитры
         InitErrorLogging()
         Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
@@ -2126,22 +2127,21 @@ line6:
                         Else
                             '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
                             'рисование условных знаков
-                            Dim categoryZn As String = listPropertiesObject.Item(1)
-                            Dim tableZn As String = listPropertiesObject.Item(2)
-                            'Dim typeZn As StructureElement.typeGeometryObject? = StructureElement.GetEnumByDescription(Of StructureElement.typeGeometryObject)(listPropertiesObject.Item(3))
-                            Dim typeZn As StructureElement.typeGeometryObject = listPropertiesObject.Item(3)
-                            Dim deskObject As String = listPropertiesObject.Item(4)
-                            Dim tablePs As String = If(IsNothing(DataGrid.Tag), "", DataGrid.Tag.ToString)
+                            Dim categoryZn As String = listPropertiesObject.Item(1) 'категория условных знаков
+                            Dim tableZn As String = listPropertiesObject.Item(2) 'таблица условных знаков
+                            Dim typeZn As StructureElement.typeGeometryObject = listPropertiesObject.Item(3) 'тип геометрии
+                            Dim deskObject As String = listPropertiesObject.Item(4) 'описание объекта
+                            Dim tablePs As String = If(IsNothing(DataGrid.Tag), "", DataGrid.Tag.ToString) 'таблица характеристик
                             Dim putchFileXML As String = listPropertiesObject.Item(5)
                             Dim putchFileDWG As String = putchFileXML.Replace(".xml", ".dwg")
+                            'параметры оформления
                             Dim ArrayParametrZn As String(,) = listPropertiesObject.Item(6)
                             DataGrid.CommitEdit()
                             'делаем словарь из датагрид
                             Dim dictPropertiesGridVal As Dictionary(Of String, String) = CadastralTools.WPFDataGrid.convertCustomerDataToDictonary(DirectCast(DataGrid.ItemsSource, ObservableCollection(Of CadastralTools.WPFDataGrid)))
-                            'Dim keyParameters As String = CadastralTools.WPFDataGrid.serializeCustomerDataToJson(DirectCast(DataGrid.ItemsSource, ObservableCollection(Of CadastralTools.WPFDataGrid)))
+                            'таблица PS
                             Dim ArrayODRec As String(,) = {}
-                            'Dim dataStructyres As StructureElement = StructureElement.createStructureElement(categoryZn, tableZn, If(typeZn.HasValue, typeZn.Value, StructureElement.typeGeometryObject.block), deskObject, tablePs, "", keyParameters, "")
-
+                            'поверхность
                             Dim acSurf As TinSurface = Nothing
                             Dim acAlign As Alignment = Nothing
                             Dim offset As Double = 0
@@ -2445,7 +2445,6 @@ line6:
                                                     Dim dictPropSetDef As Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions = New Autodesk.AEC.PropertyData.DatabaseServices.DictionaryPropertySetDefinitions(acCurDb)
                                                     If dictPropSetDef.Has(val, acTrans) = False Then
                                                         Dim idPs As ObjectId = FuncPropertySet.FuncCreateTablePSByXML(putchFileXML, val)
-                                                        'Dim boolInsPs As Boolean = AcadFunction.FuncCopyTablePSDestDraw(putchFileDWG, val)
                                                     End If
                                                     '======================================================================================================================
                                                     'копируем группу точек
@@ -3197,12 +3196,10 @@ line6:
                                         Dim acBlkObj As BlockReference = AcadFunction.FuncInsertDrawingBlk(acSSPrompt.Value, NameObject, NameLayer, IndColor, Scale * M, LineWidth, 0, 0)
                                         If IsNothing(acBlkObj) = False Then
                                             If acBlkObj.Id.IsNull = False Then
-                                                createCadastralData(acBlkObj, listPropertiesObject)
-                                                Dim dictAttrib As Dictionary(Of String, String) = CadastralTools.WPFDataGrid.convertCustomerDataToDictonary(DirectCast(DataGrid.ItemsSource, ObservableCollection(Of CadastralTools.WPFDataGrid)))
+                                                ' В таблице после записи уже будет номер следующего контура.
+                                                Dim dictAttrib As Dictionary(Of String, String) = Nothing
+                                                createCadastralData(acBlkObj, listPropertiesObject, dictAttrib)
                                                 Dim boolUpdateAttrib As Boolean = AttributeCadastralBlock.UpdateAttributesInBlockReference(acCurDb, acBlkObj, dictAttrib)
-                                                If dictAttrib.ContainsKey("NUMBER") = True Then
-
-                                                End If
                                             End If
                                         End If
                                     Catch ex As Autodesk.AutoCAD.Runtime.Exception
@@ -3876,7 +3873,8 @@ line6:
     End Sub
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'запись расширенных данных
-    Private Sub createCadastralData(ByRef userEntity As Autodesk.AutoCAD.DatabaseServices.Entity, ByVal listPropertiesObject As List(Of Object))
+    Private Sub createCadastralData(ByRef userEntity As Autodesk.AutoCAD.DatabaseServices.Entity, ByVal listPropertiesObject As List(Of Object),
+                                    Optional ByRef currentValues As Dictionary(Of String, String) = Nothing)
         If IsNothing(userEntity) = False Then
             If userEntity.Id.IsNull = False Then
                 'примитив может быть закрыт (например, вставленный блок после Commit в FuncInsertDrawingBlk) —
@@ -3884,24 +3882,30 @@ line6:
                 If userEntity.IsWriteEnabled = False Then
                     Using acTransOpen As Transaction = userEntity.Database.TransactionManager.StartTransaction()
                         Dim entOpen As Autodesk.AutoCAD.DatabaseServices.Entity = acTransOpen.GetObject(userEntity.Id, OpenMode.ForWrite)
-                        createCadastralData(entOpen, listPropertiesObject)
+                        createCadastralData(entOpen, listPropertiesObject, currentValues)
                         acTransOpen.Commit()
                     End Using
                     Exit Sub
                 End If
-                Dim dictCadastralData As Dictionary(Of String, String) = CadastralTools.WPFDataGrid.convertCustomerDataToDictonary(DirectCast(DataGrid.ItemsSource, ObservableCollection(Of CadastralTools.WPFDataGrid)))
+                If Not DataGrid.CommitEdit(DataGridEditingUnit.Cell, True) OrElse Not DataGrid.CommitEdit(DataGridEditingUnit.Row, True) Then Return
+                Dim rows = TryCast(DataGrid.ItemsSource, ObservableCollection(Of CadastralTools.WPFDataGrid))
+                If rows Is Nothing Then Return
+                Dim dictCadastralData As New Dictionary(Of String, String)(
+                    CadastralTools.WPFDataGrid.convertCustomerDataToDictonary(rows), StringComparer.OrdinalIgnoreCase)
                 If IsNothing(dictCadastralData) = False Then
                     If dictCadastralData.Count > 0 Then
                         Dim categoryZn As String = listPropertiesObject.Item(1)
                         Dim tableZn As String = listPropertiesObject.Item(2)
-                        'Dim typeZn As StructureElement.typeGeometryObject? = StructureElement.GetEnumByDescription(Of StructureElement.typeGeometryObject)(listPropertiesObject.Item(3))
                         Dim typeZn As StructureElement.typeGeometryObject = listPropertiesObject.Item(3)
                         Dim deskObject As String = listPropertiesObject.Item(4)
                         Dim tablePs As String = If(IsNothing(DataGrid.Tag), "", DataGrid.Tag.ToString)
                         Dim putchFileXML As String = listPropertiesObject.Item(5)
                         Dim putchFileDWG As String = putchFileXML.Replace(".xml", ".dwg")
                         Dim ArrayParametrZn As String(,) = listPropertiesObject.Item(6)
+                        Dim idStructure As String = ""
                         Dim dictValue As New Dictionary(Of String, Object)
+                        Dim numberCounter As Integer = 0
+                        Dim numberParcel As Integer = 0
                         '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
                         Dim oldDataElement As StructureElement = Nothing
                         Dim boolReadXdata As Boolean = FuncXRecords.getXRecords(userEntity, oldDataElement)
@@ -3930,8 +3934,10 @@ line6:
                             If dictCadastralData.ContainsKey("NAME") Then
                                 dictCadastralData.Item("NAME") = deskObject
                             End If
+                            idStructure = PrepareContourValues(dictCadastralData, numberParcel, numberCounter)
+                            currentValues = dictCadastralData
                             Dim keyParameters As String = CadastralTools.JsonValidator.convertDictionaryToJson(dictCadastralData)
-                            Dim dataStructures As StructureElement = StructureElement.createStructureElement(categoryZn, tableZn, typeZn, deskObject, tablePs, "", keyParameters, "")
+                            Dim dataStructures As StructureElement = StructureElement.createStructureElement(categoryZn, tableZn, typeZn, deskObject, tablePs, idStructure, keyParameters, "")
                             Dim boolRecData As Boolean = FuncXRecords.setXRecords(userEntity, dataStructures)
                             If IsArray(arrayTablesPS) = True Then
                                 For i As Integer = 0 To arrayTablesPS.Length - 1
@@ -3950,6 +3956,9 @@ line6:
                                         Dim boolAddTLB As Boolean = FuncPropertySet.FuncAddDataSetProperties(userEntity, idPsTable)
                                     End If
                                     Dim boolWriteData As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(userEntity, dataStructures)
+                                    If boolRecData AndAlso boolWriteData Then
+                                        UpdateCadastralGrid(rows, idStructure, numberParcel, numberCounter)
+                                    End If
                                 End If
                             End If
                         End If
@@ -3957,6 +3966,61 @@ line6:
                 End If
             End If
         End If
+    End Sub
+
+    ' Общий GLOBALID нужен только для контуров с номером вида 1(1), 1(2) и т. д.
+    Private Shared Function PrepareContourValues(values As Dictionary(Of String, String), ByRef numberParcel As Integer,
+                                                 ByRef numberCounter As Integer) As String
+        Dim idStructure As String = Nothing
+        Dim hasGlobalId = values.TryGetValue("GLOBALID", idStructure)
+        Dim number As String = Nothing
+        numberParcel = 0
+        numberCounter = 0
+        ' У таблиц без условного номера сохраняем существующий идентификатор.
+        If Not values.TryGetValue("ConditionalNumber", number) Then Return If(idStructure, "")
+
+        If Not String.IsNullOrWhiteSpace(number) Then
+            If Regex.IsMatch(number, "^\s*\d+\s*$") Then
+                Integer.TryParse(number, numberParcel)
+            ElseIf Regex.IsMatch(number, "^\s*\d+\s*\(\s*\d+\s*\)\s*$") Then
+                numberCounter = CadastralTools.DataFormatting.GetNumberInParenthesis(number)
+                If numberCounter > 0 Then numberParcel = CadastralTools.DataFormatting.GetNumberBeforeParenthesis(number)
+            End If
+        End If
+        ' Одиночный объект не должен наследовать GLOBALID предыдущей группы.
+        If numberParcel <= 0 OrElse numberCounter <= 0 Then
+            idStructure = ""
+        ElseIf String.IsNullOrWhiteSpace(idStructure) Then
+            idStructure = Guid.NewGuid().ToString()
+        End If
+        If hasGlobalId Then values("GLOBALID") = idStructure
+        Return idStructure
+    End Function
+
+    ' Меняем только строки для следующего объекта. Замена элемента коллекции уведомляет WPF без Items.Refresh().
+    Private Shared Sub UpdateCadastralGrid(rows As ObservableCollection(Of CadastralTools.WPFDataGrid), idStructure As String,
+                                           numberParcel As Integer, numberCounter As Integer)
+        For i As Integer = 0 To rows.Count - 1
+            Dim row = rows(i)
+            Dim value As String
+            If String.Equals(row.nameField, "GLOBALID", StringComparison.OrdinalIgnoreCase) Then
+                value = idStructure
+            ElseIf String.Equals(row.nameField, "ConditionalNumber", StringComparison.OrdinalIgnoreCase) AndAlso numberParcel > 0 Then
+                ' Для одиночного объекта увеличиваем основной номер, для группы — номер контура.
+                If numberCounter = 0 AndAlso numberParcel < Integer.MaxValue Then
+                    value = (numberParcel + 1).ToString()
+                ElseIf numberCounter > 0 AndAlso numberCounter < Integer.MaxValue Then
+                    value = numberParcel & "(" & (numberCounter + 1) & ")"
+                Else
+                    Continue For
+                End If
+            Else
+                Continue For
+            End If
+            If row.Значение = value Then Continue For
+            rows(i) = New CadastralTools.WPFDataGrid With {
+                .nameField = row.nameField, .Имя_свойства = row.Имя_свойства, .Значение = value}
+        Next
     End Sub
 End Class
 

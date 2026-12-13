@@ -1,3 +1,4 @@
+Imports AecPS = Autodesk.Aec.PropertyData.DatabaseServices
 Imports Autodesk.AutoCAD.DatabaseServices
 Imports Autodesk.AutoCAD.EditorInput
 Imports Autodesk.AutoCAD.ApplicationServices
@@ -5,6 +6,118 @@ Imports System.Xml
 Imports Autodesk.AutoCAD.Runtime
 
 Public Class FuncPropertySet
+    Public Shared Function FindObjectPropertySet(tr As Transaction, ent As Entity, table As String) As AecPS.PropertySet
+        For Each id As ObjectId In AecPS.PropertyDataServices.GetPropertySets(ent)
+            Dim ps = DirectCast(tr.GetObject(id, OpenMode.ForRead), AecPS.PropertySet)
+            If String.Equals(ps.PropertySetDefinitionName, table, StringComparison.OrdinalIgnoreCase) Then Return ps
+        Next
+        Return Nothing
+    End Function
+
+    Private Shared Function FieldValue(text As String, kind As Autodesk.Aec.PropertyData.DataType, name As String) As Object
+        Select Case kind
+            Case Autodesk.Aec.PropertyData.DataType.Real
+                Dim number As Double
+                If (Double.TryParse(text, Globalization.NumberStyles.Float, Globalization.CultureInfo.CurrentCulture, number) OrElse
+                    Double.TryParse(text, Globalization.NumberStyles.Float, Globalization.CultureInfo.InvariantCulture, number)) AndAlso
+                    Not Double.IsInfinity(number) AndAlso Not Double.IsNaN(number) Then Return number
+            Case Autodesk.Aec.PropertyData.DataType.Integer
+                Dim number As Integer
+                If Integer.TryParse(text, number) Then Return number
+            Case Autodesk.Aec.PropertyData.DataType.TrueFalse
+                Dim flag As Boolean
+                If Boolean.TryParse(text, flag) Then Return flag
+                If text = "1" OrElse String.Equals(text, "Да", StringComparison.OrdinalIgnoreCase) Then Return True
+                If text = "0" OrElse String.Equals(text, "Нет", StringComparison.OrdinalIgnoreCase) Then Return False
+            Case Autodesk.Aec.PropertyData.DataType.Text, Autodesk.Aec.PropertyData.DataType.List
+                Return text
+        End Select
+        Throw New InvalidOperationException("Недопустимое значение поля «" & name & "»: " & text)
+    End Function
+
+    ''' <summary>Записывает переданные поля в PropertySet объекта в текущей транзакции.
+    ''' Возвращает фактические значения после преобразования к типам AEC.</summary>
+    Public Shared Function UpdatePropertyValues(tr As Transaction, ent As Entity, table As String,
+                                                edits As IDictionary(Of String, String),
+                                                Optional originals As IDictionary(Of String, String) = Nothing) As Dictionary(Of String, String)
+        Dim ps = FindObjectPropertySet(tr, ent, table)
+        If ps Is Nothing Then Throw New InvalidOperationException("У объекта отсутствует PropertySet " & table)
+        Dim pending As New Dictionary(Of String, String)(edits, StringComparer.OrdinalIgnoreCase)
+        Dim written As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+        For Each field As AecPS.PropertySetData In ps.PropertySetData
+            Dim name = ps.PropertyIdToName(field.Id)
+            Dim value As String = Nothing
+            If Not pending.TryGetValue(name, value) Then Continue For
+            If originals IsNot Nothing AndAlso (Not originals.ContainsKey(name) OrElse
+                Not String.Equals(Convert.ToString(field.GetData()), originals(name), StringComparison.Ordinal)) Then
+                Throw New InvalidOperationException("Поле «" & name & "» уже изменено. Выберите объект повторно.")
+            End If
+            If Not ps.IsWriteEnabled Then tr.GetObject(ps.ObjectId, OpenMode.ForWrite)
+            ps.SetAt(field.Id, FieldValue(value, field.DataType, name))
+            written(name) = Convert.ToString(ps.GetAt(field.Id))
+            pending.Remove(name)
+        Next
+        If pending.Count > 0 Then Throw New InvalidOperationException("В " & table & " отсутствуют поля: " & String.Join(", ", pending.Keys))
+        Return written
+    End Function
+
+    ''' <summary>Выполняет одну операцию записи в текущем чертеже или его загруженной внешней ссылке.
+    ''' Для Xref блокирует исходный файл и сохраняет его только после успешной транзакции.</summary>
+    Public Shared Sub EditDrawing(doc As Document, db As Database, edit As Action(Of Transaction))
+        If db Is Nothing OrElse db.IsDisposed Then Throw New InvalidOperationException("Чертёж или внешняя ссылка недоступны. Обновите дерево.")
+        Using docLock = doc.LockDocument()
+            If Object.Equals(doc.Database, db) Then
+                CommitDrawingEdit(db, edit)
+                Return
+            End If
+            Dim graph = doc.Database.GetHostDwgXrefGraph(False)
+            Dim loaded As Boolean = False
+            For index As Integer = 1 To graph.NumNodes - 1
+                Dim node = graph.GetXrefNode(index)
+                If node.XrefStatus = XrefStatus.Resolved AndAlso Object.Equals(node.Database, db) Then
+                    loaded = True
+                    Exit For
+                End If
+            Next
+            If Not loaded Then Throw New InvalidOperationException("Внешняя ссылка не загружена в текущем чертеже. Обновите дерево.")
+            Dim fileName = db.Filename
+            Try
+                Using fileLock = XrefFileLock.LockFile(db.XrefBlockId)
+                    If fileLock Is Nothing Then Throw New InvalidOperationException("Не удалось заблокировать файл.")
+                    Dim committed As Boolean = False
+                    Dim restored As Boolean = False
+                    Try
+                        fileLock.ConsistencyCheck()
+                        Using stale = fileLock.OutOfSyncBlockIds
+                            If stale IsNot Nothing AndAlso stale.Count > 0 Then
+                                Throw New InvalidOperationException("Файл изменился на диске. Перезагрузите ссылку и обновите дерево.")
+                            End If
+                        End Using
+                        db.RestoreOriginalXrefSymbols()
+                        restored = True
+                        CommitDrawingEdit(db, edit)
+                        committed = True
+                    Finally
+                        Try
+                            fileLock.ReleaseFile(Not committed, committed)
+                        Finally
+                            If restored Then db.RestoreForwardingXrefSymbols()
+                        End Try
+                    End Try
+                End Using
+            Catch ex As System.Exception
+                Throw New InvalidOperationException("Ошибка записи внешней ссылки «" & fileName & "»: " & ex.Message, ex)
+            End Try
+        End Using
+    End Sub
+
+    Private Shared Sub CommitDrawingEdit(db As Database, edit As Action(Of Transaction))
+        Using tr = db.TransactionManager.StartTransaction()
+            edit(tr)
+            tr.Commit()
+        End Using
+    End Sub
+
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'SET PROPERTIES

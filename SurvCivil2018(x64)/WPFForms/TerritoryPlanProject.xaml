@@ -4,23 +4,30 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
              xmlns:local="clr-namespace:SurvCivil2018_x64_"
-             mc:Ignorable="d" Width="350" Height="620">
-    <Grid x:Name="GridDWG" HorizontalAlignment="Left" Height="610" Margin="5,3,-347,0" VerticalAlignment="Top" Width="340" Background="#FF3B4453">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="169*"/>
-            <ColumnDefinition Width="171*"/>
-        </Grid.ColumnDefinitions>
-        <TreeView x:Name="TreeViewDWG" HorizontalAlignment="Left" Margin="10,51,0,0" Width="320" Height="319" VerticalAlignment="Top" Grid.ColumnSpan="2"/>
-        <DataGrid x:Name="PropertyGridObject" HorizontalAlignment="Left" Margin="10,0,0,15" Width="320" Grid.ColumnSpan="2" Height="210" VerticalAlignment="Bottom">
-            <DataGrid.ContextMenu>
-                <ContextMenu/>
-            </DataGrid.ContextMenu>
+             mc:Ignorable="d" d:DesignWidth="350" d:DesignHeight="620">
+    <Grid x:Name="GridDWG" Margin="5,3,5,0" Background="#FF3B4453">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="3*"/>
+            <RowDefinition Height="2*"/>
+        </Grid.RowDefinitions>
+        <WrapPanel Grid.Row="0" Margin="10,8,10,0">
+            <StackPanel Orientation="Horizontal" Margin="0,0,5,4">
+                <Button x:Name="ButtonZoom" Content="Найти" MinWidth="44" Height="30"/>
+                <Button x:Name="ButtonWritePS" Content="Обновить PS" MinWidth="30" Height="30" Margin="5,0,0,0" Width="79"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,4" VerticalAlignment="Center">
+                <TextBox x:Name="txtSearch" Width="100" Height="24" VerticalContentAlignment="Center"/>
+                <Button x:Name="btnSearchAll" Content="Поиск" MinWidth="55" Height="24" Margin="4,0,0,0" Click="Button_Click"/>
+            </StackPanel>
+        </WrapPanel>
+
+        <TreeView x:Name="TreeViewDWG" Grid.Row="1" Margin="10,4,10,4"/>
+        <DataGrid x:Name="PropertyGridObject" Grid.Row="2" Margin="10,4,10,15" AutoGenerateColumns="False">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Имя свойства" Binding="{Binding Имя_свойства}" Width="150"/>
+                <DataGridTextColumn Header="Значение" Binding="{Binding Значение}" Width="*"/>
+            </DataGrid.Columns>
         </DataGrid>
-        <Button x:Name="ButtonZoom" Content="Найти" HorizontalAlignment="Left" Height="30" Margin="12,12,0,0" VerticalAlignment="Top" Width="44" BorderBrush="{DynamicResource {x:Static SystemColors.ControlLightLightBrushKey}}" Foreground="{DynamicResource {x:Static SystemColors.ControlLightLightBrushKey}}" OpacityMask="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" Background="{DynamicResource {x:Static SystemColors.ActiveCaptionTextBrushKey}}">
-        </Button>
-        <Button x:Name="ButtonSelectObject" Content="Б.Зона" HorizontalAlignment="Left" Height="30" Margin="96,12,0,0" VerticalAlignment="Top" Width="44" RenderTransformOrigin="1.633,0.5" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"/>
-        <Button x:Name="ButtonWritePS" Content="PS" HorizontalAlignment="Left" Height="30" Margin="61,12,0,0" VerticalAlignment="Top" Width="30" RenderTransformOrigin="1.633,0.5" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
-        <TextBox x:Name="txtSearch" Grid.ColumnSpan="2" HorizontalAlignment="Left" Height="20" Margin="145,22,0,0" TextWrapping="Wrap" VerticalAlignment="Top" Width="116"/>
-        <Button x:Name="btnSearchAll" Content="Поиск" Grid.Column="1" HorizontalAlignment="Left" Height="20" Margin="97,22,0,0" VerticalAlignment="Top" Width="55" Click="Button_Click"/>
     </Grid>
 </UserControl>

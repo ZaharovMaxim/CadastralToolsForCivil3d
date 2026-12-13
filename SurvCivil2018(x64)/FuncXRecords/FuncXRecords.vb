@@ -8,6 +8,75 @@ Imports Autodesk.AutoCAD.Runtime
 Imports Newtonsoft.Json.Linq
 Imports Newtonsoft.Json
 Public Class FuncXRecords
+    Private Shared ReadOnly serviceFields As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase) From {
+        {"LABEL", "Description"}, {"NOTE", "Note"}, {"LOCALID", "IdElement"},
+        {"GLOBALID", "IdStructure"}, {"IDRNG", "IdStructure"}}
+
+    ''' <summary>Обновляет PROJECT_STRUCTURES в транзакции вызывающего кода, в том числе в заблокированной Xref.
+    ''' Возвращает записанные поля для обновления дерева только после успешного сохранения DWG.</summary>
+    Public Shared Function UpdateStructureProperties(tr As Transaction, ent As Entity, table As String,
+                                                    changes As IDictionary(Of String, String)) As Dictionary(Of String, String)
+        If ent.ExtensionDictionary.IsNull Then Throw New InvalidOperationException("У объекта отсутствует StructureElement.")
+        Dim ext = DirectCast(tr.GetObject(ent.ExtensionDictionary, OpenMode.ForRead), DBDictionary)
+        Dim key = StructureElement.tableXRecords.PROJECT_STRUCTURES.ToString()
+        If Not ext.Contains(key) Then Throw New InvalidOperationException("Не найдена запись " & key)
+        Dim rec = DirectCast(tr.GetObject(ext.GetAt(key), OpenMode.ForWrite), Xrecord)
+        Dim updates As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+        Using previous = rec.Data, updated As New ResultBuffer()
+            If previous Is Nothing Then Throw New InvalidOperationException("Пустая запись " & key)
+            Dim json As String = Nothing
+            Dim storedTable As String = Nothing
+            For Each pair As TypedValue In previous
+                Dim raw = TryCast(pair.Value, String)
+                If raw Is Nothing Then Continue For
+                If raw.StartsWith("KeyParameter=", StringComparison.OrdinalIgnoreCase) Then json = raw.Substring("KeyParameter=".Length)
+                If raw.StartsWith("tablePS=", StringComparison.OrdinalIgnoreCase) Then storedTable = raw.Substring("tablePS=".Length)
+            Next
+            If String.IsNullOrWhiteSpace(storedTable) Then storedTable = "OBJECT"
+            If Not String.Equals(storedTable.Trim(), table, StringComparison.OrdinalIgnoreCase) Then
+                Throw New InvalidOperationException("Таблица StructureElement изменилась. Обновите дерево.")
+            End If
+
+            Dim parameters As New Dictionary(Of String, JToken)(StringComparer.OrdinalIgnoreCase)
+            If Not String.IsNullOrWhiteSpace(json) Then
+                Using reader As New JsonTextReader(New IO.StringReader(json)) With {.DateParseHandling = DateParseHandling.None}
+                    For Each prop In JObject.Load(reader).Properties()
+                        If Not serviceFields.ContainsKey(prop.Name) Then parameters(prop.Name) = prop.Value
+                    Next
+                End Using
+            End If
+            For Each change In changes
+                Dim member As String = Nothing
+                If serviceFields.TryGetValue(change.Key, member) Then
+                    If updates.ContainsKey(member) AndAlso updates(member) <> change.Value Then
+                        Throw New InvalidOperationException("GLOBALID и IDRNG задают разные значения IdStructure.")
+                    End If
+                    updates(member) = change.Value
+                Else
+                    parameters(change.Key) = New JValue(change.Value)
+                End If
+            Next
+            updates("KeyParameter") = JsonConvert.SerializeObject(parameters)
+
+            Dim remaining As New Dictionary(Of String, String)(updates, StringComparer.OrdinalIgnoreCase)
+            For Each pair As TypedValue In previous
+                Dim raw = TryCast(pair.Value, String)
+                Dim separator = If(raw Is Nothing, -1, raw.IndexOf("="c))
+                Dim name = If(separator > 0, raw.Substring(0, separator), String.Empty)
+                If Not updates.ContainsKey(name) Then
+                    updated.Add(pair)
+                ElseIf remaining.Remove(name) Then
+                    updated.Add(New TypedValue(pair.TypeCode, name & "=" & updates(name)))
+                End If
+            Next
+            For Each entry In remaining
+                updated.Add(New TypedValue(DxfCode.ExtendedDataAsciiString, entry.Key & "=" & entry.Value))
+            Next
+            rec.Data = updated
+        End Using
+        Return updates
+    End Function
+
     'чтение данных XRecords из примитива
     Public Shared Function getXRecords(ByVal entity As Entity, ByRef dataXRecord As StructureElement, Optional nameTableXRecords As StructureElement.tableXRecords = StructureElement.tableXRecords.PROJECT_STRUCTURES, Optional db As Database = Nothing) As Boolean
         dataXRecord = Nothing
@@ -31,7 +100,7 @@ Public Class FuncXRecords
                 If rec Is Nothing Then Return False
                 Using rb As ResultBuffer = rec.Data
                     If rb Is Nothing Then Return False
-                    dataXRecord = New StructureElement
+                    dataXRecord = New StructureElement With {.IdObject = entity.Handle.ToString()}
                     For Each tv As TypedValue In rb
                         Dim raw As String = TryCast(tv.Value, String)
                         If raw Is Nothing Then Continue For
@@ -69,8 +138,6 @@ Public Class FuncXRecords
                                 dataXRecord.IdElement = valueZn
                             Case "Note"
                                 dataXRecord.Note = valueZn
-                            Case "IdObject"
-                                dataXRecord.IdObject = entity.Handle.ToString
                         End Select
                     Next
                 End Using

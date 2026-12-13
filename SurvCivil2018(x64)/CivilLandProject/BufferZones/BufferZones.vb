@@ -1,215 +1,130 @@
-Imports Autodesk.AutoCAD.ApplicationServices
+﻿Imports Autodesk.AutoCAD.ApplicationServices
 Imports Autodesk.AutoCAD.DatabaseServices
 Imports Autodesk.AutoCAD.EditorInput
 Imports Autodesk.AutoCAD.Geometry
 Imports Autodesk.AutoCAD.Runtime
-Imports Autodesk.Civil.ApplicationServices
-Imports Autodesk.Civil.DatabaseServices
-Imports Microsoft.Office.Interop
-Imports OSGeo.MapGuide
-Imports System.IO
-Imports System.Windows.Forms
+Imports AecPS = Autodesk.Aec.PropertyData.DatabaseServices
 Imports Application = Autodesk.AutoCAD.ApplicationServices.Application
 Imports NetTopologySuite.Geometries
-Imports NetTopologySuite.IO
-Imports NetTopologySuite.Operation.Buffer
+Imports CadastralTools
+
 Public Class CadastralBufferZones
-    '/////////////////////////////////////////////////////////////////////////////////////////////////////////
-    'построение буферных зон вдоль выбранного контура (в т.ч. многоконтурного объекта)
+    ' Считываем исходные линии в системе координат активного чертежа. Записываем только итоговые контуры.
     <CommandMethod("CreateBufferZones")>
     Public Sub CreateBufferZones()
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-        Dim ed As Editor = acDoc.Editor
-        Dim db As Database = acDoc.Database
-        Dim netTopo As FuncNetTopologySuite = New FuncNetTopologySuite
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        'ШАГ 1. выбираем примитив (в том числе из внешней ссылки)
-        Dim rs As PromptNestedEntityResult = ed.GetNestedEntity(vbLf & "Выберите контур (полилинию): ")
-        If Not (rs.Status = PromptStatus.OK) Then
-            Exit Sub
-        End If
+        Dim doc = Application.DocumentManager.MdiActiveDocument
+        If doc Is Nothing Then Return
+        Dim ed = doc.Editor
+        Dim db = doc.Database
         Try
-            'ШАГИ 8-9. запрашиваем ширину зоны влево и вправо
-            Dim leftWidth As Double = AskBufferWidth(ed, "влево")
-            If leftWidth < 0 Then Exit Sub
-            Dim rightWidth As Double = AskBufferWidth(ed, "вправо")
-            If rightWidth < 0 Then Exit Sub
-            If leftWidth = 0 And rightWidth = 0 Then
-                ed.WriteMessage(vbLf & "Обе ширины равны нулю — зона не построена.")
-                Exit Sub
-            End If
+            Dim picked = ed.GetNestedEntity(vbLf & "Выберите полилинию для построения зоны: ")
+            If picked.Status <> PromptStatus.OK Then Return
+            Dim sourceDb = picked.ObjectId.Database
+            Dim lines As List(Of LineString)
+            Dim source As ZoneSource
+            Using sourceTr = sourceDb.TransactionManager.StartTransaction()
+                Dim poly = TryCast(sourceTr.GetObject(picked.ObjectId, OpenMode.ForRead), Polyline)
+                If poly Is Nothing Then Throw New ArgumentException("Выбранный объект не является полилинией.")
+                Dim containers = picked.GetContainers()
+                Dim nested = containers IsNot Nothing AndAlso containers.Length > 0
+                Dim transform = If(nested, picked.Transform, Matrix3d.Identity)
+                lines = ReadZoneLines(sourceTr, poly, transform, nested)
+                source = New ZoneSource(poly)
+                sourceTr.Commit()
+            End Using
 
-            Dim tr As Transaction = db.TransactionManager.StartTransaction()
-            Using tr
-                'трансформация контейнеров: для примитива из внешней ссылки/блока
-                'переводит его координаты в координаты текущего чертежа
-                Dim xform As Matrix3d = Matrix3d.Identity
-                Dim listContainers As New List(Of ObjectId)(rs.GetContainers())
-                listContainers.Reverse()
-                For Each idContainer As ObjectId In listContainers
-                    Dim brefContainer As BlockReference = TryCast(tr.GetObject(idContainer, OpenMode.ForRead), BlockReference)
-                    If brefContainer IsNot Nothing Then
-                        xform = xform * brefContainer.BlockTransform
+            Dim root = FuncFiles.getSupportFolderPath("Civil3DToolsUtility")
+            Using settings As New CadastralTools.FormBufferZone(root, lines.All(Function(item) item.IsClosed))
+                settings.ConfigureMultipleLines(lines.Count, lines.Any(Function(item) item.IsClosed))
+                Application.ShowModalDialog(settings)
+                If Not settings.boolShow Then Return
+                Dim first As Coordinate = Nothing
+                Dim last As Coordinate = Nothing
+                Dim via As Coordinate = Nothing
+                If lines.Count = 1 AndAlso settings.boolSection Then
+                    first = PickZonePoint(ed, "Укажите начало участка: ")
+                    If first Is Nothing Then Return
+                    last = PickZonePoint(ed, "Укажите конец участка: ")
+                    If last Is Nothing Then Return
+                    If lines(0).IsClosed Then
+                        via = PickZonePoint(ed, "Укажите точку на нужной части контура между границами участка: ")
+                        If via Is Nothing Then Return
                     End If
+                End If
+
+                Dim buffers As New List(Of Polygon)
+                For Each sourceLine As LineString In lines
+                    buffers.Add(CadastralTools.FuncNetTopologySuite.CreateOffsetBufferZone(
+                        sourceLine, settings.zoneWidth, settings.axisOffset, settings.endCapSegments,
+                        first, last, via, settings.cornerSegments))
                 Next
-                Dim boolTransform As Boolean = (listContainers.Count > 0)
-
-                Dim sourceEnt As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(rs.ObjectId, OpenMode.ForRead)
-                If Not (TypeOf sourceEnt Is Polyline) Then
-                    ed.WriteMessage(vbLf & "Выбранный объект не является полилинией.")
+                Dim zones = New CadastralTools.FuncNetTopologySuite().CombineBufferZones(buffers)
+                source.Data = New BufferZoneData(settings.zoneData, settings.zoneProperties)
+                Using tr = db.TransactionManager.StartTransaction()
+                    DrawParts(db, tr, source, zones, settings.templatePath)
                     tr.Commit()
-                    Exit Sub
-                End If
-                Dim sourcePoly As Polyline = DirectCast(sourceEnt, Polyline)
-                Dim boolClosed As Boolean = sourcePoly.Closed
-
-                'список исходных контуров, вдоль которых строятся зоны
-                Dim listSourceGeometry As New List(Of Geometry)
-                Dim listIsClosed As New List(Of Boolean)
-
-                'ШАГ 2. читаем XData (getXRecords -> StructureElement)
-                Dim dataXRecord As CadastralTools.StructureElement = Nothing
-                Dim boolData As Boolean = FuncXRecords.getXRecords(sourceEnt, dataXRecord)
-
-                If boolData = True And dataXRecord IsNot Nothing Then
-                    'ШАГ 4. проверяем выбранный элемент на многоконтурность
-                    Dim conditionalNumber As String = CadastralTools.JsonValidator.GetValueFromJson(dataXRecord.KeyParameter, "ConditionalNumber")
-                    Dim numberCounter As Integer = CadastralTools.DataFormatting.GetNumberInParenthesis(conditionalNumber)
-                    If numberCounter > 0 Then
-                        'ШАГ 6. читаем все элементы чертежа нужного типа геометрии
-                        Dim dictCadastralObject As New Dictionary(Of String, List(Of Geometry))
-                        If dataXRecord.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon Then
-                            dictCadastralObject = SelectCadastralObject.getCadastralPolygon(db, dataXRecord.Description)
-                        Else
-                            dictCadastralObject = SelectCadastralObject.getCadastralPolyline(db, dataXRecord.Description)
-                        End If
-                        If dictCadastralObject.Count > 0 Then
-                            Dim listAllCounters As New List(Of Geometry)
-                            For Each kvp As KeyValuePair(Of String, List(Of Geometry)) In dictCadastralObject
-                                listAllCounters.AddRange(kvp.Value)
-                            Next
-                            'ШАГ 7. находим все контура выбранного объекта
-                            '(номер объекта — условный номер без номера контура)
-                            Dim numberObject As Integer = CadastralTools.DataFormatting.GetNumberBeforeParenthesis(conditionalNumber)
-                            Dim dictCounters As Dictionary(Of Integer, Geometry) = Nothing
-                            If dataXRecord.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon Then
-                                dictCounters = CadastralTools.CadastralPolygon.getCountersByNumber(numberObject, listAllCounters)
-                            Else
-                                dictCounters = CadastralTools.CadastralLine.getCountersByNumber(numberObject, listAllCounters)
-                            End If
-                            If Not IsNothing(dictCounters) Then
-                                For Each kvpCounter As KeyValuePair(Of Integer, Geometry) In dictCounters
-                                    If kvpCounter.Value Is Nothing OrElse kvpCounter.Value.IsEmpty Then Continue For
-                                    listSourceGeometry.Add(kvpCounter.Value)
-                                    listIsClosed.Add(TypeOf kvpCounter.Value Is Polygon)
-                                Next
-                            End If
-                        End If
-                    End If
-                End If
-
-                'ШАГИ 3, 5. данных нет или контур единственный —
-                'зона строится только по выбранному примитиву
-                If listSourceGeometry.Count = 0 Then
-                    Dim sourceGeometry As Geometry = Nothing
-                    If boolClosed Then
-                        sourceGeometry = CreatePolygonFromPolyline(sourcePoly, xform, boolTransform)
-                    Else
-                        sourceGeometry = CreateLineStringFromPolyline(sourcePoly, xform, boolTransform)
-                    End If
-                    If sourceGeometry IsNot Nothing AndAlso Not sourceGeometry.IsEmpty Then
-                        listSourceGeometry.Add(sourceGeometry)
-                        listIsClosed.Add(boolClosed)
-                    End If
-                End If
-
-                If listSourceGeometry.Count = 0 Then
-                    ed.WriteMessage(vbLf & "Не удалось получить геометрию контура.")
-                    tr.Commit()
-                    Exit Sub
-                End If
-
-                'построение буферных зон (FuncNetTopologySuite / BufferZoneCreator)
-                Dim listAllZonePolygons As New List(Of Polygon)
-                For i As Integer = 0 To listSourceGeometry.Count - 1
-                    Dim zoneGeometry As Geometry = BuildZoneGeometry(listSourceGeometry.Item(i), listIsClosed.Item(i), leftWidth, rightWidth)
-                    If zoneGeometry Is Nothing OrElse zoneGeometry.IsEmpty Then Continue For
-                    ExtractPolygonsFromGeometry(zoneGeometry, listAllZonePolygons)
-                Next
-
-                If listAllZonePolygons.Count = 0 Then
-                    ed.WriteMessage(vbLf & "Буферные зоны не построены.")
-                    tr.Commit()
-                    Exit Sub
-                End If
-
-                'перекрывающиеся зоны объединяем
-                Dim listUnionPolygons As List(Of Polygon) = netTopo.UnionSeparate(listAllZonePolygons)
-                If listUnionPolygons Is Nothing OrElse listUnionPolygons.Count = 0 Then
-                    ed.WriteMessage(vbLf & "Не удалось объединить буферные зоны.")
-                    tr.Commit()
-                    Exit Sub
-                End If
-
-                'ШАГ 9. результат выводим в текущий чертеж
-                '(createPolylineByPolygon доработана — строит островки)
-                Dim classDrawObject As CreateDWGObject = New CreateDWGObject(db)
-                For i As Integer = 0 To listUnionPolygons.Count - 1
-                    Dim zonePoly As Polygon = listUnionPolygons.Item(i)
-                    Dim rezPoly As Polyline = classDrawObject.createPolylineByPolygon(zonePoly)
-                    If Not IsNothing(rezPoly) Then
-                        rezPoly.ColorIndex = sourcePoly.ColorIndex
-                        rezPoly.Linetype = sourcePoly.Linetype
-                        rezPoly.LinetypeScale = sourcePoly.LinetypeScale
-                        rezPoly.LineWeight = sourcePoly.LineWeight
-                    End If
-                Next
-
-                tr.Commit()
-                ed.WriteMessage(vbLf & "Построено полигонов зон: " & listUnionPolygons.Count.ToString)
+                End Using
+                ed.WriteMessage(vbLf & "Полилиний: " & lines.Count & ". Контуров зоны: " & zones.Count &
+                                ". Площадь: " & zones.Sum(Function(part) part.Area).ToString("0.###") & " м².")
             End Using
         Catch ex As System.Exception
-            ed.WriteMessage(vbLf & "Ошибка: " & ex.Message)
+            Application.ShowAlertDialog("Создание буферной зоны: " & ex.Message)
         End Try
     End Sub
-    '/////////////////////////////////////////////////////////////////////////////////////////////////////////
-    'запрос ширины буферной зоны (возвращает -1 при отмене)
-    Private Function AskBufferWidth(ByVal ed As Editor, ByVal direction As String) As Double
-        Dim pdo As PromptDoubleOptions = New PromptDoubleOptions(vbLf & "Ширина зоны " & direction & " <0.0>: ")
-        pdo.AllowNegative = False
-        pdo.AllowZero = True
-        Dim pdr As PromptDoubleResult = ed.GetDouble(pdo)
-        If pdr.Status <> PromptStatus.OK Then
-            Return -1.0
+
+    Private Function ReadZoneLines(sourceTr As Transaction, poly As Polyline, transform As Matrix3d,
+                                   nested As Boolean) As List(Of LineString)
+        Dim dataStructures As StructureElement = Nothing
+        Dim dictMObject As New Dictionary(Of Integer, StructureElement)
+        If FuncXRecords.getXRecords(poly, dataStructures) AndAlso dataStructures IsNot Nothing AndAlso
+            Not String.IsNullOrWhiteSpace(dataStructures.IdStructure) Then
+            Dim globalID = dataStructures.IdStructure
+            Dim listCadastralObject = SelectCadastralObject.getCadastralObject(poly.Database)
+            dictMObject = CadastralTools.SelectCadastralObject.getCadastralObjectByGlobalID(globalID, listCadastralObject)
         End If
-        Return pdr.Value
-    End Function
-    '/////////////////////////////////////////////////////////////////////////////////////////////////////////
-    'создание NTS-полигона из полилинии с учетом трансформации контейнеров (xref/блоки)
-    Private Function CreatePolygonFromPolyline(ByVal pl As Polyline, ByVal xform As Matrix3d, ByVal boolTransform As Boolean) As Polygon
-        If pl.NumberOfVertices < 3 Then
-            Return Nothing
-        End If
-        Dim listCoord As New List(Of Coordinate)
-        For i As Integer = 0 To pl.NumberOfVertices - 1
-            Dim pt As Point3d = pl.GetPoint3dAt(i)
-            If boolTransform = True Then
-                pt = pt.TransformBy(xform)
+
+        ' Handle уникален только внутри исходной базы. Для всех линий берём ту же вставку Xref.
+        Dim ids As New HashSet(Of ObjectId)
+        Dim lines As New List(Of LineString)
+        For Each tempDataStructure As StructureElement In dictMObject.Values
+            Dim hgObject = tempDataStructure.IdObject
+            Dim number As Long
+            Dim idPline = ObjectId.Null
+            If Not Long.TryParse(hgObject, Globalization.NumberStyles.HexNumber, Globalization.CultureInfo.InvariantCulture, number) OrElse
+                number <= 0 OrElse Not poly.Database.TryGetObjectId(New Handle(number), idPline) OrElse
+                idPline.IsNull OrElse idPline.IsErased Then
+                Throw New InvalidOperationException("Не найдена исходная полилиния с Handle " & hgObject & ".")
             End If
-            listCoord.Add(New Coordinate(pt.X, pt.Y))
+            If Not ids.Add(idPline) Then Continue For
+            Dim sourcePoly = TryCast(sourceTr.GetObject(idPline, OpenMode.ForRead), Polyline)
+            If sourcePoly Is Nothing Then Continue For
+            lines.Add(ReadZoneLine(sourcePoly, transform, nested))
         Next
-        If listCoord.Count > 2 Then
-            If Not listCoord(0).Equals2D(listCoord(listCoord.Count - 1)) Then
-                listCoord.Add(New Coordinate(listCoord(0)))
-            End If
-        End If
-        Dim gf As New GeometryFactory()
-        Return gf.CreatePolygon(gf.CreateLinearRing(listCoord.ToArray()))
+        If lines.Count = 0 Then lines.Add(ReadZoneLine(poly, transform, nested))
+        Return lines
     End Function
-    '/////////////////////////////////////////////////////////////////////////////////////////////////////////
-    'создание NTS-линии из полилинии с учетом трансформации контейнеров (xref/блоки)
-    Private Function CreateLineStringFromPolyline(ByVal pl As Polyline, ByVal xform As Matrix3d, ByVal boolTransform As Boolean) As LineString
+
+    Private Function ReadZoneLine(poly As Polyline, transform As Matrix3d, nested As Boolean) As LineString
+        Dim count = If(poly.Closed, poly.NumberOfVertices, poly.NumberOfVertices - 1)
+        For index As Integer = 0 To count - 1
+            If poly.GetBulgeAt(index) <> 0 Then
+                Throw New ArgumentException("Полилиния " & poly.Handle.ToString() & " содержит дуговые сегменты.")
+            End If
+        Next
+        Dim result = CreateLineStringFromPolyline(poly, transform, nested, includeClosingSegment:=True)
+        If result Is Nothing OrElse result.Length <= 0 Then
+            Throw New ArgumentException("У полилинии " & poly.Handle.ToString() & " нет длины.")
+        End If
+        Return result
+    End Function
+
+    Private Shared Function PickZonePoint(ed As Editor, prompt As String) As Coordinate
+        Dim picked = ed.GetPoint(vbLf & prompt)
+        If picked.Status <> PromptStatus.OK Then Return Nothing
+        Return New Coordinate(picked.Value.X, picked.Value.Y)
+    End Function
+    Private Function CreateLineStringFromPolyline(ByVal pl As Polyline, ByVal xform As Matrix3d, ByVal boolTransform As Boolean,
+                                                  Optional includeClosingSegment As Boolean = False) As LineString
         If pl.NumberOfVertices < 2 Then
             Return Nothing
         End If
@@ -221,609 +136,397 @@ Public Class CadastralBufferZones
             End If
             listCoord.Add(New Coordinate(pt.X, pt.Y))
         Next
+        If includeClosingSegment AndAlso pl.Closed AndAlso Not listCoord(0).Equals2D(listCoord(listCoord.Count - 1)) Then
+            listCoord.Add(New Coordinate(listCoord(0)))
+        End If
         Dim gf As New GeometryFactory()
         Return gf.CreateLineString(listCoord.ToArray())
     End Function
-    '/////////////////////////////////////////////////////////////////////////////////////////////////////////
-    'построение буферной зоны вдоль контура: влево — leftWidth, вправо — rightWidth
-    'замкнутый контур: кольцевая зона Buffer(+влево) \ Buffer(-вправо)
-    'разомкнутый контур: односторонние буферы (+влево, -вправо)
-    Private Function BuildZoneGeometry(ByVal sourceGeometry As Geometry, ByVal boolClosed As Boolean,
-                                       ByVal leftWidth As Double, ByVal rightWidth As Double) As Geometry
-        Dim netBuffer As BufferZoneCreator = New BufferZoneCreator
-        If boolClosed = True Then
-            Dim zoneOuter As Geometry = Nothing
-            If leftWidth > 0 Then
-                zoneOuter = netBuffer.CreateCustomBuffer(sourceGeometry, leftWidth, 8, EndCapStyle.Round)
+
+    ' Снимок исходного объекта. Для вложенных полилиний хранится только геометрия в координатах активного DWG.
+    Private Class ZoneSource
+        Public Shape As Polygon
+        Public Data As BufferZoneData
+        Public Original As ObjectId = ObjectId.Null
+        Public ReadOnly Holes As New List(Of ObjectId)
+        Public Occupied As New HashSet(Of Integer)
+        Public ReadOnly Color As Integer
+        Public ReadOnly LineType As String
+        Public ReadOnly Scale As Double
+        Public ReadOnly Weight As LineWeight
+        Public ReadOnly Layer As ObjectId
+        Public ReadOnly Elevation As Double
+
+        Public Sub New(poly As Polyline)
+            Color = poly.ColorIndex
+            LineType = poly.Linetype
+            Scale = poly.LinetypeScale
+            Weight = poly.LineWeight
+            Layer = poly.LayerId
+            Elevation = poly.Elevation
+        End Sub
+
+        Public Sub ReleaseNumber()
+            If Not Original.IsNull Then Occupied.Remove(DataFormatting.GetNumberInParenthesis(Data.Values("ConditionalNumber")))
+        End Sub
+    End Class
+
+    ' Индекс строится один раз на пространство чертежа, в том числе при групповой обрезке.
+    Private Class ZoneIndex
+        Public ReadOnly Holes As New Dictionary(Of String, List(Of ObjectId))(StringComparer.OrdinalIgnoreCase)
+        Public ReadOnly Parents As New Dictionary(Of String, ObjectId)(StringComparer.OrdinalIgnoreCase)
+        Public ReadOnly Groups As New Dictionary(Of String, HashSet(Of Integer))(StringComparer.OrdinalIgnoreCase)
+
+        Public Sub New(tr As Transaction, owner As ObjectId)
+            Dim space = DirectCast(tr.GetObject(owner, OpenMode.ForRead), BlockTableRecord)
+            For Each id As ObjectId In space
+                If id.ObjectClass.DxfName <> "LWPOLYLINE" Then Continue For
+                Dim poly = DirectCast(tr.GetObject(id, OpenMode.ForRead), Polyline)
+                If poly.ExtensionDictionary.IsNull Then Continue For
+                Dim link = FuncPropertySet.FindObjectPropertySet(tr, poly, BufferZoneData.IslandTable)
+                If link IsNot Nothing Then
+                    Dim parent = Convert.ToString(link.GetAt(link.PropertyNameToId("IDKOUNTER")))
+                    If String.IsNullOrWhiteSpace(parent) Then Continue For
+                    If Not Holes.ContainsKey(parent) Then Holes(parent) = New List(Of ObjectId)
+                    Holes(parent).Add(id)
+                    Continue For
+                End If
+                Dim ps = FuncPropertySet.FindObjectPropertySet(tr, poly, BufferZoneData.TableName)
+                Dim localId As String, groupId As String, number As String
+                If ps IsNot Nothing Then
+                    localId = Convert.ToString(ps.GetAt(ps.PropertyNameToId("LOCALID")))
+                    groupId = Convert.ToString(ps.GetAt(ps.PropertyNameToId("GLOBALID")))
+                    number = Convert.ToString(ps.GetAt(ps.PropertyNameToId("ConditionalNumber")))
+                Else
+                    Dim data As StructureElement = Nothing
+                    If Not FuncXRecords.getXRecords(poly, data) OrElse data Is Nothing OrElse data.TablePS <> BufferZoneData.TableName Then Continue For
+                    localId = data.IdElement
+                    groupId = data.IdStructure
+                    number = JsonValidator.GetValueFromJson(data.KeyParameter, "ConditionalNumber")
+                End If
+                If Not String.IsNullOrWhiteSpace(localId) Then
+                    Parents(localId) = If(Parents.ContainsKey(localId), ObjectId.Null, id)
+                End If
+                If String.IsNullOrWhiteSpace(groupId) Then Continue For
+                Dim suffix = DataFormatting.GetNumberInParenthesis(number)
+                If suffix <= 0 Then Continue For
+                If Not Groups.ContainsKey(groupId) Then Groups(groupId) = New HashSet(Of Integer)
+                Groups(groupId).Add(suffix)
+            Next
+        End Sub
+    End Class
+
+    Private Function ReadArea(tr As Transaction, poly As Polyline, transform As Matrix3d, nested As Boolean,
+                              indexes As Dictionary(Of ObjectId, ZoneIndex), Optional cutter As Boolean = False) As ZoneSource
+        If poly Is Nothing OrElse Not poly.Closed Then Throw New ArgumentException("Выберите замкнутую полилинию.")
+        If FuncPropertySet.FindObjectPropertySet(tr, poly, BufferZoneData.IslandTable) IsNot Nothing Then
+            Throw New ArgumentException("Выберите внешний контур зоны вместо островка.")
+        End If
+        Dim source As New ZoneSource(poly)
+        Dim record As StructureElement = Nothing
+        FuncXRecords.getXRecords(poly, record)
+        Dim ps = FuncPropertySet.FindObjectPropertySet(tr, poly, BufferZoneData.TableName)
+        Dim values As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+        If ps IsNot Nothing Then
+            For Each field As AecPS.PropertySetData In ps.PropertySetData
+                values(ps.PropertyIdToName(field.Id)) = Convert.ToString(field.GetData())
+            Next
+        ElseIf Not cutter AndAlso record IsNot Nothing AndAlso Not String.IsNullOrEmpty(record.TablePS) AndAlso
+               record.TablePS <> BufferZoneData.TableName Then
+            Throw New ArgumentException("У выбранной полилинии другая таблица: " & record.TablePS)
+        End If
+        source.Data = New BufferZoneData(record, values)
+        Dim shell = ReadZoneLine(poly, transform, nested)
+        Dim holes As New List(Of LineString)
+        Dim localId = source.Data.Values("LOCALID")
+        Dim groupId = source.Data.Values("GLOBALID")
+        If Not nested Then source.Original = poly.ObjectId
+        If Not String.IsNullOrWhiteSpace(localId) OrElse Not String.IsNullOrWhiteSpace(groupId) Then
+            Dim owner = poly.OwnerId
+            If Not indexes.ContainsKey(owner) Then indexes(owner) = New ZoneIndex(tr, owner)
+            Dim lookup = indexes(owner)
+            If Not nested AndAlso lookup.Groups.ContainsKey(groupId) Then source.Occupied = lookup.Groups(groupId)
+            If lookup.Holes.ContainsKey(localId) Then
+                If lookup.Parents.ContainsKey(localId) AndAlso lookup.Parents(localId).IsNull Then
+                    Throw New InvalidOperationException("Несколько границ имеют одинаковый LOCALID. Нельзя определить принадлежность островков.")
+                End If
+                For Each id In lookup.Holes(localId)
+                    Dim island = DirectCast(tr.GetObject(id, OpenMode.ForRead), Polyline)
+                    If Not island.Closed Then Throw New InvalidOperationException("Островок " & island.Handle.ToString() & " не замкнут.")
+                    holes.Add(ReadZoneLine(island, transform, nested))
+                    If Not nested Then source.Holes.Add(id)
+                Next
             End If
-            If rightWidth > 0 Then
-                Dim zoneInner As Geometry = netBuffer.CreateCustomBuffer(sourceGeometry, -rightWidth, 8, EndCapStyle.Round)
-                If zoneOuter Is Nothing Then
-                    zoneOuter = zoneInner
-                ElseIf zoneInner IsNot Nothing AndAlso Not zoneInner.IsEmpty Then
-                    zoneOuter = zoneOuter.Difference(zoneInner)
+        End If
+        source.Shape = CadastralTools.FuncNetTopologySuite.BuildZonePolygon(shell, holes)
+        Return source
+    End Function
+
+    ' Выбранная вставка определяет преобразование для контура и всех связанных с ним отверстий.
+    Private Function ReadPickedArea(picked As PromptNestedEntityResult, db As Database,
+                                    indexes As Dictionary(Of ObjectId, ZoneIndex), Optional cutter As Boolean = False) As ZoneSource
+        Dim sourceDb = picked.ObjectId.Database
+        Dim containers = picked.GetContainers()
+        Dim nested = Not Object.Equals(sourceDb, db) OrElse (containers IsNot Nothing AndAlso containers.Length > 0)
+        Using tr = sourceDb.TransactionManager.StartTransaction()
+            Dim poly = TryCast(tr.GetObject(picked.ObjectId, OpenMode.ForRead), Polyline)
+            Dim area = ReadArea(tr, poly, If(nested, picked.Transform, Matrix3d.Identity), nested, indexes, cutter)
+            tr.Commit()
+            Return area
+        End Using
+    End Function
+
+    ' Используем имеющееся определение таблицы, при его отсутствии — тот же XML, что и у формы зоны.
+    Private Function ZoneDefinition(name As String, templatePath As String) As ObjectId
+        Dim id = FuncPropertySet.FuncReturnIDDictSetProperties(name)
+        If Not id.IsNull Then Return id
+        If Not String.IsNullOrEmpty(templatePath) Then
+            id = FuncPropertySet.FuncCreateTablePSByXML(templatePath, name)
+        Else
+            Dim root = FuncFiles.getSupportFolderPath("Civil3DToolsUtility")
+            For Each path In TemplateXML.readTemplatesXML(root).Values
+                Dim fields As String(,) = Nothing
+                If Not TemplateXML.FuncReadTablePSToXML(path, name, fields) Then Continue For
+                id = FuncPropertySet.FuncCreateTablePSByXML(path, name)
+                If Not id.IsNull Then Exit For
+            Next
+        End If
+        If id.IsNull Then Throw New InvalidOperationException("Не найдена таблица " & name)
+        Return id
+    End Function
+
+    Private Sub ApplyZoneProperties(tr As Transaction, poly As Polyline, name As String, definition As ObjectId,
+                                    fields As Dictionary(Of String, String))
+        If FuncPropertySet.FindObjectPropertySet(tr, poly, name) Is Nothing AndAlso
+           Not FuncPropertySet.FuncAddDataSetProperties(poly, definition, tr) Then
+            Throw New InvalidOperationException("Не удалось присвоить таблицу " & name)
+        End If
+        FuncPropertySet.UpdatePropertyValues(tr, poly, name, fields)
+    End Sub
+
+    ' Ссылочные объекты не получают доступ на запись. Старые островки удаляются в общей транзакции.
+    Private Sub EraseSource(tr As Transaction, source As ZoneSource, keepShell As Boolean)
+        If source.Original.IsNull Then Return
+        For Each id In source.Holes
+            tr.GetObject(id, OpenMode.ForWrite).Erase()
+        Next
+        If Not keepShell Then tr.GetObject(source.Original, OpenMode.ForWrite).Erase()
+    End Sub
+
+    ' Общая запись для создания и редактирования. Первая часть сохраняет Handle исходной местной границы.
+    Private Sub DrawParts(db As Database, tr As Transaction, source As ZoneSource, parts As List(Of Polygon),
+                          Optional templatePath As String = Nothing)
+        source.ReleaseNumber()
+        EraseSource(tr, source, parts.Count > 0)
+        If parts.Count = 0 Then Return
+        Dim definition = ZoneDefinition(BufferZoneData.TableName, templatePath)
+        Dim islandDefinition = ObjectId.Null
+        If parts.Any(Function(part) part.NumInteriorRings > 0) Then islandDefinition = ZoneDefinition(BufferZoneData.IslandTable, templatePath)
+        Dim lineTypes = DirectCast(tr.GetObject(db.LinetypeTableId, OpenMode.ForRead), LinetypeTable)
+        Dim builder As New CreateDWGObject(db)
+        Dim records = source.Data.MakeParts(parts.Count, Not source.Original.IsNull, source.Occupied)
+        For index As Integer = 0 To parts.Count - 1
+            Dim outline As Polyline = Nothing
+            If index = 0 AndAlso Not source.Original.IsNull Then
+                outline = DirectCast(tr.GetObject(source.Original, OpenMode.ForWrite), Polyline)
+            End If
+            Dim islandIds As New List(Of ObjectId)
+            Dim drawn = builder.createPolylineByPolygon(parts(index), outline, islandIds)
+            If drawn Is Nothing OrElse islandIds.Count <> parts(index).NumInteriorRings Then
+                Throw New InvalidOperationException("Не удалось построить все контуры зоны.")
+            End If
+            outline = DirectCast(tr.GetObject(drawn.ObjectId, OpenMode.ForWrite), Polyline)
+            If outline.ObjectId <> source.Original Then
+                outline.ColorIndex = source.Color
+                If lineTypes.Has(source.LineType) Then outline.Linetype = source.LineType
+                outline.LinetypeScale = source.Scale
+                outline.LineWeight = source.Weight
+                If Not source.Original.IsNull Then
+                    outline.LayerId = source.Layer
+                    outline.Elevation = source.Elevation
                 End If
             End If
-            Return zoneOuter
-        Else
-            Dim zoneLeft As Geometry = Nothing
-            Dim zoneRight As Geometry = Nothing
-            If leftWidth > 0 Then
-                zoneLeft = SingleSideBuffer(sourceGeometry, leftWidth)
-            End If
-            If rightWidth > 0 Then
-                zoneRight = SingleSideBuffer(sourceGeometry, -rightWidth)
-            End If
-            If zoneLeft IsNot Nothing And zoneRight IsNot Nothing Then
-                Return zoneLeft.Union(zoneRight)
-            End If
-            Return If(zoneLeft IsNot Nothing, zoneLeft, zoneRight)
-        End If
-    End Function
-    '/////////////////////////////////////////////////////////////////////////////////////////////////////////
-    'односторонний буфер: + расстояние — влево от линии, - — вправо
-    Private Function SingleSideBuffer(ByVal sourceGeometry As Geometry, ByVal distance As Double) As Geometry
-        Dim bp As BufferParameters = New BufferParameters With {
-            .QuadrantSegments = 8,
-            .EndCapStyle = EndCapStyle.Flat,
-            .IsSingleSided = True
-        }
-        Dim op As BufferOp = New BufferOp(sourceGeometry, bp)
-        Return op.GetResultGeometry(distance)
-    End Function
-    '/////////////////////////////////////////////////////////////////////////////////////////////////////////
-    'извлечение всех полигонов из геометрии (Polygon / MultiPolygon / GeometryCollection)
-    Private Sub ExtractPolygonsFromGeometry(ByVal geom As Geometry, ByRef listPolygons As List(Of Polygon))
-        If geom Is Nothing OrElse geom.IsEmpty Then
-            Return
-        End If
-        If TypeOf geom Is Polygon Then
-            listPolygons.Add(DirectCast(geom, Polygon))
-        ElseIf TypeOf geom Is MultiPolygon Then
-            Dim mp As MultiPolygon = DirectCast(geom, MultiPolygon)
-            For i As Integer = 0 To mp.NumGeometries - 1
-                ExtractPolygonsFromGeometry(mp.GetGeometryN(i), listPolygons)
+            Dim partData = records(index)
+            ApplyZoneProperties(tr, outline, BufferZoneData.TableName, definition, partData.Values)
+            Dim data = partData.Element
+            data.IdObject = outline.Handle.ToString()
+            Dim entity As Entity = outline
+            If Not FuncXRecords.setXRecords(entity, data, tr) Then Throw New InvalidOperationException("Не удалось записать StructureElement зоны.")
+            For i As Integer = 0 To islandIds.Count - 1
+                Dim island = DirectCast(tr.GetObject(islandIds(i), OpenMode.ForWrite), Polyline)
+                island.Layer = outline.Layer
+                island.Elevation = outline.Elevation
+                island.ColorIndex = outline.ColorIndex
+                island.Linetype = outline.Linetype
+                island.LinetypeScale = outline.LinetypeScale
+                island.LineWeight = outline.LineWeight
+                ApplyZoneProperties(tr, island, BufferZoneData.IslandTable, islandDefinition, partData.IslandProperties(i + 1))
             Next
-        ElseIf TypeOf geom Is GeometryCollection Then
-            Dim gc As GeometryCollection = DirectCast(geom, GeometryCollection)
-            For i As Integer = 0 To gc.NumGeometries - 1
-                ExtractPolygonsFromGeometry(gc.GetGeometryN(i), listPolygons)
-            Next
-        End If
-    End Sub
-    '/////////////////////////////////////////////////////////////////////////////////////////////////////////
-    'выбор вложенной полилинии (в т.ч. из внешней ссылки) с трансформацией контейнеров.
-    'Возвращает Nothing при отмене/если объект не полилиния.
-    'xform/boolTransform — трансформация координат в WCS текущего чертежа
-    Private Function SelectNestedPolyline(ByVal ed As Editor, ByVal tr As Transaction, ByVal message As String,
-                                          ByRef xform As Matrix3d, ByRef boolTransform As Boolean) As Polyline
-        xform = Matrix3d.Identity
-        boolTransform = False
-        Dim rs As PromptNestedEntityResult = ed.GetNestedEntity(message)
-        If rs.Status <> PromptStatus.OK Then
-            Return Nothing
-        End If
-        Dim listContainers As New List(Of ObjectId)(rs.GetContainers())
-        listContainers.Reverse()
-        For Each idContainer As ObjectId In listContainers
-            Dim brefContainer As BlockReference = TryCast(tr.GetObject(idContainer, OpenMode.ForRead), BlockReference)
-            If brefContainer IsNot Nothing Then
-                xform = xform * brefContainer.BlockTransform
-            End If
         Next
-        boolTransform = (listContainers.Count > 0)
-        Dim ent As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(rs.ObjectId, OpenMode.ForRead)
-        If TypeOf ent Is Polyline Then
-            Return DirectCast(ent, Polyline)
-        End If
-        Return Nothing
-    End Function
-    '/////////////////////////////////////////////////////////////////////////////////////////////////////////
-    'проверка: полилиния редактируемая (не из внешней ссылки)
-    Private Function IsPolylineEditable(ByVal tr As Transaction, ByVal pl As Polyline) As Boolean
-        Try
-            If pl.OwnerId.IsNull Then
-                Return False
-            End If
-            Dim owner As Autodesk.AutoCAD.DatabaseServices.DBObject = tr.GetObject(pl.OwnerId, OpenMode.ForRead)
-            Dim btr As BlockTableRecord = TryCast(owner, BlockTableRecord)
-            If btr IsNot Nothing AndAlso btr.IsFromExternalReference Then
-                Return False
-            End If
-            Return True
-        Catch
-            Return False
-        End Try
-    End Function
-    '/////////////////////////////////////////////////////////////////////////////////////////////////////////
-    'проверка: объект принадлежит внешней ссылке
-    Private Function IsIdFromXRef(ByVal tr As Transaction, ByVal id As ObjectId) As Boolean
-        Try
-            Dim obj As Autodesk.AutoCAD.DatabaseServices.DBObject = tr.GetObject(id, OpenMode.ForRead)
-            If obj.OwnerId.IsNull Then
-                Return False
-            End If
-            Dim owner As Autodesk.AutoCAD.DatabaseServices.DBObject = tr.GetObject(obj.OwnerId, OpenMode.ForRead)
-            Dim btr As BlockTableRecord = TryCast(owner, BlockTableRecord)
-            Return (btr IsNot Nothing AndAlso btr.IsFromExternalReference)
-        Catch
-            Return False
-        End Try
-    End Function
-    '/////////////////////////////////////////////////////////////////////////////////////////////////////////
-    'клонирование StructureElement
-    Private Function CloneStructureElement(ByVal source As CadastralTools.StructureElement) As CadastralTools.StructureElement
-        Dim clone As New CadastralTools.StructureElement()
-        clone.Label = source.Label
-        clone.NameClassObject = source.NameClassObject
-        clone.TypeGeometry = source.TypeGeometry
-        clone.NameTypeObject = source.NameTypeObject
-        clone.TableObject = source.TableObject
-        clone.Description = source.Description
-        clone.KeyParameter = source.KeyParameter
-        clone.TablePS = source.TablePS
-        clone.IdStructure = source.IdStructure
-        clone.IdElement = source.IdElement
-        clone.Note = source.Note
-        clone.IdObject = source.IdObject
-        Return clone
-    End Function
-    '/////////////////////////////////////////////////////////////////////////////////////////////////////////
-    'копирует XData (StructureElement) с образца на полилинию;
-    'при заданном newConditionalNumber заменяет ConditionalNumber в KeyParameter
-    Private Sub CopyXRecordsToPolyline(ByVal templateElement As CadastralTools.StructureElement,
-                                       ByVal targetPoly As Polyline,
-                                       Optional ByVal newConditionalNumber As String = "")
-        If templateElement Is Nothing Then
-            Return
-        End If
-        Dim newElement As CadastralTools.StructureElement = CloneStructureElement(templateElement)
-        If newConditionalNumber.Length > 0 Then
-            newElement.KeyParameter = CadastralTools.JsonValidator.SetJsonFieldValue(newElement.KeyParameter, "ConditionalNumber", newConditionalNumber)
-        End If
-        Dim entTarget As Autodesk.AutoCAD.DatabaseServices.Entity = targetPoly
-        FuncXRecords.setXRecords(entTarget, newElement)
     End Sub
 
+    ' Все изменения одной команды фиксируются вместе. Отмена выбора или ошибка отменяет и удаление старых контуров.
+    Private Sub EditZones(operation As Func(Of Editor, Database, Transaction, String))
+        Dim doc = Application.DocumentManager.MdiActiveDocument
+        If doc Is Nothing Then Return
+        Try
+            Using tr = doc.Database.TransactionManager.StartTransaction()
+                Dim message = operation(doc.Editor, doc.Database, tr)
+                If message Is Nothing Then Return
+                tr.Commit()
+                doc.Editor.WriteMessage(vbLf & message)
+            End Using
+        Catch ex As System.Exception
+            doc.Editor.WriteMessage(vbLf & "Изменение буферных зон: " & ex.Message)
+        End Try
+    End Sub
 
-    '/////////////////////////////////////////////////////////////////////////////////////////////////////////
-    'объединение буферных зон (StructureElements берется у первой выбранной полилинии)
     <CommandMethod("UnionBufferZones")>
     Public Sub UnionBufferZones()
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-        Dim ed As Editor = acDoc.Editor
-        Dim db As Database = acDoc.Database
-        Dim netTopo As FuncNetTopologySuite = New FuncNetTopologySuite
-        Dim classDrawObject As CreateDWGObject = New CreateDWGObject(db)
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        Dim tr As Transaction = db.TransactionManager.StartTransaction()
-        Using tr
-            Try
-                'первая полилиния — донор StructureElements и основа для обновления
-                Dim xformFirst As Matrix3d = Matrix3d.Identity
-                Dim boolTransformFirst As Boolean = False
-                Dim firstPoly As Polyline = SelectNestedPolyline(ed, tr, vbLf & "Выберите первую замкнутую полилинию: ", xformFirst, boolTransformFirst)
-                If firstPoly Is Nothing Then
-                    tr.Commit() : Exit Sub
-                End If
-                'читаем StructureElements первой полилинии
-                Dim dataFirst As CadastralTools.StructureElement = Nothing
-                FuncXRecords.getXRecords(firstPoly, dataFirst)
-
-                Dim firstPolygon As Polygon = CreatePolygonFromPolyline(firstPoly, xformFirst, boolTransformFirst)
-                If firstPolygon Is Nothing Then
-                    ed.WriteMessage(vbLf & "Первая полилиния не образует полигон.")
-                    tr.Commit() : Exit Sub
-                End If
-
-                'выбираем остальные полилинии (Enter — завершить выбор)
-                Dim listPolygons As New List(Of Polygon) From {firstPolygon}
-                Dim listSelectedIds As New List(Of ObjectId)()
-                Do
-                    Dim xformNext As Matrix3d = Matrix3d.Identity
-                    Dim boolTransformNext As Boolean = False
-                    Dim nextPoly As Polyline = SelectNestedPolyline(ed, tr, vbLf & "Выберите следующую замкнутую полилинию (Enter — завершить): ", xformNext, boolTransformNext)
-                    If nextPoly Is Nothing Then
-                        Exit Do
-                    End If
-                    Dim nextPolygon As Polygon = CreatePolygonFromPolyline(nextPoly, xformNext, boolTransformNext)
-                    If nextPolygon Is Nothing Then
-                        Continue Do
-                    End If
-                    If netTopo.CanUnion(firstPolygon, nextPolygon) = False Then
-                        MsgBox("Нельзя объединить полигоны!!! Выберите другой контур или завершите выбор (Enter).")
-                        Continue Do
-                    End If
-                    listPolygons.Add(nextPolygon)
-                    listSelectedIds.Add(nextPoly.ObjectId)
-                Loop
-
-                If listPolygons.Count < 2 Then
-                    ed.WriteMessage(vbLf & "Выбран только один полигон — объединять нечего.")
-                    tr.Commit() : Exit Sub
-                End If
-
-                'объединяем (FuncNetTopologySuite)
-                Dim unionGeometry As Geometry = netTopo.UnionMultiplePolygons(listPolygons)
-                If unionGeometry Is Nothing OrElse unionGeometry.IsEmpty Then
-                    ed.WriteMessage(vbLf & "Не удалось объединить полигоны.")
-                    tr.Commit() : Exit Sub
-                End If
-                Dim listResultPolygons As New List(Of Polygon)
-                ExtractPolygonsFromGeometry(unionGeometry, listResultPolygons)
-                If listResultPolygons.Count = 0 Then
-                    tr.Commit() : Exit Sub
-                End If
-
-                Dim boolEditFirst As Boolean = IsPolylineEditable(tr, firstPoly)
-                If boolEditFirst = True Then
-                    'полигон, обновляющий первую полилинию — содержащий ее центроид
-                    Dim pointFirst As NetTopologySuite.Geometries.Point = firstPolygon.Centroid
-                    Dim indexBase As Integer = 0
-                    For i As Integer = 0 To listResultPolygons.Count - 1
-                        If listResultPolygons.Item(i).Contains(pointFirst) Then
-                            indexBase = i
-                            Exit For
-                        End If
-                    Next
-                    'обновляем первую полилинию — StructureElements сохраняются
-                    '(островки достраиваются отдельными полилиниями)
-                    classDrawObject.createPolylineByPolygon(listResultPolygons.Item(indexBase), firstPoly)
-                    listResultPolygons.RemoveAt(indexBase)
-                End If
-
-                'остальные полигоны — новые полилинии с XData первой
-                For i As Integer = 0 To listResultPolygons.Count - 1
-                    Dim rezPoly As Polyline = classDrawObject.createPolylineByPolygon(listResultPolygons.Item(i))
-                    If Not IsNothing(rezPoly) Then
-                        rezPoly.ColorIndex = firstPoly.ColorIndex
-                        rezPoly.Linetype = firstPoly.Linetype
-                        rezPoly.LinetypeScale = firstPoly.LinetypeScale
-                        rezPoly.LineWeight = firstPoly.LineWeight
-                        CopyXRecordsToPolyline(dataFirst, rezPoly)
-                    End If
-                Next
-
-                'удаляем объединенные полилинии (кроме первой)
-                If boolEditFirst = True Then
-                    For Each idSel As ObjectId In listSelectedIds
-                        If idSel = firstPoly.ObjectId Then
-                            Continue For
-                        End If
-                        Try
-                            If IsIdFromXRef(tr, idSel) = True Then
-                                Continue For
-                            End If
-                            Dim entSel As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(idSel, OpenMode.ForWrite)
-                            entSel.Erase()
-                        Catch
-                        End Try
-                    Next
-                End If
-
-                tr.Commit()
-                ed.WriteMessage(vbLf & "Объединение завершено. Полигонов в результате: " & (listPolygons.Count - listSelectedIds.Count + listResultPolygons.Count + If(boolEditFirst, 1, 0)).ToString)
-            Catch ex As System.Exception
-                ed.WriteMessage(vbLf & "Ошибка: " & ex.Message)
-            End Try
-        End Using
+        EditZones(AddressOf MergeZones)
     End Sub
-    '////////////////////////////////////////////////////////////////////////////////////////////////////////
-    'обрезка зоны по полосе отвода (разность полигонов)
+
+    ' Первая граница — образец оформления и свойств. Если она из ссылки, все исходники остаются на месте.
+    Private Function MergeZones(ed As Editor, db As Database, tr As Transaction) As String
+        Dim indexes As New Dictionary(Of ObjectId, ZoneIndex)
+        Dim sources As New List(Of ZoneSource)
+        Dim selected As New HashSet(Of String)
+        Do
+            Dim options As New PromptNestedEntityOptions(If(sources.Count = 0, vbLf & "Выберите первую зону: ",
+                                                            vbLf & "Следующая зона (Enter — объединить): "))
+            options.AllowNone = True
+            Dim pick = ed.GetNestedEntity(options)
+            If pick.Status = PromptStatus.None Then Exit Do
+            If pick.Status <> PromptStatus.OK Then Return Nothing
+            Dim path = If(pick.GetContainers(), New ObjectId() {})
+            Dim key = pick.ObjectId.ToString() & "/" & String.Join("/", path.Select(Function(id) id.ToString()))
+            If Not selected.Add(key) Then
+                ed.WriteMessage(vbLf & "Контур уже выбран.")
+                Continue Do
+            End If
+            sources.Add(ReadPickedArea(pick, db, indexes))
+        Loop
+        If sources.Count < 2 Then Return "Для объединения нужны хотя бы две зоны."
+        Dim parts = New CadastralTools.FuncNetTopologySuite().CombineBufferZones(sources.Select(Function(item) item.Shape).ToList())
+        Dim first = sources(0)
+        If Not first.Original.IsNull Then
+            For Each source In sources.Skip(1)
+                source.ReleaseNumber()
+                EraseSource(tr, source, False)
+            Next
+        End If
+        DrawParts(db, tr, first, parts)
+        Return "Зон выбрано: " & sources.Count & ". Контуров после объединения: " & parts.Count & "."
+    End Function
+
     <CommandMethod("DifferenceBufferZones")>
     Public Sub DifferenceBufferZones()
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-        Dim ed As Editor = acDoc.Editor
-        Dim db As Database = acDoc.Database
-        Dim netTopo As FuncNetTopologySuite = New FuncNetTopologySuite
-        Dim classDrawObject As CreateDWGObject = New CreateDWGObject(db)
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        Dim tr As Transaction = db.TransactionManager.StartTransaction()
-        Using tr
-            Try
-                'режущий полигон (в т.ч. из внешней ссылки)
-                Dim xformCutter As Matrix3d = Matrix3d.Identity
-                Dim boolTransformCutter As Boolean = False
-                Dim cutterPoly As Polyline = SelectNestedPolyline(ed, tr, vbLf & "Выберите полилинию по которой будет происходить обрезка: ", xformCutter, boolTransformCutter)
-                If cutterPoly Is Nothing Then
-                    tr.Commit() : Exit Sub
-                End If
-                Dim cutterGeometry As Polygon = CreatePolygonFromPolyline(cutterPoly, xformCutter, boolTransformCutter)
-                If cutterGeometry Is Nothing Then
-                    ed.WriteMessage(vbLf & "Режущая полилиния не образует полигон.")
-                    tr.Commit() : Exit Sub
-                End If
-
-                'выбираем буферные зоны
-                Dim pso As PromptSelectionOptions = New PromptSelectionOptions With {
-                    .MessageForAdding = vbLf & "Выберите буферные зоны: "
-                }
-                Dim acSSPrompt As PromptSelectionResult = ed.GetSelection(pso)
-                If acSSPrompt.Status <> PromptStatus.OK Then
-                    tr.Commit() : Exit Sub
-                End If
-                For Each acSSObj As SelectedObject In acSSPrompt.Value
-                    If acSSObj Is Nothing Then
-                        Continue For
-                    End If
-                    Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = TryCast(tr.GetObject(acSSObj.ObjectId, OpenMode.ForRead), Autodesk.AutoCAD.DatabaseServices.Entity)
-                    If Not TypeOf acEnt Is Polyline Then
-                        Continue For
-                    End If
-                    Dim zonePoly As Polyline = DirectCast(acEnt, Polyline)
-                    If zonePoly.Closed = False Then
-                        Continue For
-                    End If
-                    Dim zoneGeometry As Polygon = CreatePolygonFromPolyline(zonePoly, Matrix3d.Identity, False)
-                    If zoneGeometry Is Nothing OrElse zoneGeometry.IsEmpty Then
-                        Continue For
-                    End If
-                    If netTopo.DoPolygonsIntersect(cutterGeometry, zoneGeometry) = False Then
-                        Continue For
-                    End If
-                    'части зоны вне режущего полигона (FuncNetTopologySuite)
-                    Dim listParts As List(Of Polygon) = netTopo.GetPolygonsOutsidePoly1(cutterGeometry, zoneGeometry)
-                    'XData зоны — копируем на новые полилинии
-                    Dim dataZone As CadastralTools.StructureElement = Nothing
-                    FuncXRecords.getXRecords(zonePoly, dataZone)
-                    Dim boolEditable As Boolean = IsPolylineEditable(tr, zonePoly)
-                    If listParts.Count = 0 Then
-                        'зона полностью внутри полосы отвода — удаляем
-                        If boolEditable = True Then
-                            Try
-                                Dim entErase As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(zonePoly.ObjectId, OpenMode.ForWrite)
-                                entErase.Erase()
-                            Catch
-                            End Try
-                        End If
-                        Continue For
-                    End If
-                    If boolEditable = True Then
-                        'обновляем исходную полилинию первой частью — XData сохраняются
-                        classDrawObject.createPolylineByPolygon(listParts.Item(0), zonePoly)
-                        listParts.RemoveAt(0)
-                    End If
-                    'остальные части — новые полилинии с XData зоны
-                    For i As Integer = 0 To listParts.Count - 1
-                        Dim rezPoly As Polyline = classDrawObject.createPolylineByPolygon(listParts.Item(i))
-                        If Not IsNothing(rezPoly) Then
-                            rezPoly.ColorIndex = zonePoly.ColorIndex
-                            rezPoly.Linetype = zonePoly.Linetype
-                            rezPoly.LinetypeScale = zonePoly.LinetypeScale
-                            rezPoly.LineWeight = zonePoly.LineWeight
-                            CopyXRecordsToPolyline(dataZone, rezPoly)
-                        End If
-                    Next
-                Next
-                tr.Commit()
-            Catch ex As System.Exception
-                ed.WriteMessage(vbLf & "Ошибка: " & ex.Message)
-            End Try
-        End Using
+        EditZones(AddressOf TrimZones)
     End Sub
-    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'удалить лишние вершины (полилиния редактируется на месте, XData сохраняются)
+
+    ' Режущий контур может находиться в Xref. В выборке активного DWG пропускаем его и полилинии островков.
+    Private Function TrimZones(ed As Editor, db As Database, tr As Transaction) As String
+        Dim indexes As New Dictionary(Of ObjectId, ZoneIndex)
+        Dim pick = ed.GetNestedEntity(vbLf & "Выберите замкнутую границу вычитаемой области: ")
+        If pick.Status <> PromptStatus.OK Then Return Nothing
+        Dim cutter = ReadPickedArea(pick, db, indexes, True)
+        Dim options As New PromptSelectionOptions With {.MessageForAdding = vbLf & "Выберите обрезаемые зоны: "}
+        Dim selection = ed.GetSelection(options)
+        If selection.Status <> PromptStatus.OK Then Return Nothing
+        Dim tools As New CadastralTools.FuncNetTopologySuite()
+        Dim changed As Integer = 0
+        Dim erased As Integer = 0
+        For Each id As ObjectId In selection.Value.GetObjectIds().Distinct()
+            If id = cutter.Original OrElse id.IsErased Then Continue For
+            Dim poly = TryCast(tr.GetObject(id, OpenMode.ForRead), Polyline)
+            If poly Is Nothing OrElse Not poly.Closed Then Continue For
+            If FuncPropertySet.FindObjectPropertySet(tr, poly, BufferZoneData.IslandTable) IsNot Nothing Then Continue For
+            Dim source = ReadArea(tr, poly, Matrix3d.Identity, False, indexes)
+            Dim parts = tools.SubtractBufferZone(source.Shape, cutter.Shape)
+            If parts.Count = 1 AndAlso parts(0) Is source.Shape Then Continue For
+            DrawParts(db, tr, source, parts)
+            If parts.Count = 0 Then erased += 1
+            changed += 1
+        Next
+        Return "Обработано зон: " & changed & ". Полностью удалено: " & erased & "."
+    End Function
+
     <CommandMethod("DeleteVertexZones")>
     Public Sub DeleteVertexZona()
-        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-        Dim acCurDb As Database = acDoc.Database
-        Dim ed As Editor = acDoc.Editor
-        '==============================================================================
-        'открываем транзакцию
-        Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
-            '=======================================================================================================
-            'выбираем полилинию
-            Dim acBFEnt As PromptEntityResult = ed.GetEntity(vbLf & "Выберите буферную зону: ")
-            If acBFEnt.Status <> PromptStatus.OK Then
-                Exit Sub
-            End If
-            Dim ent As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acBFEnt.ObjectId, OpenMode.ForWrite)
-            If Not TypeOf ent Is Polyline Then
-                Exit Sub
-            End If
-            Dim PlineBF As Polyline = DirectCast(ent, Polyline)
-            '========================================================================================================
-            'выбираем начальную точку
-            Dim pPtOpts As PromptPointOptions = New PromptPointOptions(vbLf & "Выберите начальную точку: ")
-            Dim pPtRes As PromptPointResult = ed.GetPoint(pPtOpts)
-            If pPtRes.Status <> PromptStatus.OK Then
-                Exit Sub
-            End If
-            Dim TStartPoint As Point3d = PlineBF.GetClosestPointTo(pPtRes.Value, False)
-            '==========================================================================================================
-            'выбираем конечную точку
-            pPtOpts.Message = vbLf & "Выберите конечную точку: "
-            pPtRes = ed.GetPoint(pPtOpts)
-            If pPtRes.Status <> PromptStatus.OK Then
-                Exit Sub
-            End If
-            Dim TEndPoint As Point3d = PlineBF.GetClosestPointTo(pPtRes.Value, False)
-            '===========================================================================================================
-            'вычисляем расстояния до выбранных точек
-            Dim DistStart As Double = PlineBF.GetDistAtPoint(TStartPoint)
-            Dim DistEnd As Double = PlineBF.GetDistAtPoint(TEndPoint)
-            If DistStart > DistEnd Then
-                Dim tempDist As Double = DistStart
-                DistStart = DistEnd
-                DistEnd = tempDist
-                Dim tempPointStart As Point3d = TEndPoint
-                TEndPoint = TStartPoint
-                TStartPoint = tempPointStart
-            End If
-            If DistEnd - DistStart < 0.01 Then
-                ed.WriteMessage(vbLf & "Начальная и конечная точки совпадают.")
-                Exit Sub
-            End If
-            '============================================================================================================
-            'добавляем выбранные точки в полилинию если конечно их нет
-            Dim vert1 As Point3d = Nothing
-            Dim vert2 As Point3d = Nothing
-            For i As Integer = 0 To PlineBF.NumberOfVertices - 1
-                If i = PlineBF.NumberOfVertices - 1 Then
-                    vert1 = PlineBF.GetPoint3dAt(i)
-                    vert2 = PlineBF.GetPoint3dAt(0)
-                Else
-                    vert1 = PlineBF.GetPoint3dAt(i)
-                    vert2 = PlineBF.GetPoint3dAt(i + 1)
-                End If
-
-                If vert1.GetVectorTo(vert2).Length > 0 Then
-                    Dim tempdistT1 As Double = PlineBF.GetDistAtPoint(vert1)
-                    Dim tempdistT2 As Double = PlineBF.GetDistAtPoint(vert2)
-                    If DistStart > tempdistT1 And DistStart < tempdistT2 Then
-                        PlineBF.AddVertexAt(i + 1, TStartPoint.Convert2d(New Plane), 0, 0, 0)
-                    ElseIf DistEnd > tempdistT1 And DistEnd < tempdistT2 Then
-                        PlineBF.AddVertexAt(i + 1, TEndPoint.Convert2d(New Plane), 0, 0, 0)
-                    End If
-                End If
-            Next i
-
-            '============================================================================================================
-            'считаем вершины внутри промежутка и проверяем минимальное количество
-            Dim countDelete As Integer = 0
-            For i As Integer = 0 To PlineBF.NumberOfVertices - 1
-                Dim distVertex As Double = PlineBF.GetDistAtPoint(PlineBF.GetPoint3dAt(i))
-                If distVertex > DistStart + 0.01 And distVertex < DistEnd - 0.01 Then
-                    countDelete += 1
-                End If
-            Next i
-            If countDelete = 0 Then
-                ed.WriteMessage(vbLf & "Внутри промежутка нет вершин.")
-                Exit Sub
-            End If
-            If PlineBF.NumberOfVertices - countDelete < 3 Then
-                MsgBox("Нельзя удалить вершины: в полилинии останется слишком мало вершин.")
-                Exit Sub
-            End If
-
-            '============================================================================================================
-            'удаляем вершины попавшие внутрь промежутка (полилиния обновляется на месте)
-            Dim boolVertDel As Boolean = False
-            Dim indexVert As Integer = 0
-            While indexVert < PlineBF.NumberOfVertices
-                Dim tempT As Point3d = PlineBF.GetPoint3dAt(indexVert)
-                If tempT.GetVectorTo(TStartPoint).Length < 0.01 Then
-                    boolVertDel = True
-                    indexVert += 1
-                    Continue While
-                ElseIf tempT.GetVectorTo(TEndPoint).Length < 0.01 Then
-                    Exit While
-                End If
-                If boolVertDel = True Then
-                    PlineBF.RemoveVertexAt(indexVert)
-                Else
-                    indexVert += 1
-                End If
-            End While
-            acTrans.Commit()
-        End Using
+        EditZones(AddressOf RemoveVertices)
     End Sub
-    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'разрезать полигон полилинией — результат: зона из 2 контуров ConditionalNumber=N(1) и N(2)
+
+    ' Редактируется только выбранное кольцо. Проверяется весь полигон, включая остальные островки.
+    Private Function RemoveVertices(ed As Editor, db As Database, tr As Transaction) As String
+        Dim picked = ed.GetEntity(vbLf & "Выберите границу зоны или островка: ")
+        If picked.Status <> PromptStatus.OK Then Return Nothing
+        Dim target = TryCast(tr.GetObject(picked.ObjectId, OpenMode.ForRead), Polyline)
+        If target Is Nothing OrElse Not target.Closed Then Throw New ArgumentException("Выберите замкнутую полилинию.")
+        Dim indexes As New Dictionary(Of ObjectId, ZoneIndex)
+        Dim shell = target
+        Dim island = FuncPropertySet.FindObjectPropertySet(tr, target, BufferZoneData.IslandTable)
+        If island IsNot Nothing Then
+            Dim lookup As New ZoneIndex(tr, target.OwnerId)
+            indexes.Add(target.OwnerId, lookup)
+            Dim parent As ObjectId
+            Dim key = Convert.ToString(island.GetAt(island.PropertyNameToId("IDKOUNTER")))
+            If Not lookup.Parents.TryGetValue(key, parent) OrElse parent.IsNull Then
+                Throw New InvalidOperationException("Не удалось однозначно определить внешний контур островка.")
+            End If
+            shell = DirectCast(tr.GetObject(parent, OpenMode.ForRead), Polyline)
+        End If
+        Dim source = ReadArea(tr, shell, Matrix3d.Identity, False, indexes)
+        Dim ringIndex = source.Holes.IndexOf(target.ObjectId)
+        If island IsNot Nothing AndAlso ringIndex < 0 Then Throw New InvalidOperationException("Нарушена связь островка с зоной.")
+        Dim first = PickZonePoint(ed, "Выберите начало участка: ")
+        If first Is Nothing Then Return Nothing
+        Dim last = PickZonePoint(ed, "Выберите конец участка: ")
+        If last Is Nothing Then Return Nothing
+        Dim result = CadastralTools.FuncNetTopologySuite.DeleteZoneVertices(source.Shape, first, last, ringIndex)
+        Dim ring = If(ringIndex < 0, result.ExteriorRing, result.GetInteriorRingN(ringIndex))
+        WriteEditedRing(tr, target, ring)
+        Return "Участок границы заменён отрезком."
+    End Function
+
+    Private Sub WriteEditedRing(tr As Transaction, target As Polyline, ring As LineString)
+        Dim coords = ring.Coordinates
+        tr.GetObject(target.ObjectId, OpenMode.ForWrite)
+        While target.NumberOfVertices > coords.Length - 1
+            target.RemoveVertexAt(target.NumberOfVertices - 1)
+        End While
+        For i As Integer = 0 To coords.Length - 2
+            Dim point As New Point2d(coords(i).X, coords(i).Y)
+            If i < target.NumberOfVertices Then
+                target.SetPointAt(i, point)
+            Else
+                target.AddVertexAt(i, point, 0, 0, 0)
+            End If
+        Next
+    End Sub
+
     <CommandMethod("SplitBufferZones")>
     Public Sub SplitBufferZones()
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-        Dim ed As Editor = acDoc.Editor
-        Dim db As Database = acDoc.Database
-        Dim classDrawObject As CreateDWGObject = New CreateDWGObject(db)
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        Dim tr As Transaction = db.TransactionManager.StartTransaction()
-        Using tr
-            Try
-                'полигон зоны
-                Dim xformZone As Matrix3d = Matrix3d.Identity
-                Dim boolTransformZone As Boolean = False
-                Dim zonePoly As Polyline = SelectNestedPolyline(ed, tr, vbLf & "Выберите полилинию которую собираетесь разрезать: ", xformZone, boolTransformZone)
-                If zonePoly Is Nothing Then
-                    tr.Commit() : Exit Sub
-                End If
-                Dim zoneGeometry As Polygon = CreatePolygonFromPolyline(zonePoly, xformZone, boolTransformZone)
-                If zoneGeometry Is Nothing Then
-                    ed.WriteMessage(vbLf & "Выбранная полилиния не образует полигон.")
-                    tr.Commit() : Exit Sub
-                End If
-                If IsPolylineEditable(tr, zonePoly) = False Then
-                    ed.WriteMessage(vbLf & "Выбранный объект во внешней ссылке — редактирование невозможно.")
-                    tr.Commit() : Exit Sub
-                End If
-                'XData зоны
-                Dim dataZone As CadastralTools.StructureElement = Nothing
-                FuncXRecords.getXRecords(zonePoly, dataZone)
-                Dim conditionalNumber As String = ""
-                If dataZone IsNot Nothing Then
-                    conditionalNumber = CadastralTools.JsonValidator.GetValueFromJson(dataZone.KeyParameter, "ConditionalNumber")
-                End If
-                Dim numberObject As Integer = CadastralTools.DataFormatting.GetNumberBeforeParenthesis(conditionalNumber)
-                If numberObject = 0 Then
-                    ed.WriteMessage(vbLf & "У объекта нет условного номера (ConditionalNumber) — разрезание невозможно.")
-                    tr.Commit() : Exit Sub
-                End If
-
-                'режущая полилиния
-                Dim xformCut As Matrix3d = Matrix3d.Identity
-                Dim boolTransformCut As Boolean = False
-                Dim cutPoly As Polyline = SelectNestedPolyline(ed, tr, vbLf & "Выберите полилинию которой будет происходить рез: ", xformCut, boolTransformCut)
-                If cutPoly Is Nothing Then
-                    tr.Commit() : Exit Sub
-                End If
-                Dim cutGeometry As LineString = CreateLineStringFromPolyline(cutPoly, xformCut, boolTransformCut)
-                If cutGeometry Is Nothing Then
-                    ed.WriteMessage(vbLf & "Режущая полилиния недопустима.")
-                    tr.Commit() : Exit Sub
-                End If
-
-                'разрезаем (FuncNetTopologySuite)
-                Dim processor As PolygonLineIntersectionProcessor = New PolygonLineIntersectionProcessor
-                Dim listParts As List(Of Polygon) = processor.SplitPolygonWithLine(zoneGeometry, cutGeometry)
-                If listParts Is Nothing OrElse listParts.Count < 2 Then
-                    ed.WriteMessage(vbLf & "Полигон не разрезан.")
-                    tr.Commit() : Exit Sub
-                End If
-                'если частей больше двух — берем две наибольшие
-                If listParts.Count > 2 Then
-                    listParts = listParts.OrderByDescending(Function(p) p.Area).Take(2).ToList()
-                    ed.WriteMessage(vbLf & "Получено более двух частей — построены две наибольшие.")
-                Else
-                    listParts = listParts.OrderByDescending(Function(p) p.Area).ToList()
-                End If
-
-                'часть с центроидом исходной зоны обновляет исходную полилинию
-                Dim pointZone As NetTopologySuite.Geometries.Point = zoneGeometry.Centroid
-                Dim indexMain As Integer = 0
-                If listParts.Item(1).Contains(pointZone) Then
-                    indexMain = 1
-                End If
-                Dim partMain As Polygon = listParts.Item(indexMain)
-                Dim partSecond As Polygon = listParts.Item(1 - indexMain)
-
-                'обновляем исходную полилинию — XData сохраняются, прописываем ConditionalNumber = N(1)
-                classDrawObject.createPolylineByPolygon(partMain, zonePoly)
-                If dataZone IsNot Nothing Then
-                    CopyXRecordsToPolyline(dataZone, zonePoly, numberObject.ToString & "(1)")
-                End If
-
-                'второй контур — новая полилиния с ConditionalNumber = N(2)
-                Dim secondPoly As Polyline = classDrawObject.createPolylineByPolygon(partSecond)
-                If Not IsNothing(secondPoly) Then
-                    secondPoly.ColorIndex = zonePoly.ColorIndex
-                    secondPoly.Linetype = zonePoly.Linetype
-                    secondPoly.LinetypeScale = zonePoly.LinetypeScale
-                    secondPoly.LineWeight = zonePoly.LineWeight
-                    If dataZone IsNot Nothing Then
-                        CopyXRecordsToPolyline(dataZone, secondPoly, numberObject.ToString & "(2)")
-                    End If
-                End If
-
-                tr.Commit()
-                ed.WriteMessage(vbLf & "Полигон разрезан: контура " & numberObject.ToString & "(1) и " & numberObject.ToString & "(2).")
-            Catch ex As System.Exception
-                ed.WriteMessage(vbLf & "Ошибка: " & ex.Message)
-            End Try
-        End Using
+        EditZones(AddressOf CutZone)
     End Sub
 
-
+    ' Режущую полилинию не меняем. Все полученные части записываем в активный чертёж.
+    Private Function CutZone(ed As Editor, db As Database, tr As Transaction) As String
+        Dim pick = ed.GetNestedEntity(vbLf & "Выберите разрезаемую зону: ")
+        If pick.Status <> PromptStatus.OK Then Return Nothing
+        Dim source = ReadPickedArea(pick, db, New Dictionary(Of ObjectId, ZoneIndex))
+        Dim cut = ed.GetNestedEntity(vbLf & "Выберите режущую полилинию: ")
+        If cut.Status <> PromptStatus.OK Then Return Nothing
+        Dim line As LineString
+        Using readTr = cut.ObjectId.Database.TransactionManager.StartTransaction()
+            Dim poly = TryCast(readTr.GetObject(cut.ObjectId, OpenMode.ForRead), Polyline)
+            If poly Is Nothing Then Throw New ArgumentException("Для разреза требуется полилиния.")
+            Dim containers = cut.GetContainers()
+            Dim nested = containers IsNot Nothing AndAlso containers.Length > 0
+            line = ReadZoneLine(poly, If(nested, cut.Transform, Matrix3d.Identity), nested)
+            readTr.Commit()
+        End Using
+        Dim parts = CadastralTools.FuncNetTopologySuite.SplitBufferZone(source.Shape, line)
+        DrawParts(db, tr, source, parts)
+        Return "Число частей после разреза: " & parts.Count & "."
+    End Function
 End Class
