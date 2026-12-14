@@ -6,8 +6,10 @@ Imports Autodesk.AutoCAD.EditorInput
 Imports Autodesk.AutoCAD.Geometry
 Imports Autodesk.AutoCAD.Runtime
 Imports CadastralTools
+Imports Microsoft.Office.Interop.Excel
 Imports NetTopologySuite
 Imports NetTopologySuite.Geometries
+Imports Application = Autodesk.AutoCAD.ApplicationServices.Application
 
 Public Class SelectCadastralObject
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
@@ -124,7 +126,58 @@ Public Class SelectCadastralObject
         End Using
         Return result
     End Function
+    'фильтрация всех внутренних островков которые попадают внутрь контура
+    'возвращает два словаря (1-внутренние островки, 2-участки)
+    Public Shared Function getCadastralObjectByOutPolygon(ByVal polyline As Autodesk.AutoCAD.DatabaseServices.Polyline) As Dictionary(Of String, List(Of StructureElement))
+        ' словарь с участками
+        Dim result As New Dictionary(Of String, List(Of StructureElement))
+        If IsNothing(polyline) = True Then Return result
+        If polyline.Area > 0 Then
+            Dim minPt As Point3d = polyline.GeometricExtents.MinPoint
+            Dim maxPt As Point3d = polyline.GeometricExtents.MaxPoint
+            Dim db As Database = polyline.Database
+            Dim acDocEd As Editor = Application.DocumentManager.GetDocument(db).Editor
+            Dim acSSPrompt As PromptSelectionResult = acDocEd.SelectCrossingWindow(minPt, maxPt)
+            '' If the prompt status is OK, objects were selected
+            If acSSPrompt.Status = PromptStatus.OK Then
+                Dim acSSet As SelectionSet = acSSPrompt.Value
+                If acSSet.Count > 0 Then
+                    Dim classTopology As New FuncNetTopologySuite()
+                    Dim classNetTopology As New CadastralTools.FuncNetTopologySuite()
+                    Dim polygon As NetTopologySuite.Geometries.Polygon = classTopology.CreatePolygon(polyline)
+                    Using acTrans As Transaction = db.TransactionManager.StartTransaction()
+                        For Each acSSObj As SelectedObject In acSSet
+                            '' Check to make sure a valid SelectedObject object was returned
+                            If Not IsDBNull(acSSObj) Then
+                                '' Open the selected object for write
+                                Dim acEnt As Entity = acTrans.GetObject(acSSObj.ObjectId, OpenMode.ForRead)
+                                If Not IsDBNull(acEnt) Then
+                                    If TypeOf acEnt Is Polyline Then
+                                        Dim userCadastralData As StructureElement = Nothing
+                                        Dim boolReadXdata As Boolean = FuncXRecords.getXRecords(acEnt, userCadastralData)
+                                        If boolReadXdata = True Then
+                                            Dim shildPline As Polyline = acEnt
+                                            If shildPline.Area > 0 Then
+                                                Dim shildPolygon As NetTopologySuite.Geometries.Polygon = classTopology.CreatePolygon(shildPline)
+                                                Dim boolInnerPolygon As Boolean = classNetTopology.CanUnion(polygon, shildPolygon)
+                                                If boolInnerPolygon = True Then
+                                                    Dim deskObject As String = userCadastralData.Description
 
+                                                End If
+                                            End If
+                                        End If
+                                    End If
+                                End If
+                            End If
+                        Next
+                    End Using
+                End If
+            Else
+                Application.ShowAlertDialog("Number of objects selected: 0")
+            End If
+        End If
+        Return result
+    End Function
 
 
 
