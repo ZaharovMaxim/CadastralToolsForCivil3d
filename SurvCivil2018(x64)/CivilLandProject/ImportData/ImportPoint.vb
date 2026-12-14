@@ -13,8 +13,8 @@ Imports Application = Autodesk.AutoCAD.ApplicationServices.Application
 Public Class ImportPoint
     '=============================================================================================
     'отрисовка полигона на основе соординат точек из таблицы Excel (1 - номер точки,2-X,3-Y,4-имя блока)    '
-    <CommandMethod("ReadCoordParcelByExcel")>
-    Public Sub ReadCoordParcelByExcel()
+    <CommandMethod("ImportCadastralPoint")>
+    Public Sub ImportCadastralPoint()
         Dim docCol As Autodesk.AutoCAD.ApplicationServices.DocumentCollection = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager
         Dim acDoc As Autodesk.AutoCAD.ApplicationServices.Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
         Dim acCurDb As Database = acDoc.Database
@@ -32,56 +32,36 @@ Public Class ImportPoint
         Catch ex As Autodesk.AutoCAD.Runtime.Exception
         End Try
         'находим все директории с файлами
-        Dim myPath As System.Reflection.Assembly = System.Reflection.Assembly.GetExecutingAssembly() 'патч к сборке
-        Dim PathFile As String = myPath.Location 'строка путь к файлу со сборкой
-        'отделяем имя файла от папки
-        Dim parentPatch1 As String = IO.Directory.GetParent(PathFile).FullName
-        'определяем имя родительской папки для папки где находится сборка
-        Dim parentPatch2 As String = IO.Directory.GetParent(parentPatch1).FullName
-        Dim PutchTables As String = "d:\AutodeskCivilTools\FileResources\Sample\" 'пути для шаблона к образцам блоков
-        If IO.Directory.Exists(parentPatch2 & "\FileResources\Sample\") Then
-            PutchTables = parentPatch2 & "\FileResources\Sample\"
-        End If
-        Dim ArrayTemplates As String() = Nothing
-        Dim CountArrayTemplates As Integer = 0
-        Dim PutchTemplateFile As String = ""
-        'читаем шаблоны условных знаков
-        If IO.Directory.Exists(PutchTables) = True Then
-            Try
-                For Each fileDWG As String In Directory.GetFiles(PutchTables)
-                    'читаем расширение
-                    Dim ext As String = Path.GetExtension(fileDWG)
-                    If ext Like ".dwg" Then
-                        Dim tr1 As Transaction = HostApplicationServices.WorkingDatabase.TransactionManager.StartTransaction()
-                        Using tr1
-                            Dim acBlkTbl As BlockTable = tr1.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
-                            If acBlkTbl.Has("PROJECT_POINT") = False Then
-                                Dim boolCopyBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(fileDWG, "PROJECT_POINT")
-                                If boolCopyBlk = True Then
-                                    tr1.Commit()
-                                    Exit For
-                                End If
-                            End If
-                        End Using
-                    End If
-                Next
-            Catch ex As IOException
-            Catch ex As UnauthorizedAccessException
-            Catch ex As ArgumentException
-            End Try
-        Else
-            MsgBox("Файл шаблона не найден. Макро превано!!!")
+        Dim generalDirectory As String = FuncFiles.getSupportFolderPath("Civil3DToolsUtility")
+        Dim formImportPoint As CadastralTools.FormImportPoint = New CadastralTools.FormImportPoint(generalDirectory)
+        formImportPoint.ShowDialog()
+        If formImportPoint.boolShow = False Then
             Exit Sub
         End If
+        Dim putchTemplateXML As String = formImportPoint.PutchTemlateXML
+        Dim putchTemplateDwg As String = IO.Path.ChangeExtension(putchTemplateXML, ".dwg")
+        Dim deskBlk As String = formImportPoint.nameBlk
+        Dim arrayPropertiesBlk As String(,) = {}
+        Dim boolReadBlkProperties As Boolean = CadastralTools.TemplateXML.FuncReadPropertiesObjectToXML(putchTemplateXML, formImportPoint.categoryZn, formImportPoint.tableZn, CadastralTools.StructureElement.typeGeometryObject.block, deskBlk, arrayPropertiesBlk)
+        Dim styleBlkOnly As CadastralBlockStyle = New CadastralBlockStyle()
+        styleBlkOnly.DBDrawing = acCurDb
+        styleBlkOnly.TemplateDWG = putchTemplateDwg
+        styleBlkOnly.TemplateXML = putchTemplateXML
         Dim tr As Transaction = HostApplicationServices.WorkingDatabase.TransactionManager.StartTransaction()
         Try
             Using tr
-                Dim acBlkTbl As BlockTable
-                acBlkTbl = tr.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
-                Dim acBlkTblRec As BlockTableRecord
-                acBlkTblRec = tr.GetObject(acBlkTbl(BlockTableRecord.ModelSpace),
-                                      OpenMode.ForWrite)
+                Dim acBlkTbl As BlockTable = tr.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
+                Dim acBlkTblRec As BlockTableRecord = tr.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
                 '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                Dim arrayDataPoint As String(,) = formImportPoint.arrayData
+                If IsNothing(arrayDataPoint) = False Then
+                    If arrayDataPoint.Length > 0 Then
+
+                    End If
+                End If
+
+
+
                 'Выбираем файл
                 Dim ArrayDataWrite As String(,) = Nothing
                 Dim CountArrayDataWrite As Integer = 0
