@@ -377,7 +377,7 @@ Public Class CadastralPoint
                                                     dictPoint.Add("IDRNG", dataCounter.IdElement)
                                                     Dim dataPoint As CadastralTools.StructureElement = CadastralTools.CadastralPoint.createDataPoint(categoryZN, tableZn, descrittionBlockStyle, dataCounter.IdElement, NamePSTable, dictPoint, insertBlk.Handle.ToString)
                                                     Dim dictData As Dictionary(Of String, Object) = CadastralTools.JsonValidator.DeserializeJsonToDictionary(dataPoint.KeyParameter)
-                                                    Dim recData As Boolean = FuncXRecords.writeXRecords(insertBlk, dataPoint)
+                                                    Dim recData As Boolean = FuncXRecords.setXRecords(insertBlk, dataPoint)
                                                     If IsNothing(idTablePs) = False Then
                                                         Dim boolADDPSTBL As Boolean = FuncPropertySet.FuncAddDataSetProperties(insertBlk, idTablePs)
                                                         If boolADDPSTBL = True Then
@@ -1147,7 +1147,7 @@ Public Class CadastralPoint
                                                         dictPoint.Add("IDRNG", dataCounter.IdElement)
                                                         Dim dataPoint As CadastralTools.StructureElement = CadastralTools.CadastralPoint.createDataPoint(categoryZN, tableZn, descrittionBlockStyle, dataCounter.IdElement, NamePSTable, dictPoint, insertBlk.Handle.ToString)
                                                         Dim dictData As Dictionary(Of String, Object) = CadastralTools.JsonValidator.DeserializeJsonToDictionary(dataPoint.KeyParameter)
-                                                        Dim recData As Boolean = FuncXRecords.writeXRecords(insertBlk, dataPoint)
+                                                        Dim recData As Boolean = FuncXRecords.setXRecords(insertBlk, dataPoint)
                                                         If IsNothing(idTablePs) = False Then
                                                             Dim boolADDPSTBL As Boolean = FuncPropertySet.FuncAddDataSetProperties(insertBlk, idTablePs)
                                                             If boolADDPSTBL = True Then
@@ -2420,7 +2420,7 @@ Public Class CadastralPoint
                                                                 End If
                                                             End If
                                                             Dim dataPoint As CadastralTools.StructureElement = CadastralTools.CadastralPoint.createDataPoint(categoryZN, tableZn, descrittionBlockStyle, tablePS, cadastralData.IdElement, dictPropertiesPoint, InsBlk.Handle.ToString)
-                                                            Dim recData As Boolean = FuncXRecords.writeXRecords(InsBlk, dataPoint)
+                                                            Dim recData As Boolean = FuncXRecords.setXRecords(InsBlk, dataPoint)
                                                             If IsNothing(idTablePs) = False Then
                                                                 Dim boolADDPSTBL As Boolean = FuncPropertySet.FuncAddDataSetProperties(InsBlk, idTablePs)
                                                                 If boolADDPSTBL = True Then
@@ -2457,7 +2457,7 @@ Public Class CadastralPoint
                                                             End If
                                                         End If
                                                         Dim dataPoint As CadastralTools.StructureElement = CadastralTools.CadastralPoint.createDataPoint(categoryZN, tableZn, descrittionBlockStyle, tablePS, cadastralData.IdElement, dictPropertiesPoint, InsBlk.Handle.ToString)
-                                                        Dim recData As Boolean = FuncXRecords.writeXRecords(InsBlk, dataPoint)
+                                                        Dim recData As Boolean = FuncXRecords.setXRecords(InsBlk, dataPoint)
                                                         If IsNothing(idTablePs) = False Then
                                                             Dim boolADDPSTBL As Boolean = FuncPropertySet.FuncAddDataSetProperties(InsBlk, idTablePs)
                                                             If boolADDPSTBL = True Then
@@ -2498,7 +2498,7 @@ Public Class CadastralPoint
                                                     End If
                                                 End If
                                                 Dim dataPoint2 As CadastralTools.StructureElement = CadastralTools.CadastralPoint.createDataPoint(categoryZN, tableZn, descrittionBlockStyle, tablePS, cadastralData.IdElement, dictPropertiesPoint, InsBlk2.Handle.ToString)
-                                                Dim recData2 As Boolean = FuncXRecords.writeXRecords(InsBlk2, dataPoint2)
+                                                Dim recData2 As Boolean = FuncXRecords.setXRecords(InsBlk2, dataPoint2)
                                                 If IsNothing(idTablePs) = False Then
                                                     Dim boolADDPSTBL As Boolean = FuncPropertySet.FuncAddDataSetProperties(InsBlk2, idTablePs)
                                                     If boolADDPSTBL = True Then

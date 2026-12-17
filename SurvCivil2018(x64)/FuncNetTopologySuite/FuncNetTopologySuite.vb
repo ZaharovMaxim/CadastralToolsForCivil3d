@@ -13,6 +13,17 @@ Public Class FuncNetTopologySuite
         ' Создаем фабрику геометрий с точностью 0.001
         _geometryFactory = New GeometryFactory(New PrecisionModel(1000))
     End Sub
+    Public Shared Function getTopologyObject(ByVal dataElement As CadastralTools.StructureElement) As Geometry
+        If IsNothing(dataElement) = False Then
+            Dim handleObject As String = dataElement.IdObject
+            Dim pathDb As String = dataElement.PathDataBase
+            If IO.File.Exists(pathDb) = True Then
+
+            End If
+        End If
+    End Function
+
+
     ' Создает полигон из полилинии
     Public Function CreatePolygon(ByVal polyline As Polyline) As Polygon
         If polyline.NumberOfVertices < 3 Then
