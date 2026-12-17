@@ -637,13 +637,15 @@ Public Class SelectCadastralObject
                         If poly Is Nothing Then Continue For
                         If poly.Area <= 0 Then Continue For
                         Dim polygon As NetTopologySuite.Geometries.Polygon = classTopology.CreatePolygon(poly)
+                        If polygon Is Nothing Then Continue For
                         polygon.UserData = dataCadastralObject
                         result.Add(acEnt.Handle.ToString, polygon)
                     ElseIf typeGeometry = StructureElement.typeGeometryObject.polyline Then
                         Dim poly As Polyline = TryCast(acEnt, Polyline)
                         If poly Is Nothing Then Continue For
-                        If poly.Area <= 0 Then Continue For
+                        If poly.Length <= 0 Then Continue For
                         Dim lineString As NetTopologySuite.Geometries.LineString = classTopology.CreateLineString(poly)
+                        If lineString Is Nothing Then Continue For
                         lineString.UserData = dataCadastralObject
                         result.Add(acEnt.Handle.ToString, lineString)
                     End If
@@ -685,6 +687,7 @@ Public Class SelectCadastralObject
                             If poly.Area <= 0 Then Continue For
                             dataCadastralObject.IdObject = acEnt.Handle.ToString()
                             Dim polygon As NetTopologySuite.Geometries.Polygon = classTopology.CreatePolygon(poly)
+                            If polygon Is Nothing Then Continue For
                             polygon.UserData = dataCadastralObject
                             If result.ContainsKey(deskObject) = True Then
                                 Dim listObject As List(Of Geometries.Geometry) = result.Item(deskObject)
@@ -699,6 +702,7 @@ Public Class SelectCadastralObject
                             If poly.Length <= 0 Then Continue For
                             dataCadastralObject.IdObject = acEnt.Handle.ToString()
                             Dim lineString As NetTopologySuite.Geometries.LineString = classTopology.CreateLineString(poly)
+                            If lineString Is Nothing Then Continue For
                             lineString.UserData = dataCadastralObject
                             If result.ContainsKey(deskObject) = True Then
                                 Dim listObject As List(Of Geometries.Geometry) = result.Item(deskObject)
@@ -758,6 +762,7 @@ Public Class SelectCadastralObject
                         Dim polyOstrov As Polyline = TryCast(acEnt, Polyline)
                         If polyOstrov IsNot Nothing AndAlso polyOstrov.NumberOfVertices > 2 Then
                             Dim polygonOstrov As NetTopologySuite.Geometries.Polygon = classTopology.CreatePolygon(polyOstrov)
+                            If polygonOstrov Is Nothing Then Continue For
                             polygonOstrov.UserData = dataCadastralObject
                             listOstrov.Add(polygonOstrov)
                         End If
@@ -774,6 +779,7 @@ Public Class SelectCadastralObject
                     If poly.Area <= 0 Then Continue For
 
                     Dim polygon As NetTopologySuite.Geometries.Polygon = classTopology.CreatePolygon(poly)
+                    If polygon Is Nothing Then Continue For
                     polygon.UserData = dataCadastralObject
 
                     Dim list As List(Of Geometries.Geometry) = Nothing
@@ -1009,17 +1015,18 @@ Public Class SelectCadastralObject
 
                     Dim poly As Polyline = TryCast(acEnt, Polyline)
                     If poly Is Nothing Then Continue For
-                    If poly.Area <= 0 Then Continue For
+                    If poly.Length <= 0 Then Continue For
 
-                    Dim polygon As NetTopologySuite.Geometries.Polygon = classTopology.CreatePolygon(poly)
-                    polygon.UserData = dataCadastralObject
+                    Dim lineString As NetTopologySuite.Geometries.LineString = classTopology.CreateLineString(poly)
+                    If lineString Is Nothing Then Continue For
+                    lineString.UserData = dataCadastralObject
 
                     Dim list As List(Of Geometries.Geometry) = Nothing
                     If Not result.TryGetValue(deskObject, list) Then
                         list = New List(Of Geometries.Geometry)
                         result.Add(deskObject, list)
                     End If
-                    list.Add(polygon)
+                    list.Add(lineString)
                 Next
             End Using
         Catch ex As System.Exception

@@ -3502,4 +3502,55 @@ line1:
         End Try
     End Sub
 
+    '7. Расчет ширины бурта (вала) для складирования ПРС
+    <CommandMethod("CalculationStoringPRS")>
+    Public Sub CalculationStoringPRS()
+        Dim doc = Application.DocumentManager.MdiActiveDocument
+        If doc Is Nothing Then Return
+        Dim ed = doc.Editor
+        Try
+            Dim options As New PromptEntityOptions(vbLf & "Выберите разомкнутую полилинию по оси верха бурта: ")
+            options.SetRejectMessage(vbLf & "Требуется полилиния.")
+            options.AddAllowedClass(GetType(Polyline), True)
+            Dim picked = ed.GetEntity(options)
+            If picked.Status <> PromptStatus.OK Then Return
+
+            Dim axis = ReadPrsAxis(doc.Database, picked.ObjectId)
+            Using settings As New CadastralTools.FormStoringPRS(axis)
+                If Application.ShowModalDialog(settings) <> DialogResult.OK Then Return
+                ' Строим именно тот контур, для которого пользователь проверил ширину в форме.
+                Dim result = settings.CalculatedStockpile
+                If result Is Nothing Then Return
+                DrawPrsStockpile(doc.Database, result)
+                ed.WriteMessage(vbLf & "ПРС в бурте — {0:N2} м³. Длина оси по верху — {1:N2} м.",
+                                result.LooseVolume, result.AxisLength)
+                ed.WriteMessage(vbLf & "Высота — {0:N3} м. Ширина основания — {1:N3} м.",
+                                result.Height, result.BaseWidth)
+                ed.WriteMessage(vbLf & "Выход за каждый торец — {0:N3} м. Площадь основания — {1:N2} м².",
+                                result.EndExtension, result.Footprint.Area)
+            End Using
+        Catch ex As System.Exception
+            ed.WriteMessage(vbLf & "Расчёт бурта ПРС. " & ex.Message)
+        End Try
+    End Sub
+
+    Private Shared Function ReadPrsAxis(db As Database, axisId As ObjectId) As LineString
+        Using tr = db.TransactionManager.StartOpenCloseTransaction()
+            Dim poly = TryCast(tr.GetObject(axisId, OpenMode.ForRead), Polyline)
+            If poly Is Nothing OrElse poly.Closed Then Throw New ArgumentException("Выберите разомкнутую полилинию.")
+            ' Заменяем дуги хордами с отклонением до 1 см. Исходная полилиния остаётся в чертеже.
+            Dim axis = New FuncNetTopologySuite().CreateLineString(poly, chordHeight:=0.01)
+            If axis Is Nothing OrElse axis.IsClosed OrElse Not axis.IsSimple Then
+                Throw New ArgumentException("Нужна разомкнутая полилиния ненулевой длины без самопересечений.")
+            End If
+            Return axis
+        End Using
+    End Function
+
+    Private Shared Sub DrawPrsStockpile(db As Database, result As CadastralTools.PrsStockpile)
+        Dim drawing As New CreateDWGObject(db)
+        If drawing.createPolylineByPolygon(result.Footprint) Is Nothing Then
+            Throw New InvalidOperationException("Не удалось построить основание бурта.")
+        End If
+    End Sub
 End Class

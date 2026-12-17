@@ -147,6 +147,7 @@ Public Class CadastralBufferZones
     Private Class ZoneSource
         Public Shape As Polygon
         Public Data As BufferZoneData
+        Public ReadOnly Tables As New List(Of ContourTable)
         Public Original As ObjectId = ObjectId.Null
         Public ReadOnly Holes As New List(Of ObjectId)
         Public Occupied As New HashSet(Of Integer)
@@ -167,9 +168,78 @@ Public Class CadastralBufferZones
         End Sub
 
         Public Sub ReleaseNumber()
-            If Not Original.IsNull Then Occupied.Remove(DataFormatting.GetNumberInParenthesis(Data.Values("ConditionalNumber")))
+            If Not Original.IsNull Then Occupied.Remove(DataFormatting.GetNumberInParenthesis(Data.Number))
         End Sub
     End Class
+
+    ' Снимок ручных полей не хранит открытые объекты AEC после завершения транзакции Xref.
+    ' Числа и логические значения копируются в исходном типе. Автополя вычисляет сам AEC.
+    Private Class ContourTable
+        Public ReadOnly Name As String
+        Public ReadOnly Definition As ObjectId
+        Public ReadOnly Fields As New Dictionary(Of String, Object)(StringComparer.OrdinalIgnoreCase)
+
+        Public Sub New(tr As Transaction, ps As AecPS.PropertySet, keysOnly As Boolean)
+            Name = ps.PropertySetDefinitionName
+            Definition = ps.PropertySetDefinition
+            Dim schema = DirectCast(tr.GetObject(Definition, OpenMode.ForRead), AecPS.PropertySetDefinition)
+            For Each prop As AecPS.PropertyDefinition In schema.Definitions
+                If prop.Automatic OrElse TypeOf prop Is AecPS.PropertyDefinitionFormula Then Continue For
+                If keysOnly AndAlso Not IsIdentifier(prop.Name) Then Continue For
+                Dim field = ps.GetPropertySetDataAt(prop.Id)
+                If field Is Nothing Then Continue For
+                Fields(prop.Name) = If(field.IsUnspecified, Nothing, field.GetData())
+            Next
+        End Sub
+
+        Private Shared Function IsIdentifier(key As String) As Boolean
+            Select Case key.ToUpperInvariant()
+                Case "LOCALID", "GLOBALID", "IDRNG", "CONDITIONALNUMBER", "IDKOUNTER"
+                    Return True
+            End Select
+            Return False
+        End Function
+
+        Public Function TextFields() As Dictionary(Of String, String)
+            Dim result As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+            For Each pair In Fields
+                If IsIdentifier(pair.Key) AndAlso Not TypeOf pair.Value Is String Then Continue For
+                result(pair.Key) = Convert.ToString(pair.Value)
+            Next
+            Return result
+        End Function
+    End Class
+
+    ' При нескольких наборах StructureElement указывает основной. Остальные переносятся отдельно.
+    Private Shared Function ReadContourData(tr As Transaction, poly As Polyline, tables As List(Of ContourTable),
+                                            Optional keysOnly As Boolean = False) As BufferZoneData
+        Dim record As StructureElement = Nothing
+        FuncXRecords.getXRecords(poly, record)
+        For Each id As ObjectId In AecPS.PropertyDataServices.GetPropertySets(poly)
+            Dim ps = DirectCast(tr.GetObject(id, OpenMode.ForRead), AecPS.PropertySet)
+            tables.Add(New ContourTable(tr, ps, keysOnly))
+        Next
+        Dim name = If(record Is Nothing, "", If(record.TablePS, ""))
+        Dim main = tables.FirstOrDefault(Function(item) String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase))
+        If main Is Nothing AndAlso record IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(record.IdElement) Then
+            main = tables.FirstOrDefault(Function(item) item.Fields.ContainsKey("LOCALID") AndAlso
+                                             String.Equals(TryCast(item.Fields("LOCALID"), String), record.IdElement, StringComparison.OrdinalIgnoreCase))
+        End If
+        If main Is Nothing Then main = tables.FirstOrDefault(Function(item) item.Name = BufferZoneData.TableName)
+        If main Is Nothing Then main = tables.FirstOrDefault(Function(item) item.Fields.ContainsKey("LOCALID"))
+        If main Is Nothing Then main = tables.FirstOrDefault()
+        Dim values As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+        If main IsNot Nothing Then
+            name = main.Name
+            values = main.TextFields()
+        ElseIf record IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(name) Then
+            ' В старом DWG таблица могла остаться только в StructureElement.
+            For Each pair In JsonValidator.DeserializeJsonToDictionary(record.KeyParameter)
+                If TypeOf pair.Value Is String Then values(pair.Key) = CStr(pair.Value)
+            Next
+        End If
+        Return New BufferZoneData(record, values, name)
+    End Function
 
     ' Индекс строится один раз на пространство чертежа, в том числе при групповой обрезке.
     Private Class ZoneIndex
@@ -191,19 +261,10 @@ Public Class CadastralBufferZones
                     Holes(parent).Add(id)
                     Continue For
                 End If
-                Dim ps = FuncPropertySet.FindObjectPropertySet(tr, poly, BufferZoneData.TableName)
-                Dim localId As String, groupId As String, number As String
-                If ps IsNot Nothing Then
-                    localId = Convert.ToString(ps.GetAt(ps.PropertyNameToId("LOCALID")))
-                    groupId = Convert.ToString(ps.GetAt(ps.PropertyNameToId("GLOBALID")))
-                    number = Convert.ToString(ps.GetAt(ps.PropertyNameToId("ConditionalNumber")))
-                Else
-                    Dim data As StructureElement = Nothing
-                    If Not FuncXRecords.getXRecords(poly, data) OrElse data Is Nothing OrElse data.TablePS <> BufferZoneData.TableName Then Continue For
-                    localId = data.IdElement
-                    groupId = data.IdStructure
-                    number = JsonValidator.GetValueFromJson(data.KeyParameter, "ConditionalNumber")
-                End If
+                Dim data = ReadContourData(tr, poly, New List(Of ContourTable), True)
+                Dim localId = data.LocalId
+                Dim groupId = data.GroupId
+                Dim number = data.Number
                 If Not String.IsNullOrWhiteSpace(localId) Then
                     Parents(localId) = If(Parents.ContainsKey(localId), ObjectId.Null, id)
                 End If
@@ -220,26 +281,14 @@ Public Class CadastralBufferZones
                               indexes As Dictionary(Of ObjectId, ZoneIndex), Optional cutter As Boolean = False) As ZoneSource
         If poly Is Nothing OrElse Not poly.Closed Then Throw New ArgumentException("Выберите замкнутую полилинию.")
         If FuncPropertySet.FindObjectPropertySet(tr, poly, BufferZoneData.IslandTable) IsNot Nothing Then
-            Throw New ArgumentException("Выберите внешний контур зоны вместо островка.")
+            Throw New ArgumentException("Выберите внешний контур вместо островка.")
         End If
         Dim source As New ZoneSource(poly)
-        Dim record As StructureElement = Nothing
-        FuncXRecords.getXRecords(poly, record)
-        Dim ps = FuncPropertySet.FindObjectPropertySet(tr, poly, BufferZoneData.TableName)
-        Dim values As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
-        If ps IsNot Nothing Then
-            For Each field As AecPS.PropertySetData In ps.PropertySetData
-                values(ps.PropertyIdToName(field.Id)) = Convert.ToString(field.GetData())
-            Next
-        ElseIf Not cutter AndAlso record IsNot Nothing AndAlso Not String.IsNullOrEmpty(record.TablePS) AndAlso
-               record.TablePS <> BufferZoneData.TableName Then
-            Throw New ArgumentException("У выбранной полилинии другая таблица: " & record.TablePS)
-        End If
-        source.Data = New BufferZoneData(record, values)
+        source.Data = ReadContourData(tr, poly, source.Tables, cutter)
         Dim shell = ReadZoneLine(poly, transform, nested)
         Dim holes As New List(Of LineString)
-        Dim localId = source.Data.Values("LOCALID")
-        Dim groupId = source.Data.Values("GLOBALID")
+        Dim localId = source.Data.LocalId
+        Dim groupId = source.Data.GroupId
         If Not nested Then source.Original = poly.ObjectId
         If Not String.IsNullOrWhiteSpace(localId) OrElse Not String.IsNullOrWhiteSpace(groupId) Then
             Dim owner = poly.OwnerId
@@ -304,6 +353,87 @@ Public Class CadastralBufferZones
         FuncPropertySet.UpdatePropertyValues(tr, poly, name, fields)
     End Sub
 
+    ' Если в активном DWG нет определения из Xref, переносим его без замены местных таблиц.
+    Private Shared Function ContourDefinition(db As Database, tr As Transaction, table As ContourTable) As ObjectId
+        If Object.Equals(table.Definition.Database, db) Then Return table.Definition
+        Dim definitions As New AecPS.DictionaryPropertySetDefinitions(db)
+        If Not definitions.Has(table.Name, tr) Then
+            Using ids As New ObjectIdCollection(), mapping As New IdMapping()
+                ids.Add(table.Definition)
+                table.Definition.Database.WblockCloneObjects(ids, definitions.DictionaryId, mapping, DuplicateRecordCloning.Ignore, False)
+            End Using
+        End If
+        If Not definitions.Has(table.Name, tr) Then Throw New InvalidOperationException("Не удалось перенести PropertySet " & table.Name)
+        Return definitions.GetAt(table.Name)
+    End Function
+
+    ' На исходной полилинии меняем только идентификаторы и номер. На новых частях
+    ' воспроизводим все наборы первого контура, включая пользовательские таблицы без XML.
+    Private Sub WriteContourProperties(db As Database, tr As Transaction, outline As Polyline,
+                                       source As ZoneSource, part As BufferZoneData, templatePath As String, hasHoles As Boolean)
+        Dim original = outline.ObjectId = source.Original
+        If source.Tables.Count = 0 AndAlso part.PropertyTable = BufferZoneData.TableName Then
+            ' Создание из формы или восстановление зоны из старой записи без набора AEC.
+            Dim definition = ZoneDefinition(part.PropertyTable, templatePath)
+            Dim schema = DirectCast(tr.GetObject(definition, OpenMode.ForRead), AecPS.PropertySetDefinition)
+            Dim fields As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+            For Each prop As AecPS.PropertyDefinition In schema.Definitions
+                If prop.Automatic Then Continue For
+                If prop.Name = "IDRNG" AndAlso Not part.Values.ContainsKey(prop.Name) Then
+                    fields(prop.Name) = part.GroupId
+                ElseIf part.Values.ContainsKey(prop.Name) Then
+                    fields(prop.Name) = part.Values(prop.Name)
+                End If
+            Next
+            ApplyZoneProperties(tr, outline, part.PropertyTable, definition, fields)
+        End If
+
+        For Each table In source.Tables
+            Dim main = String.Equals(table.Name, part.PropertyTable, StringComparison.OrdinalIgnoreCase)
+            If original AndAlso Not main Then Continue For
+            Dim ps = FuncPropertySet.FindObjectPropertySet(tr, outline, table.Name)
+            If ps Is Nothing Then
+                Dim definition = ContourDefinition(db, tr, table)
+                If Not FuncPropertySet.FuncAddDataSetProperties(outline, definition, tr) Then
+                    Throw New InvalidOperationException("Не удалось присвоить таблицу " & table.Name)
+                End If
+                ps = FuncPropertySet.FindObjectPropertySet(tr, outline, table.Name)
+            End If
+            If ps Is Nothing Then Throw New InvalidOperationException("Не найден PropertySet " & table.Name)
+            For Each pair In table.Fields
+                Dim value As Object = pair.Value
+                If TypeOf value Is String AndAlso pair.Key = "LOCALID" Then
+                    value = part.LocalId
+                ElseIf main AndAlso TypeOf value Is String AndAlso pair.Key = part.GroupField Then
+                    value = part.GroupId
+                ElseIf main AndAlso TypeOf value Is String AndAlso pair.Key = "ConditionalNumber" Then
+                    value = part.Number
+                End If
+                If original AndAlso Object.Equals(value, pair.Value) Then Continue For
+                If Not ps.IsWriteEnabled Then tr.GetObject(ps.ObjectId, OpenMode.ForWrite)
+                Try
+                    Dim fieldId = ps.PropertyNameToId(pair.Key)
+                    If value Is Nothing Then
+                        ps.GetPropertySetDataAt(fieldId).IsUnspecified = True
+                    Else
+                        ps.SetAt(fieldId, value)
+                    End If
+                Catch ex As System.Exception
+                    Throw New InvalidOperationException("Не удалось перенести поле " & table.Name & "." & pair.Key & ". " & ex.Message, ex)
+                End Try
+            Next
+        Next
+
+        ' Простой контур не получает таблицу зоны. При появлении отверстий нужен
+        ' только идентификатор родителя в XRecord для последующего чтения IDKOUNTER.
+        If source.Tables.Count = 0 AndAlso String.IsNullOrEmpty(part.PropertyTable) AndAlso
+            Not source.Data.HasRecord AndAlso Not hasHoles Then Return
+        Dim data = part.Element
+        data.IdObject = outline.Handle.ToString()
+        Dim entity As Entity = outline
+        If Not FuncXRecords.setXRecords(entity, data, tr) Then Throw New InvalidOperationException("Не удалось записать StructureElement контура.")
+    End Sub
+
     ' Ссылочные объекты не получают доступ на запись. Старые островки удаляются в общей транзакции.
     Private Sub EraseSource(tr As Transaction, source As ZoneSource, keepShell As Boolean)
         If source.Original.IsNull Then Return
@@ -319,7 +449,6 @@ Public Class CadastralBufferZones
         source.ReleaseNumber()
         EraseSource(tr, source, parts.Count > 0)
         If parts.Count = 0 Then Return
-        Dim definition = ZoneDefinition(BufferZoneData.TableName, templatePath)
         Dim islandDefinition = ObjectId.Null
         If parts.Any(Function(part) part.NumInteriorRings > 0) Then islandDefinition = ZoneDefinition(BufferZoneData.IslandTable, templatePath)
         Dim lineTypes = DirectCast(tr.GetObject(db.LinetypeTableId, OpenMode.ForRead), LinetypeTable)
@@ -347,11 +476,7 @@ Public Class CadastralBufferZones
                 End If
             End If
             Dim partData = records(index)
-            ApplyZoneProperties(tr, outline, BufferZoneData.TableName, definition, partData.Values)
-            Dim data = partData.Element
-            data.IdObject = outline.Handle.ToString()
-            Dim entity As Entity = outline
-            If Not FuncXRecords.setXRecords(entity, data, tr) Then Throw New InvalidOperationException("Не удалось записать StructureElement зоны.")
+            WriteContourProperties(db, tr, outline, source, partData, templatePath, islandIds.Count > 0)
             For i As Integer = 0 To islandIds.Count - 1
                 Dim island = DirectCast(tr.GetObject(islandIds(i), OpenMode.ForWrite), Polyline)
                 island.Layer = outline.Layer
@@ -377,7 +502,7 @@ Public Class CadastralBufferZones
                 doc.Editor.WriteMessage(vbLf & message)
             End Using
         Catch ex As System.Exception
-            doc.Editor.WriteMessage(vbLf & "Изменение буферных зон: " & ex.Message)
+            doc.Editor.WriteMessage(vbLf & "Изменение контуров: " & ex.Message)
         End Try
     End Sub
 
@@ -392,8 +517,8 @@ Public Class CadastralBufferZones
         Dim sources As New List(Of ZoneSource)
         Dim selected As New HashSet(Of String)
         Do
-            Dim options As New PromptNestedEntityOptions(If(sources.Count = 0, vbLf & "Выберите первую зону: ",
-                                                            vbLf & "Следующая зона (Enter — объединить): "))
+            Dim options As New PromptNestedEntityOptions(If(sources.Count = 0, vbLf & "Выберите первый контур с исходными свойствами: ",
+                                                            vbLf & "Следующий контур (Enter — объединить): "))
             options.AllowNone = True
             Dim pick = ed.GetNestedEntity(options)
             If pick.Status = PromptStatus.None Then Exit Do
@@ -406,17 +531,38 @@ Public Class CadastralBufferZones
             End If
             sources.Add(ReadPickedArea(pick, db, indexes))
         Loop
-        If sources.Count < 2 Then Return "Для объединения нужны хотя бы две зоны."
-        Dim parts = New CadastralTools.FuncNetTopologySuite().CombineBufferZones(sources.Select(Function(item) item.Shape).ToList())
+        Return MergeSelectedZones(db, tr, sources)
+    End Function
+
+    ' Все выбранные границы участвуют в расчёте. Удаляем только местные контуры
+    ' с теми же таблицами, что у первого. Порядок таблиц и значения полей не важны.
+    Private Function MergeSelectedZones(db As Database, tr As Transaction, sources As List(Of ZoneSource)) As String
+        If sources.Count < 2 Then Return "Для объединения нужны хотя бы два контура."
         Dim first = sources(0)
+        Dim names As New HashSet(Of String)(first.Tables.Select(Function(table) table.Name), StringComparer.OrdinalIgnoreCase)
+        Dim matching = sources.Where(Function(source) names.SetEquals(source.Tables.Select(Function(table) table.Name))).ToList()
+        Dim parts = New CadastralTools.FuncNetTopologySuite().CombineBufferZones(sources.Select(Function(item) item.Shape).ToList())
+        If matching.Count <> sources.Count Then
+            ' Не создаём копии раздельных полигонов, состоящих только из сохраняемых контуров.
+            ' Внутренняя точка лежит в своём полигоне даже для вогнутых границ с островками.
+            Dim anchors = matching.Select(Function(source) source.Shape.InteriorPoint).ToList()
+            parts = parts.Where(Function(part) anchors.Any(Function(pt) part.Covers(pt))).
+                OrderByDescending(Function(part) part.Covers(anchors(0))).ToList()
+            If anchors.Any(Function(pt) Not parts.Any(Function(part) part.Covers(pt))) Then
+                Throw New InvalidOperationException("В результате объединения отсутствует один из выбранных контуров.")
+            End If
+            If matching.Count = 1 AndAlso Not first.Original.IsNull AndAlso parts(0).EqualsTopologically(first.Shape) Then
+                Return "Граница первого контура не изменилась. Остальные контуры сохранены."
+            End If
+        End If
         If Not first.Original.IsNull Then
-            For Each source In sources.Skip(1)
+            For Each source In matching.Skip(1)
                 source.ReleaseNumber()
                 EraseSource(tr, source, False)
             Next
         End If
         DrawParts(db, tr, first, parts)
-        Return "Зон выбрано: " & sources.Count & ". Контуров после объединения: " & parts.Count & "."
+        Return "Контуров выбрано: " & sources.Count & ". Контуров после объединения: " & parts.Count & "."
     End Function
 
     <CommandMethod("DifferenceBufferZones")>
@@ -424,31 +570,74 @@ Public Class CadastralBufferZones
         EditZones(AddressOf TrimZones)
     End Sub
 
-    ' Режущий контур может находиться в Xref. В выборке активного DWG пропускаем его и полилинии островков.
+    ' Изменяем только одну местную границу. Все вычитаемые области читаем до начала записи.
     Private Function TrimZones(ed As Editor, db As Database, tr As Transaction) As String
         Dim indexes As New Dictionary(Of ObjectId, ZoneIndex)
-        Dim pick = ed.GetNestedEntity(vbLf & "Выберите замкнутую границу вычитаемой области: ")
-        If pick.Status <> PromptStatus.OK Then Return Nothing
-        Dim cutter = ReadPickedArea(pick, db, indexes, True)
-        Dim options As New PromptSelectionOptions With {.MessageForAdding = vbLf & "Выберите обрезаемые зоны: "}
-        Dim selection = ed.GetSelection(options)
-        If selection.Status <> PromptStatus.OK Then Return Nothing
-        Dim tools As New CadastralTools.FuncNetTopologySuite()
-        Dim changed As Integer = 0
-        Dim erased As Integer = 0
-        For Each id As ObjectId In selection.Value.GetObjectIds().Distinct()
-            If id = cutter.Original OrElse id.IsErased Then Continue For
-            Dim poly = TryCast(tr.GetObject(id, OpenMode.ForRead), Polyline)
-            If poly Is Nothing OrElse Not poly.Closed Then Continue For
-            If FuncPropertySet.FindObjectPropertySet(tr, poly, BufferZoneData.IslandTable) IsNot Nothing Then Continue For
-            Dim source = ReadArea(tr, poly, Matrix3d.Identity, False, indexes)
-            Dim parts = tools.SubtractBufferZone(source.Shape, cutter.Shape)
-            If parts.Count = 1 AndAlso parts(0) Is source.Shape Then Continue For
-            DrawParts(db, tr, source, parts)
-            If parts.Count = 0 Then erased += 1
-            changed += 1
-        Next
-        Return "Обработано зон: " & changed & ". Полностью удалено: " & erased & "."
+        Dim options As New PromptEntityOptions(vbLf & "Выберите замкнутый контур, который нужно подрезать или разделить: ")
+        options.SetRejectMessage(vbLf & "Выберите полилинию.")
+        options.AddAllowedClass(GetType(Polyline), True)
+        Dim target As Polyline
+        Do
+            Dim pick = ed.GetEntity(options)
+            If pick.Status <> PromptStatus.OK Then Return Nothing
+            target = DirectCast(tr.GetObject(pick.ObjectId, OpenMode.ForRead), Polyline)
+            If target.Closed AndAlso FuncPropertySet.FindObjectPropertySet(tr, target, BufferZoneData.IslandTable) Is Nothing Then Exit Do
+            ed.WriteMessage(vbLf & "Нужна замкнутая полилиния внешнего контура.")
+        Loop
+        Dim source = ReadArea(tr, target, Matrix3d.Identity, False, indexes)
+        Dim cutters As New List(Of Polygon)
+        Dim selected As New HashSet(Of String)
+        Do
+            Dim prompt As New PromptNestedEntityOptions(vbLf & "Выберите вычитаемый контур (Enter — выполнить вычитание): ")
+            prompt.AllowNone = True
+            prompt.Keywords.Add("Group", "Группа", "Группа")
+            Dim pick = ed.GetNestedEntity(prompt)
+            If pick.Status = PromptStatus.None Then Exit Do
+            If pick.Status = PromptStatus.Keyword Then
+                Dim groupOptions As New PromptSelectionOptions With {.MessageForAdding = vbLf & "Выберите вычитаемые контуры: "}
+                Dim filter As New SelectionFilter({New TypedValue(DxfCode.Start, "LWPOLYLINE")})
+                Dim selection = ed.GetSelection(groupOptions, filter)
+                If selection.Status <> PromptStatus.OK Then Return Nothing
+                For Each id As ObjectId In selection.Value.GetObjectIds()
+                    AddLocalCutter(tr, id, source, indexes, selected, cutters)
+                Next
+                Exit Do
+            End If
+            If pick.Status <> PromptStatus.OK Then Return Nothing
+            Dim path = If(pick.GetContainers(), New ObjectId() {})
+            If path.Length = 0 AndAlso Object.Equals(pick.ObjectId.Database, db) Then
+                If Not AddLocalCutter(tr, pick.ObjectId, source, indexes, selected, cutters) Then
+                    ed.WriteMessage(vbLf & "Укажите другую замкнутую внешнюю границу, которая ещё не выбрана.")
+                End If
+            Else
+                ' Разные вставки одной ссылки имеют разные преобразования.
+                Dim key = pick.ObjectId.ToString() & "/" & String.Join("/", path.Select(Function(id) id.ToString()))
+                If selected.Add(key) Then cutters.Add(ReadPickedArea(pick, db, indexes, True).Shape)
+            End If
+        Loop
+        Return SubtractSelectedAreas(db, tr, source, cutters)
+    End Function
+
+    ' При выборе рамкой могут попасть сама граница, её островки и уже выбранные полилинии.
+    Private Function AddLocalCutter(tr As Transaction, id As ObjectId, source As ZoneSource,
+                                    indexes As Dictionary(Of ObjectId, ZoneIndex), selected As HashSet(Of String),
+                                    cutters As List(Of Polygon)) As Boolean
+        If id = source.Original OrElse id.IsErased OrElse Not selected.Add(id.ToString()) Then Return False
+        Dim poly = TryCast(tr.GetObject(id, OpenMode.ForRead), Polyline)
+        If poly Is Nothing OrElse Not poly.Closed Then Return False
+        If FuncPropertySet.FindObjectPropertySet(tr, poly, BufferZoneData.IslandTable) IsNot Nothing Then Return False
+        cutters.Add(ReadArea(tr, poly, Matrix3d.Identity, False, indexes, True).Shape)
+        Return True
+    End Function
+
+    Private Function SubtractSelectedAreas(db As Database, tr As Transaction, source As ZoneSource,
+                                           cutters As List(Of Polygon)) As String
+        If cutters.Count = 0 Then Return "Вычитаемые контуры не выбраны."
+        Dim parts = New CadastralTools.FuncNetTopologySuite().SubtractBufferZones(source.Shape, cutters)
+        If parts.Count = 1 AndAlso parts(0) Is source.Shape Then Return "Исходный контур не изменился."
+        DrawParts(db, tr, source, parts)
+        If parts.Count = 0 Then Return "Исходный контур полностью перекрыт и удалён."
+        Return "Вычитаемых контуров: " & cutters.Count & ". Получено частей: " & parts.Count & "."
     End Function
 
     <CommandMethod("DeleteVertexZones")>
@@ -458,7 +647,7 @@ Public Class CadastralBufferZones
 
     ' Редактируется только выбранное кольцо. Проверяется весь полигон, включая остальные островки.
     Private Function RemoveVertices(ed As Editor, db As Database, tr As Transaction) As String
-        Dim picked = ed.GetEntity(vbLf & "Выберите границу зоны или островка: ")
+        Dim picked = ed.GetEntity(vbLf & "Выберите внешний контур или островок: ")
         If picked.Status <> PromptStatus.OK Then Return Nothing
         Dim target = TryCast(tr.GetObject(picked.ObjectId, OpenMode.ForRead), Polyline)
         If target Is Nothing OrElse Not target.Closed Then Throw New ArgumentException("Выберите замкнутую полилинию.")
@@ -511,7 +700,7 @@ Public Class CadastralBufferZones
 
     ' Режущую полилинию не меняем. Все полученные части записываем в активный чертёж.
     Private Function CutZone(ed As Editor, db As Database, tr As Transaction) As String
-        Dim pick = ed.GetNestedEntity(vbLf & "Выберите разрезаемую зону: ")
+        Dim pick = ed.GetNestedEntity(vbLf & "Выберите разрезаемый контур: ")
         If pick.Status <> PromptStatus.OK Then Return Nothing
         Dim source = ReadPickedArea(pick, db, New Dictionary(Of ObjectId, ZoneIndex))
         Dim cut = ed.GetNestedEntity(vbLf & "Выберите режущую полилинию: ")

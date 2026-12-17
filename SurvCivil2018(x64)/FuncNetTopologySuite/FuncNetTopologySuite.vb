@@ -1,4 +1,5 @@
-﻿Imports Autodesk.AutoCAD.ApplicationServices
+﻿Imports GeometryKind = CadastralTools.StructureElement.typeGeometryObject
+Imports Autodesk.AutoCAD.ApplicationServices
 Imports Autodesk.AutoCAD.DatabaseServices
 Imports Autodesk.AutoCAD.EditorInput
 Imports Autodesk.AutoCAD.Geometry
@@ -8,41 +9,205 @@ Imports NetTopologySuite.Operation.Union
 Imports NetTopologySuite.Simplify
 
 Public Class FuncNetTopologySuite
+    Private Const DefaultChordHeight As Double = 0.01 ' 1 см для чертежей в метрах
     Private ReadOnly _geometryFactory As GeometryFactory
     Public Sub New()
         ' Создаем фабрику геометрий с точностью 0.001
         _geometryFactory = New GeometryFactory(New PrecisionModel(1000))
     End Sub
-    Public Shared Function getTopologyObject(ByVal dataElement As CadastralTools.StructureElement) As Geometry
-        If IsNothing(dataElement) = False Then
-            Dim handleObject As String = dataElement.IdObject
-            Dim pathDb As String = dataElement.PathDataBase
-            If IO.File.Exists(pathDb) = True Then
+    ''' <summary>Читает примитив по шестнадцатеричному Handle в исходном DWG.
+    ''' Возвращает геометрию в координатах этого DWG с исходным StructureElement в UserData.
+    ''' Если объект недоступен или его тип не поддерживается, возвращает Nothing.</summary>
+    ''' <param name="chordHeight">Допустимая высота хорды в единицах чертежа.</param>
+    Public Shared Function getTopologyObject(ByVal dataElement As CadastralTools.StructureElement,
+                                              Optional chordHeight As Double = DefaultChordHeight) As Geometry
+        If dataElement Is Nothing OrElse Not ValidChordHeight(chordHeight) Then Return Nothing
+        Dim number As Long
+        If Not Long.TryParse(dataElement.IdObject, Globalization.NumberStyles.HexNumber,
+                             Globalization.CultureInfo.InvariantCulture, number) OrElse number <= 0 Then Return Nothing
 
+        Try
+            Dim docs = Application.DocumentManager
+            Dim active = docs.MdiActiveDocument
+            Dim path = dataElement.PathDataBase
+            Dim handle As New Handle(number)
+            ' Открытый чертёж может ещё не быть сохранён или содержать изменения после сохранения.
+            If String.IsNullOrWhiteSpace(path) Then
+                If active Is Nothing Then Return Nothing
+                Return ReadTopologyObject(active.Database, handle, dataElement, chordHeight)
             End If
-        End If
-    End Function
+            path = IO.Path.GetFullPath(path)
+            For Each doc As Document In docs
+                Dim fileName = doc.Database.Filename
+                If Not String.IsNullOrWhiteSpace(fileName) AndAlso
+                   String.Equals(IO.Path.GetFullPath(fileName), path, StringComparison.OrdinalIgnoreCase) Then
+                    Return ReadTopologyObject(doc.Database, handle, dataElement, chordHeight)
+                End If
+            Next
 
-
-    ' Создает полигон из полилинии
-    Public Function CreatePolygon(ByVal polyline As Polyline) As Polygon
-        If polyline.NumberOfVertices < 3 Then
+            ' Handle уникален только в своей базе. При ошибке пути не ищем его в активном DWG.
+            If Not IO.File.Exists(path) Then Return Nothing
+            Using db As New Database(False, True)
+                db.ReadDwgFile(path, FileOpenMode.OpenForReadAndAllShare, False, "")
+                db.CloseInput(True)
+                Return ReadTopologyObject(db, handle, dataElement, chordHeight)
+            End Using
+        Catch ex As System.Exception
+            System.Diagnostics.Trace.WriteLine("[getTopologyObject] " & ex.Message)
             Return Nothing
-        End If
-        Dim points As List(Of (x As Double, y As Double)) = New List(Of (x As Double, y As Double))
-        For i As Integer = 0 To polyline.NumberOfVertices - 1
-            Dim vert As Point2d = polyline.GetPoint2dAt(i)
-            points.Add((vert.X, vert.Y))
-        Next i
-        If polyline.NumberOfVertices > 2 Then
-            If Not (points.Item(0).x = points.Item(points.Count - 1).x And points.Item(0).y = points.Item(points.Count - 1).y) Then
-                points.Add((polyline.StartPoint.X, polyline.StartPoint.Y))
-            End If
-        End If
-        Dim coordinates = points.Select(Function(p) New Coordinate(p.x, p.y)).ToArray()
-        Dim linearRing = _geometryFactory.CreateLinearRing(coordinates)
-        Return _geometryFactory.CreatePolygon(linearRing)
+        End Try
     End Function
+
+    Private Shared Function ReadTopologyObject(db As Database, handle As Handle,
+                                               data As CadastralTools.StructureElement, chordHeight As Double) As Geometry
+        Dim id As ObjectId
+        If Not db.TryGetObjectId(handle, id) OrElse id.IsNull OrElse Not id.IsValid OrElse
+           id.IsErased OrElse id.IsEffectivelyErased Then Return Nothing
+        Using tr = db.TransactionManager.StartOpenCloseTransaction()
+            Dim entity = TryCast(tr.GetObject(id, OpenMode.ForRead), Entity)
+            If entity Is Nothing Then Return Nothing
+            Dim converter As New FuncNetTopologySuite()
+            Dim result = converter.ToTopologyGeometry(entity, data.TypeGeometry, chordHeight)
+            If result IsNot Nothing Then result.UserData = data
+            Return result
+        End Using
+    End Function
+
+    Private Function ToTopologyGeometry(entity As Entity, kind As GeometryKind, chordHeight As Double) As Geometry
+        Dim vertices As New List(Of Coordinate)
+        Dim closed As Boolean = False
+        Select Case kind
+            Case GeometryKind.polygon, GeometryKind.polyline, GeometryKind.line
+                Dim curve = TryCast(entity, Curve)
+                If curve Is Nothing OrElse TypeOf curve Is Ray OrElse TypeOf curve Is Xline Then Return Nothing
+                closed = curve.Closed
+                Dim pl = TryCast(curve, Polyline)
+                If pl IsNot Nothing Then
+                    If kind = GeometryKind.polygon Then Return CreatePolygon(pl, chordHeight)
+                    Return CreateLineString(pl, chordHeight)
+                End If
+                If TypeOf curve Is Line Then
+                    If kind = GeometryKind.polygon Then Return Nothing
+                    Return CreateLineString(DirectCast(curve, Line))
+                End If
+                vertices.Add(ToCoordinate(curve.StartPoint))
+                Using ge = curve.GetGeCurve()
+                    AddCurveInterior(vertices, ge, chordHeight)
+                End Using
+                If Not closed Then vertices.Add(ToCoordinate(curve.EndPoint))
+            Case GeometryKind.mLine
+                Dim ml = TryCast(entity, Mline)
+                If ml Is Nothing Then Return Nothing
+                closed = ml.IsClosed
+                For i As Integer = 0 To ml.NumberOfVertices - 1
+                    vertices.Add(ToCoordinate(ml.VertexAt(i)))
+                Next
+            Case GeometryKind.featureLine
+                Dim feature = TryCast(entity, Autodesk.Civil.DatabaseServices.FeatureLine)
+                If feature Is Nothing Then Return Nothing
+                closed = feature.Closed
+                Using points = feature.GetPoints(Autodesk.Civil.FeatureLinePointType.AllPoints)
+                    For Each pt As Point3d In points
+                        vertices.Add(ToCoordinate(pt))
+                    Next
+                End Using
+            Case Else
+                Dim position = TopologyPoint(entity, kind)
+                If Not position.HasValue Then Return Nothing
+                Return New Point(ToCoordinate(position.Value))
+        End Select
+
+        Dim path = CreatePath(vertices, closed)
+        If kind = GeometryKind.polygon Then Return PolygonFromPath(path)
+        Return path
+    End Function
+
+    Private Shared Function ValidChordHeight(value As Double) As Boolean
+        Return value > 0 AndAlso Not Double.IsInfinity(value)
+    End Function
+
+    Private Function CreatePath(vertices As List(Of Coordinate), closed As Boolean) As LineString
+        If vertices.Count < 2 Then Return Nothing
+        If closed AndAlso Not vertices(0).Equals2D(vertices.Last()) Then vertices.Add(vertices(0).Copy())
+        Dim path = _geometryFactory.CreateLineString(vertices.ToArray())
+        If path.Length <= 0 Then Return Nothing
+        Return path
+    End Function
+
+    Private Shared Function PolygonFromPath(path As LineString) As Polygon
+        If path Is Nothing OrElse Not path.IsClosed OrElse path.NumPoints < 4 Then Return Nothing
+        Try
+            Return CadastralTools.FuncNetTopologySuite.BuildZonePolygon(path, Array.Empty(Of LineString)())
+        Catch ex As ArgumentException
+            ' Вырожденные и самопересекающиеся границы не образуют корректный полигон.
+            Return Nothing
+        End Try
+    End Function
+
+    ' В NTS нет дуг. Вставляем только промежуточные точки с заданной высотой хорды.
+    ' Концы берём непосредственно из примитива, чтобы не смещать стыки соседних сегментов.
+    Private Shared Sub AddCurveInterior(vertices As List(Of Coordinate), curve As Curve3d, chordHeight As Double)
+        Using bounds = curve.GetInterval()
+            Dim samples = curve.GetSamplePoints(bounds.LowerBound, bounds.UpperBound, chordHeight)
+            Try
+                For i As Integer = 1 To samples.Length - 2
+                    vertices.Add(ToCoordinate(samples(i).Point))
+                Next
+            Finally
+                For Each sample In samples
+                    sample.Dispose()
+                Next
+            End Try
+        End Using
+    End Sub
+
+    Private Shared Function ToCoordinate(pt As Point3d) As Coordinate
+        Return New CoordinateZ(pt.X, pt.Y, pt.Z)
+    End Function
+
+    ' Для точечных объектов и подписей берём точку привязки, для выноски — начало стрелки.
+    Private Shared Function TopologyPoint(entity As Entity, kind As GeometryKind) As Point3d?
+        Select Case kind
+            Case GeometryKind.block
+                If TypeOf entity Is BlockReference Then Return DirectCast(entity, BlockReference).Position
+            Case GeometryKind.text
+                If TypeOf entity Is DBText Then Return DirectCast(entity, DBText).Position
+                If TypeOf entity Is MText Then Return DirectCast(entity, MText).Location
+            Case GeometryKind.leader
+                Dim ml = TryCast(entity, MLeader)
+                If ml IsNot Nothing Then
+                    For Each leaderIndex As Integer In ml.GetLeaderIndexes()
+                        For Each lineIndex As Integer In ml.GetLeaderLineIndexes(leaderIndex)
+                            Return ml.GetFirstVertex(lineIndex)
+                        Next
+                    Next
+                End If
+                If TypeOf entity Is Leader Then Return DirectCast(entity, Leader).VertexAt(0)
+            Case GeometryKind.table
+                If TypeOf entity Is Table Then Return DirectCast(entity, Table).Position
+            Case GeometryKind.dimension
+                Dim dimEntity = TryCast(entity, Autodesk.AutoCAD.DatabaseServices.Dimension)
+                If dimEntity IsNot Nothing Then Return dimEntity.TextPosition
+            Case GeometryKind.pointCOGO
+                Dim cogo = TryCast(entity, Autodesk.Civil.DatabaseServices.CogoPoint)
+                If cogo IsNot Nothing Then Return cogo.Location
+            Case GeometryKind.notelineLabel
+                Dim label = TryCast(entity, Autodesk.Civil.DatabaseServices.NoteLabel)
+                If label IsNot Nothing Then Return label.LabelLocation
+            Case GeometryKind.none
+                If TypeOf entity Is DBPoint Then Return DirectCast(entity, DBPoint).Position
+        End Select
+        Return Nothing
+    End Function
+
+    ''' <summary>Строит полигон только по замкнутому контуру. Для открытого или некорректного
+    ''' контура возвращает Nothing. Повтор первой вершины также считается замыканием.</summary>
+    ''' <param name="chordHeight">Допустимая высота хорды в единицах чертежа (по умолчанию 0,01 м).</param>
+    Public Function CreatePolygon(ByVal polyline As Polyline,
+                                  Optional chordHeight As Double = DefaultChordHeight) As Polygon
+        Return PolygonFromPath(CreateLineString(polyline, chordHeight))
+    End Function
+
     ' Создает полигон из массива точек
     Public Function CreatePolygon(coordinates(,) As Double) As Polygon
         If coordinates.GetLength(0) < 3 Then
@@ -64,26 +229,32 @@ Public Class FuncNetTopologySuite
 
         Return _geometryFactory.CreateLinearRing(coordArray)
     End Function
-    'создание полилинии
-    Public Function CreateLineString(ByVal polyline As Polyline) As LineString
-        If polyline.NumberOfVertices < 2 Then
-            Return Nothing
-        End If
-        Dim points As List(Of (x As Double, y As Double)) = New List(Of (x As Double, y As Double))
-        For i As Integer = 0 To polyline.NumberOfVertices - 1
-            Dim vert As Point2d = polyline.GetPoint2dAt(i)
-            points.Add((vert.X, vert.Y))
-        Next i
-        Dim coordinates = points.Select(Function(p) New Coordinate(p.x, p.y)).ToArray()
-        Return _geometryFactory.CreateLineString(coordinates)
+
+    ''' <summary>Преобразует полилинию в LineString в мировой системе координат с сохранением Z.
+    ''' Добавляет замыкающий сегмент только для замкнутой полилинии. Дуги заменяет хордами.</summary>
+    ''' <param name="chordHeight">Допустимая высота хорды в единицах чертежа (по умолчанию 0,01 м).</param>
+    Public Function CreateLineString(ByVal polyline As Polyline,
+                                     Optional chordHeight As Double = DefaultChordHeight) As LineString
+        If polyline Is Nothing OrElse Not ValidChordHeight(chordHeight) Then Return Nothing
+        Dim count = polyline.NumberOfVertices
+        If count < 2 Then Return Nothing
+        Dim closed = polyline.Closed
+        Dim vertices As New List(Of Coordinate)(count + 1)
+        For i As Integer = 0 To count - 1
+            vertices.Add(ToCoordinate(polyline.GetPoint3dAt(i)))
+            If (closed OrElse i < count - 1) AndAlso polyline.GetBulgeAt(i) <> 0 Then
+                Using arc = polyline.GetArcSegmentAt(i)
+                    AddCurveInterior(vertices, arc, chordHeight)
+                End Using
+            End If
+        Next
+        Return CreatePath(vertices, closed)
     End Function
-    'создание линии
+
+    ' Создаёт линию по концам отрезка в мировой системе координат.
     Public Function CreateLineString(ByVal line As Line) As LineString
-        Dim points As List(Of (x As Double, y As Double)) = New List(Of (x As Double, y As Double))
-        points.Add((line.StartPoint.X, line.StartPoint.Y))
-        points.Add((line.EndPoint.X, line.EndPoint.Y))
-        Dim coordinates = points.Select(Function(p) New Coordinate(p.x, p.y)).ToArray()
-        Return _geometryFactory.CreateLineString(coordinates)
+        If line Is Nothing Then Return Nothing
+        Return CreatePath(New List(Of Coordinate) From {ToCoordinate(line.StartPoint), ToCoordinate(line.EndPoint)}, False)
     End Function
 
     '=============================================================================================================================
