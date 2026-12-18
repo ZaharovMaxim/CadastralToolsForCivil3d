@@ -304,10 +304,6 @@ Public Class SelectCadastralObject
         Return Nothing
     End Function
 
-
-
-
-
     'функция фильтрует все объекты с чертежа и заносит их в словарь key=NameObject, value=list(of Geometry)
     Public Shared Function selectAllObject(ByRef Db As Database) As Dictionary(Of StructureElement.nameObject, List(Of Geometries.Geometry))
         Dim result As Dictionary(Of StructureElement.nameObject, List(Of Geometries.Geometry)) = New Dictionary(Of StructureElement.nameObject, List(Of Geometries.Geometry))

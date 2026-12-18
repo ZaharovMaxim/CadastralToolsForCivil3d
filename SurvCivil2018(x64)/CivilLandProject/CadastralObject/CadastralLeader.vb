@@ -137,7 +137,7 @@ Public Class CadastralLeader
             End Using
         End Using
     End Sub
-    Public Sub CreateCadastralLeader(ByVal dictCadastralObject As Dictionary(Of String, List(Of NetTopologySuite.Geometries.Geometry)), ByRef leaderCadastralStyle As CadastralLeaderStyle, ByVal mask As String, ByRef listLeader As Dictionary(Of String, CadastralTools.StructureElement), ByVal idPSTable As ObjectId)
+    Public Sub CreateCadastralLeaders(ByVal dictCadastralObject As Dictionary(Of String, List(Of NetTopologySuite.Geometries.Geometry)), ByRef leaderCadastralStyle As CadastralLeaderStyle, ByVal mask As String, ByRef listLeader As Dictionary(Of String, CadastralTools.StructureElement), ByVal idPSTable As ObjectId)
         If IsNothing(leaderCadastralStyle) = True Then Exit Sub
         Dim db As Database = leaderCadastralStyle.DBDrawing
         If IsNothing(db) = True Then Exit Sub
@@ -286,5 +286,153 @@ Public Class CadastralLeader
                 End Using
             End If
         End If
+    End Sub
+
+
+    Public Sub CreateCadastralLeader(ByRef db As Database, ByVal cadastralObject As NetTopologySuite.Geometries.Geometry, ByRef leaderCadastralStyle As CadastralLeaderStyle, ByVal mask As String)
+        If IsNothing(db) = True Then Exit Sub
+        If IsNothing(cadastralObject) Then Exit Sub
+        If IsNothing(leaderCadastralStyle) = True Then
+            leaderCadastralStyle = New CadastralLeaderStyle()
+            leaderCadastralStyle.DBDrawing = db
+            'обозначение участка
+            Dim acadNetTopologySuite As FuncNetTopologySuite = New FuncNetTopologySuite()
+            Dim cadastralNetTopologySuite As CadastralTools.FuncNetTopologySuite = New CadastralTools.FuncNetTopologySuite
+            'открываем транзакцию
+            Dim tr As Transaction = db.TransactionManager.StartTransaction()
+            Using tr
+                Dim acBlkTbl As BlockTable = tr.GetObject(db.BlockTableId, OpenMode.ForRead)
+                Dim acBlkTblRec As BlockTableRecord = tr.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
+                Dim cadastralData As CadastralTools.StructureElement = cadastralObject.UserData
+                'габариты (прямоугольник)
+                Dim bounds = cadastralNetTopologySuite.GetBounds(cadastralObject)
+                If IsNothing(cadastralData) = False Then
+                    Dim keyParam As String = cadastralData.KeyParameter
+                    If IsNothing(keyParam) = True Then Continue For
+                    If keyParam.Trim.Length = 0 Then Continue For
+                    Dim dictCadastralData As Dictionary(Of String, Object) = CadastralTools.JsonValidator.DeserializeJsonToDictionary(keyParam) 'FuncPropertySet.FuncReadDataIoDictionary(acEnt, namePs)
+                    If IsNothing(dictCadastralData) = True Then Continue For
+                    'составляем метку
+                    If dictCadastralData.Count > 0 And mask.Trim.Length > 0 Then
+                        Dim textLeader As String = mask
+                        For j As Integer = 0 To dictCadastralData.Count - 1
+                            Dim nameField As String = dictCadastralData.ElementAt(j).Key
+                            If IsNothing(nameField) = True Then Continue For
+                            If nameField.Trim.Length = 0 Then Continue For
+                            Dim value As String = dictCadastralData.ElementAt(j).Value
+                            'поле Area и поле Lenght обраьатывает особым образом
+                            If nameField Like "Area" Or nameField Like "area" Then
+                                If TypeOf cadastralObject Is Geometries.Polygon Then
+                                    Dim cadastralPolugon As NetTopologySuite.Geometries.Polygon = cadastralObject
+                                    'id основного контура
+                                    Dim idPline As ObjectId = AcadFunction.FuncReturnObjectID(cadastralData.IdObject)
+                                    'забираем островки
+                                    Dim arrayLineRing As Geometries.LinearRing() = cadastralPolugon.Holes
+                                    Dim listRingId As New List(Of String)
+                                    If IsArray(arrayLineRing) = True Then
+                                        For k As Integer = 0 To arrayLineRing.Length - 1
+                                            Dim lineR As Geometries.LinearRing = arrayLineRing(k)
+                                            Dim userData As StructureElement = lineR.UserData
+                                            If IsNothing(userData) = False Then
+                                                Dim hgObject As String = userData.IdObject
+                                                Dim idPlineRing As ObjectId = AcadFunction.FuncReturnObjectID(hgObject)
+                                                listRingId.Add(idPlineRing.ToString)
+                                            End If
+                                        Next k
+                                    End If
+                                    value = CadastralTools.CadastralLeader.getAreaCadastralObject(idPline.ToString, listRingId)
+                                End If
+                            End If
+                            Dim strNameField As String = "<" & nameField & ">"
+                            If textLeader.IndexOf(strNameField) > -1 Then
+                                textLeader = textLeader.Replace(strNameField, value)
+                            End If
+                        Next j
+                        'оформление метки
+                        Dim localId As String = cadastralData.IdElement
+                        Dim textStyle As String = leaderCadastralStyle.TextStyleLeader
+                        Dim idTextStyle As ObjectId = CadastralLeaderStyle.getIDTextStyleByName(db, textStyle)
+                        '==============================================================================================================
+                        'ищем существующую мультивыноску
+                        Dim dataMleader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.getMleaderCadastralObject(localId, listLeader)
+                        Dim boolCurrentMLeader As Boolean = False
+                        If IsNothing(dataMleader) = False Then
+                            'мультивыноска существует
+                            Dim hgStr As String = dataMleader.IdObject
+                            If IsNothing(hgStr) = False Then
+                                If hgStr.Trim.Length > 0 Then
+                                    Dim idMLeader As ObjectId = AcadFunction.FuncReturnObjectID(hgStr)
+                                    If IsNothing(idMLeader) = False Then
+                                        If idMLeader.IsNull = False Then
+                                            Dim MLeader1 As MLeader = tr.GetObject(idMLeader, OpenMode.ForWrite)
+                                            If MLeader1.IsErased = False Then
+                                                If MLeader1.IsWriteEnabled = True Then
+                                                    Dim acMText1 As MText = MLeader1.MText
+                                                    acMText1.SetDatabaseDefaults()
+                                                    acMText1.Contents = textLeader
+                                                    MLeader1.MText = acMText1
+                                                    If leaderCadastralStyle.HeightTextLeader > 0 Then
+                                                        acMText1.Height = leaderCadastralStyle.HeightTextLeader
+                                                    End If
+                                                    leaderCadastralStyle.setLeaderStyle(MLeader1)
+                                                    'пишем служебную информацию
+                                                    Dim dataNewMLeader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.getLeaderXData(cadastralData, leaderCadastralStyle.Label, mask, leaderCadastralStyle.TemplateXML)
+                                                    Dim boolWriteData As Boolean = FuncXRecords.setXRecords(MLeader1, dataNewMLeader)
+                                                    If IsNothing(idPSTable) = False Then
+                                                        If idPSTable.IsNull = False Then
+                                                            Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(MLeader1, idPSTable)
+                                                            Dim boolWriteDAta1 As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(MLeader1, dataNewMLeader)
+                                                        End If
+                                                    End If
+                                                    boolCurrentMLeader = True
+                                                End If
+                                            End If
+                                        End If
+                                    End If
+                                End If
+                            End If
+                        End If
+                        If boolCurrentMLeader = False Then
+                            Dim MLeader1 As MLeader = New MLeader
+                            MLeader1.SetDatabaseDefaults()
+                            'точка вставки
+                            Dim CoordText As Point3d = New Point3d
+                            Dim MaxPoint As Point3d = New Point3d(bounds.Value.MaxX, bounds.Value.MaxY, 0)
+                            If cadastralData.TypeGeometry = CadastralTools.StructureElement.typeGeometryObject.polygon Then
+                                Dim pt As NetTopologySuite.Geometries.Point = cadastralNetTopologySuite.GetInteriorPoint(cadastralObject)
+                                CoordText = New Point3d(pt.X, pt.Y, 0)
+                                Dim leaderIndex As Integer = MLeader1.AddLeader()
+                                Dim leaderLineIndex As Integer = MLeader1.AddLeaderLine(leaderIndex)
+                                MLeader1.AddFirstVertex(leaderLineIndex, CoordText)
+                                MLeader1.AddLastVertex(leaderLineIndex, MaxPoint)
+                                MLeader1.ContentType = ContentType.MTextContent
+                                Dim acMText1 As MText = New MText()
+                                acMText1.SetDatabaseDefaults()
+                                acMText1.Contents = textLeader
+                                MLeader1.MText = acMText1
+                                If leaderCadastralStyle.HeightTextLeader > 0 Then
+                                    acMText1.Height = leaderCadastralStyle.HeightTextLeader
+                                End If
+                                leaderCadastralStyle.setLeaderStyle(MLeader1)
+                                acBlkTblRec.AppendEntity(MLeader1)
+                                tr.AddNewlyCreatedDBObject(MLeader1, True)
+                                Dim dataNewMLeader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.getLeaderXData(cadastralData, leaderCadastralStyle.Label, mask, leaderCadastralStyle.TemplateXML)
+                                Dim boolWriteData As Boolean = FuncXRecords.setXRecords(MLeader1, dataNewMLeader)
+                                If IsNothing(idPSTable) = False Then
+                                    If idPSTable.IsNull = False Then
+                                        Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(MLeader1, idPSTable)
+                                        Dim boolWriteDAta1 As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(MLeader1, dataNewMLeader)
+                                    End If
+                                End If
+                            End If
+                        End If
+                    End If
+                End If
+                Next
+                Next i
+                tr.Commit()
+            End Using
+        End If
+
     End Sub
 End Class

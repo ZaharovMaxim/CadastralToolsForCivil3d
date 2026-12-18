@@ -5,6 +5,7 @@ Imports Autodesk.AutoCAD.ApplicationServices
 Imports System.IO
 Imports System.Text.RegularExpressions
 Imports Autodesk.AutoCAD.Geometry
+Imports Microsoft.Office.Interop.Excel
 '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
 'ОБЩИЙ КЛАСС
 Public Class StyleCadastralObject
@@ -727,18 +728,26 @@ Public Class CadastralLeaderStyle
     Inherits StyleCadastralObject
     Private _label As String
     Private _idStyle As ObjectId
-    Private _textStyle As String
+    Private _textStyle As ObjectId
     Private _heightText As Double
     Private _sizeArraow As Double
     Public Sub New()
         MyBase.New()
         _label = ""
         _idStyle = Nothing
-        _textStyle = ""
+        _textStyle = Nothing
         _heightText = 2
         _sizeArraow = 2
     End Sub
-
+    Public Sub New(parentMleader As MLeader)
+        _idStyle = parentMleader.MLeaderStyle
+        _textStyle = parentMleader.TextStyleId
+        _heightText = parentMleader.TextHeight
+        _sizeArraow = parentMleader.ArrowSize
+        NameLayer = parentMleader.Layer
+        Color = parentMleader.ColorIndex
+        WeightLine = parentMleader.LineWeight
+    End Sub
     'стиль текста
     Public Property Label As String
         Get
@@ -760,11 +769,11 @@ Public Class CadastralLeaderStyle
     End Property
 
     'стиль текста
-    Public Property TextStyleLeader As String
+    Public Property TextStyleLeader As ObjectId
         Get
             Return _textStyle
         End Get
-        Set(value As String)
+        Set(value As ObjectId)
             _textStyle = value
         End Set
     End Property
@@ -788,6 +797,9 @@ Public Class CadastralLeaderStyle
             _sizeArraow = value
         End Set
     End Property
+
+
+
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'функция возвращает возвращает id стиля мультивыноски по его имени
     Public Shared Function getStyleId(ByRef db As Database, ByVal nameStyle As String) As ObjectId
@@ -993,11 +1005,10 @@ Public Class CadastralLeaderStyle
                             End If
                             If idTextStyle.IsNull = True Then
                                 idTextStyle = DBDrawing.Textstyle
-                            Else
-                                TextStyleLeader = value
                             End If
+                            TextStyleLeader = idTextStyle
                         Else
-                            TextStyleLeader = value
+                            TextStyleLeader = acTextStyleTbl.Item(value)
                         End If
                     ElseIf nameField Like "TextHeight" Then
                         HeightTextLeader = Val(value)
@@ -1011,66 +1022,100 @@ Public Class CadastralLeaderStyle
         End Using
         Return True
     End Function
+    '===========================================================================================================================
+    'функция присваивает стиль мультивыноске
     Public Function setLeaderStyle(ByRef entityLeader As MLeader) As Boolean
-        If IsNothing(DBDrawing) = True Then Return False
-        If IsNothing(entityLeader) = False Then
-            Using acTrans As Transaction = DBDrawing.TransactionManager.StartTransaction()
-                If entityLeader.IsWriteEnabled = True Then
+        If DBDrawing Is Nothing OrElse entityLeader Is Nothing Then Return False
+        If entityLeader.Id.IsNull OrElse entityLeader.Id.IsErased Then Return False
+        Using acTrans As Transaction = DBDrawing.TransactionManager.StartTransaction()
+            If entityLeader.IsWriteEnabled = True Then
+                Try
+                    Dim mleader As MLeader
+                    ' Если объект уже открыт на запись в этой транзакции — используем его напрямую
+                    If entityLeader.IsWriteEnabled Then
+                        mleader = entityLeader
+                    Else
+                        ' Иначе открываем на запись
+                        Dim errStr As String = ""
+                        Dim obj As DBObject = AcadDataBase.OpenForWriteObject(acTrans, entityLeader.Id, errStr)
+                        mleader = TryCast(obj, MLeader)
+                        If mleader Is Nothing Then
+                            acTrans.Abort()
+                            Return False
+                        End If
+                    End If
+                    If Not mleader.IsWriteEnabled Then
+                        acTrans.Abort()
+                        Return False
+                    End If
+                    'меняем цвет
+                    If Color > -1 And Color < 257 Then
+                        mleader.ColorIndex = Color
+                    Else
+                        mleader.ColorIndex = 256
+                    End If
+                    'меняем слой
+                    Dim acLyrTbl As LayerTable = acTrans.GetObject(DBDrawing.LayerTableId, OpenMode.ForRead)
+                    If acLyrTbl.Has(NameLayer) = True Then
+                        mleader.Layer = NameLayer
+                    Else
+                        mleader.Layer = "0"
+                    End If
+                    'меняем тип линии
+                    Dim acLineTypTbl As LinetypeTable = acTrans.GetObject(DBDrawing.LinetypeTableId, OpenMode.ForRead)
+                    If acLineTypTbl.Has(TypeLine) = True Then
+                        mleader.Linetype = TypeLine
+                    Else
+                        mleader.Linetype = "Continuous"
+                    End If
+                    'меняем масштаб линии
+                    If ScaleTypeLine > 0 Then
+                        mleader.LinetypeScale = ScaleTypeLine
+                    End If
+                    'меняем толщину линии
                     Try
-                        If Color > -1 And Color < 257 Then
-                            entityLeader.ColorIndex = Color
-                        Else
-                            entityLeader.ColorIndex = 256
-                        End If
-                        Dim acLyrTbl As LayerTable = acTrans.GetObject(DBDrawing.LayerTableId, OpenMode.ForRead)
-                        If acLyrTbl.Has(NameLayer) = True Then
-                            entityLeader.Layer = NameLayer
-                        Else
-                            entityLeader.Layer = "0"
-                        End If
-                        Dim acLineTypTbl As LinetypeTable = acTrans.GetObject(DBDrawing.LinetypeTableId, OpenMode.ForRead)
-                        If acLineTypTbl.Has(TypeLine) = True Then
-                            entityLeader.Linetype = TypeLine
-                        Else
-                            entityLeader.Linetype = "Continuous"
-                        End If
-                        If ScaleTypeLine > 0 Then
-                            entityLeader.LinetypeScale = ScaleTypeLine
-                        End If
-                        Try
-                            If IsNumeric(WeightLine) = True Then
-                                Dim weightValue As Integer = Convert.ToInt32(WeightLine)
-                                If [Enum].IsDefined(GetType(LineWeight), weightValue) Then
-                                    entityLeader.LineWeight = CType(weightValue, LineWeight)
-                                Else
-                                    entityLeader.LineWeight = CType(weightValue, LineWeight)
-                                End If
-                            ElseIf WeightLine Like "ПоСлою" Then
-                                entityLeader.LineWeight = LineWeight.ByLayer
-                            ElseIf WeightLine Like "ПоБлоку" Then
-                                entityLeader.LineWeight = LineWeight.ByBlock
+                        If IsNumeric(WeightLine) = True Then
+                            Dim weightValue As Integer = Convert.ToInt32(WeightLine)
+                            If [Enum].IsDefined(GetType(LineWeight), weightValue) Then
+                                mleader.LineWeight = CType(weightValue, LineWeight)
+                            Else
+                                mleader.LineWeight = CType(weightValue, LineWeight)
                             End If
-                        Catch ex As Exception
-                            entityLeader.LineWeight = LineWeight.LineWeight020 ' 0.20мм
-                        End Try
-                        Dim acTextStyleTbl As TextStyleTable = acTrans.GetObject(DBDrawing.TextStyleTableId, OpenMode.ForRead)
-                        If acTextStyleTbl.Has(TextStyleLeader) = False Then
-                            entityLeader.TextStyleId = acTextStyleTbl.Item(TextStyleLeader)
-                        Else
-                            entityLeader.TextStyleId = DBDrawing.Textstyle
+                        ElseIf WeightLine Like "ПоСлою" Then
+                            mleader.LineWeight = LineWeight.ByLayer
+                        ElseIf WeightLine Like "ПоБлоку" Then
+                            mleader.LineWeight = LineWeight.ByBlock
                         End If
-                        If HeightTextLeader > 0 Then
-                            entityLeader.TextHeight = HeightTextLeader
-                        End If
-                        If SizeArrow > 0 Then
-                            entityLeader.ArrowSize = SizeArrow
-                        End If
-                    Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                    Catch ex As Exception
+                        mleader.LineWeight = LineWeight.LineWeight020 ' 0.20мм
                     End Try
-                End If
-                acTrans.Commit()
-            End Using
-        End If
+                    'стиль текста
+                    If IsNothing(TextStyleLeader) = False Then
+                        If TextStyleLeader.IsNull = False Then
+                            mleader.TextStyleId = TextStyleLeader
+                            Dim tempMText As MText = mleader.MText
+                            tempMText.TextStyleId = TextStyleLeader
+                        End If
+                    End If
+                    'высота текста
+                    If HeightTextLeader > 0 Then
+                        mleader.TextHeight = HeightTextLeader
+                    End If
+                    'размер стрелки
+                    If SizeArrow > 0 Then
+                        mleader.ArrowSize = SizeArrow
+                    End If
+                    ' Возвращаем объект через ByRef (если он был переоткрыт)
+                    entityLeader = mleader
+                    setLeaderStyle = True
+                Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                    setLeaderStyle = False
+                Catch ex As System.Exception
+                    setLeaderStyle = False
+                End Try
+            End If
+            acTrans.Commit()
+        End Using
         Return True
     End Function
     '===========================================================================================================
