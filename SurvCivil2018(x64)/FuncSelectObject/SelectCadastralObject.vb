@@ -245,6 +245,89 @@ Public Class SelectCadastralObject
         result.Add(dictParcels)
         Return result
     End Function
+    'функция создает участок с островками
+    Public Shared Function getCadastralPolygonWithHoles(ByVal polyline As Autodesk.AutoCAD.DatabaseServices.Polyline) As Polygon
+        Dim result As Polygon = Nothing
+
+        If polyline Is Nothing Then Return result
+        If polyline.Area <= 0 Then Return result
+
+        Dim classTopology As New FuncNetTopologySuite()
+        Dim classNetTopology As New CadastralTools.FuncNetTopologySuite   ' оставлен, если методы разные;
+        ' иначе можно использовать один экземпляр
+
+        ' --- Расширенные данные родительского контура ---
+        Dim parentCadastralData As StructureElement = Nothing
+        If Not FuncXRecords.getXRecords(polyline, parentCadastralData) Then Return result
+        If parentCadastralData Is Nothing Then Return result
+
+        'таблмца родительского объекта
+        Dim tableParentObject As String = parentCadastralData.TableObject
+
+        Dim polygon As NetTopologySuite.Geometries.Polygon = classTopology.CreatePolygon(polyline)
+        If polygon Is Nothing Then
+            Return result
+        End If
+        ' --- Выбор объектов в габаритах контура ---
+        Dim minPt As Point3d = polyline.GeometricExtents.MinPoint
+        Dim maxPt As Point3d = polyline.GeometricExtents.MaxPoint
+        Dim db As Database = polyline.Database
+        Dim acDocEd As Editor = Application.DocumentManager.GetDocument(db).Editor
+        Dim acSSPrompt As PromptSelectionResult = acDocEd.SelectCrossingWindow(minPt, maxPt)
+
+        If acSSPrompt.Status <> PromptStatus.OK Then
+            Return result
+        End If
+
+        Dim acSSet As SelectionSet = acSSPrompt.Value
+        If acSSet Is Nothing OrElse acSSet.Count = 0 Then
+            Return result
+        End If
+        ' --- Счётчик для «безымянных» ключей ---
+        Dim errNumber As Integer = 1000000
+
+        Using acTrans As Transaction = db.TransactionManager.StartTransaction()
+            For Each acSSObj As SelectedObject In acSSet
+                If acSSObj Is Nothing Then Continue For
+
+                Dim acEnt As Entity = TryCast(acTrans.GetObject(acSSObj.ObjectId, OpenMode.ForRead), Entity)
+                If acEnt Is Nothing Then Continue For
+
+                Dim shildPline As Polyline = TryCast(acEnt, Polyline)
+                If shildPline Is Nothing Then Continue For
+                If shildPline.Area <= 0 Then Continue For
+                If shildPline.Area >= polyline.Area Then Continue For
+
+                ' --- XData дочернего контура ---
+                Dim userCadastralData As StructureElement = Nothing
+                If Not FuncXRecords.getXRecords(shildPline, userCadastralData) Then Continue For
+                If userCadastralData Is Nothing Then Continue For
+
+                ' --- Проверка вложенности ---
+                Dim shildPolygon As NetTopologySuite.Geometries.Polygon =
+                    classTopology.CreatePolygon(shildPline)
+                If shildPolygon Is Nothing Then Continue For
+
+                If Not classNetTopology.CanUnion(polygon, shildPolygon) Then Continue For
+
+                ' --- Проверка типа таблицы ---
+                Dim tableObject As String = userCadastralData.TableObject
+                If Not (tableObject Like tableParentObject) Then Continue For
+
+                classNetTopology.AddPolygonAsHole(polygon, shildPolygon, userCadastralData)
+            Next
+        End Using
+
+        Return polygon
+    End Function
+
+
+
+
+
+
+
+
     'фильтрация всех внутренних островков и участков которые попадают внутрь другого контура
     'возвращает два словаря (1-внутренние островки, 2-участки)
     Public Shared Function getCadastralLeaderByOutCounter(ByVal polyline As Autodesk.AutoCAD.DatabaseServices.Polyline) As StructureElement

@@ -128,8 +128,8 @@ Public Class CadastralLeader
                             cadastralStyle.NameLayer = layerMLeader
                             cadastralStyle.IDLeaderStyle = idStyleMleader
                             cadastralStyle.Label = formRectoreLabel.labelMLeader
-                            cadastralStyle.TextStyleLeader = formRectoreLabel.nameTextStyle
-                            CreateCadastralLeader(dictCadastralObject, cadastralStyle, mask, listLeader, idTablePs)
+                            cadastralStyle.TextStyleLeader = idTextStyle
+                            CreateCadastralLeaders(dictCadastralObject, cadastralStyle, mask, listLeader, idTablePs)
                         End If
                     End If
                 End If
@@ -202,8 +202,7 @@ Public Class CadastralLeader
                                     Next j
                                     'оформление метки
                                     Dim localId As String = cadastralData.IdElement
-                                    Dim textStyle As String = leaderCadastralStyle.TextStyleLeader
-                                    Dim idTextStyle As ObjectId = CadastralLeaderStyle.getIDTextStyleByName(db, textStyle)
+                                    Dim idTextStyle As ObjectId = leaderCadastralStyle.TextStyleLeader
                                     '==============================================================================================================
                                     'ищем существующую мультивыноску
                                     Dim dataMleader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.getMleaderCadastralObject(localId, listLeader)
@@ -308,10 +307,19 @@ Public Class CadastralLeader
                 Dim bounds = cadastralNetTopologySuite.GetBounds(cadastralObject)
                 If IsNothing(cadastralData) = False Then
                     Dim keyParam As String = cadastralData.KeyParameter
-                    If IsNothing(keyParam) = True Then Continue For
-                    If keyParam.Trim.Length = 0 Then Continue For
+                    If IsNothing(keyParam) = True Then
+                        tr.Abort()
+                        Exit Sub
+                    End If
+                    If keyParam.Trim.Length = 0 Then
+                        tr.Abort()
+                        Exit Sub
+                    End If
                     Dim dictCadastralData As Dictionary(Of String, Object) = CadastralTools.JsonValidator.DeserializeJsonToDictionary(keyParam) 'FuncPropertySet.FuncReadDataIoDictionary(acEnt, namePs)
-                    If IsNothing(dictCadastralData) = True Then Continue For
+                    If IsNothing(dictCadastralData) = True Then
+                        tr.Abort()
+                        Exit Sub
+                    End If
                     'составляем метку
                     If dictCadastralData.Count > 0 And mask.Trim.Length > 0 Then
                         Dim textLeader As String = mask
@@ -350,11 +358,10 @@ Public Class CadastralLeader
                         Next j
                         'оформление метки
                         Dim localId As String = cadastralData.IdElement
-                        Dim textStyle As String = leaderCadastralStyle.TextStyleLeader
-                        Dim idTextStyle As ObjectId = CadastralLeaderStyle.getIDTextStyleByName(db, textStyle)
+                        Dim idTextStyle As ObjectId = leaderCadastralStyle.TextStyleLeader
                         '==============================================================================================================
                         'ищем существующую мультивыноску
-                        Dim dataMleader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.getMleaderCadastralObject(localId, listLeader)
+                        Dim dataMleader As CadastralTools.StructureElement = Nothing 'CadastralTools.CadastralLeader.getMleaderCadastralObject(localId, listLeader)
                         Dim boolCurrentMLeader As Boolean = False
                         If IsNothing(dataMleader) = False Then
                             'мультивыноска существует
@@ -378,12 +385,12 @@ Public Class CadastralLeader
                                                     'пишем служебную информацию
                                                     Dim dataNewMLeader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.getLeaderXData(cadastralData, leaderCadastralStyle.Label, mask, leaderCadastralStyle.TemplateXML)
                                                     Dim boolWriteData As Boolean = FuncXRecords.setXRecords(MLeader1, dataNewMLeader)
-                                                    If IsNothing(idPSTable) = False Then
-                                                        If idPSTable.IsNull = False Then
-                                                            Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(MLeader1, idPSTable)
-                                                            Dim boolWriteDAta1 As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(MLeader1, dataNewMLeader)
-                                                        End If
-                                                    End If
+                                                    'If IsNothing(idPSTable) = False Then
+                                                    '    If idPSTable.IsNull = False Then
+                                                    '        Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(MLeader1, idPSTable)
+                                                    '        Dim boolWriteDAta1 As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(MLeader1, dataNewMLeader)
+                                                    '    End If
+                                                    'End If
                                                     boolCurrentMLeader = True
                                                 End If
                                             End If
@@ -418,21 +425,18 @@ Public Class CadastralLeader
                                 tr.AddNewlyCreatedDBObject(MLeader1, True)
                                 Dim dataNewMLeader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.getLeaderXData(cadastralData, leaderCadastralStyle.Label, mask, leaderCadastralStyle.TemplateXML)
                                 Dim boolWriteData As Boolean = FuncXRecords.setXRecords(MLeader1, dataNewMLeader)
-                                If IsNothing(idPSTable) = False Then
-                                    If idPSTable.IsNull = False Then
-                                        Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(MLeader1, idPSTable)
-                                        Dim boolWriteDAta1 As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(MLeader1, dataNewMLeader)
-                                    End If
-                                End If
+                                'If IsNothing(idPSTable) = False Then
+                                '    If idPSTable.IsNull = False Then
+                                '        Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(MLeader1, idPSTable)
+                                '        Dim boolWriteDAta1 As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(MLeader1, dataNewMLeader)
+                                '    End If
+                                'End If
                             End If
                         End If
                     End If
                 End If
-                Next
-                Next i
                 tr.Commit()
             End Using
         End If
-
     End Sub
 End Class
