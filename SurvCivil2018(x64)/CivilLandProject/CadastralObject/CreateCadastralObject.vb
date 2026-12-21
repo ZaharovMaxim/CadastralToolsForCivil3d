@@ -1,4 +1,5 @@
 Imports System.IO
+Imports AecPS = Autodesk.Aec.PropertyData.DatabaseServices
 Imports System.Text.RegularExpressions
 Imports Autodesk.AEC.ApplicationServices.Utility
 Imports Autodesk.AutoCAD.ApplicationServices
@@ -44,9 +45,8 @@ Public Class CreateCadastralObject
         Dim numberCounter As Integer = formCreateParcels.numberCounter
         Dim fileTemlateXML1 As String = formCreateParcels.fileTemlateXML
         Dim fileTemplateDWG As String = fileTemlateXML1.Replace(".xml", ".dwg")
-        Dim dictionaryPropertiesObject As Dictionary(Of String, String) = formCreateParcels.resultDictionary
+        Dim formValues As Dictionary(Of String, String) = formCreateParcels.resultDictionary
         Dim arrayPropertyObject As String(,) = formCreateParcels.arrayPropertiesZn
-        Dim arrayPropertiesLeader As String(,) = formCreateParcels.arrayPropertiesLeader
         Dim nameObject As CadastralTools.StructureElement.nameObject = formCreateParcels.nameTypeObject
         Dim typeGeometryObject As StructureElement.typeGeometryObject = formCreateParcels.typeGeometry
         Dim deskObject As String = formCreateParcels.nameObject
@@ -55,13 +55,10 @@ Public Class CreateCadastralObject
         Dim nameTableObject As String = formCreateParcels.nameTableZn
         Dim PS As String = formCreateParcels.PS
         Dim IDLabelPSTable As ObjectId = Nothing
-        Dim globalID As String = ""
-        If numberCounter > 0 Then
-            globalID = Guid.NewGuid.ToString
-        End If
+        Dim globalID As String = formCreateParcels.globalId
         Dim boolCreateMleader As Boolean = formCreateParcels.boolCreateMleader
         Dim styleLeaderObject As CadastralLeaderStyle = New CadastralLeaderStyle()
-        If dictionaryPropertiesObject.Count > 0 Then
+        If formValues.Count > 0 Then
             If arrayPropertyObject.Length > 0 Then
                 '=========================================================================================================================
                 'назначаем стиль объекту
@@ -69,26 +66,9 @@ Public Class CreateCadastralObject
                 styleObject.DBDrawing = db
                 styleObject.TemplateXML = fileTemlateXML1
                 styleObject.TemplateDWG = fileTemplateDWG
-                Dim arrayProperties As String(,) = {}
                 styleObject.createLineStyle(arrayPropertyObject)
-                Dim leaderLayer As String = styleObject.NameLayer & "_текст"
                 '=========================================================================================================================
                 'PS
-                Dim arrayPropertiesPs As String(,) = {}
-                Dim IDPSTable As ObjectId = FuncPropertySet.FuncReturnIDDictSetProperties(PS)
-                If IsNothing(IDPSTable) = True Then
-                    Dim boolFindPS As Boolean = CadastralTools.TemplateXML.FuncReadTablePSToXML(fileTemlateXML1, PS, arrayPropertiesPs)
-                    If arrayPropertiesPs.Length > 0 Then
-                        IDPSTable = FuncPropertySet.FuncCreatedSetProperties(PS, arrayPropertiesPs)
-                    End If
-                ElseIf IDPSTable.IsNull = True Then
-                    Dim boolFindPS As Boolean = CadastralTools.TemplateXML.FuncReadTablePSToXML(fileTemlateXML1, PS, arrayPropertiesPs)
-                    If arrayPropertiesPs.Length > 0 Then
-                        IDPSTable = FuncPropertySet.FuncCreatedSetProperties(PS, arrayPropertiesPs)
-                    End If
-                End If
-                '===========================================================================================================================
-                Dim formatLeader As String = CadastralTools.MathFunction.findValueToArray2d(arrayPropertiesLeader, "NOTE")
                 Dim cadastralNetSuit As CadastralTools.FuncNetTopologySuite = New CadastralTools.FuncNetTopologySuite
                 Dim localClassTopology As FuncNetTopologySuite = New FuncNetTopologySuite()
                 Dim classDrawObject As CreateDWGObject = New CreateDWGObject(db)
@@ -106,7 +86,8 @@ Public Class CreateCadastralObject
                                 tr.Abort()
                                 Exit Sub
                             End If
-                            If boolCreateMleader = True Then
+                            Dim IDPSTable As ObjectId = ManualTableId(PS, fileTemlateXML1)
+                            If boolCreateMleader Then
                                 'назначаем стиль выноске
                                 styleLeaderObject.TemplateXML = fileTemlateXML1
                                 styleLeaderObject.TemplateDWG = fileTemplateDWG
@@ -114,37 +95,47 @@ Public Class CreateCadastralObject
                                 styleLeaderObject.Label = formCreateParcels.labelMLeader
                                 Dim nameStyleLeader As String = formCreateParcels.nameStyleLeader
                                 'PS
-                                Dim arrayPropertiesLabelPS As String(,) = {}
-                                Dim boolFindLabelPS As Boolean = CadastralTools.TemplateXML.FuncReadTablePSToXML(fileTemlateXML1, "PROJECT_LABEL", arrayPropertiesLabelPS)
-
-                                If arrayPropertiesLabelPS.Length > 0 Then
-                                    IDLabelPSTable = FuncPropertySet.FuncCreatedSetProperties("PROJECT_LABEL", arrayPropertiesLabelPS)
-                                End If
+                                IDLabelPSTable = ManualTableId("PROJECT_LABEL", fileTemlateXML1)
                                 '=======================================================================================================================
-                                Dim boolCopyStyle As String = CadastralLeaderStyle.copyStyleMLeaderDestDraw(fileTemplateDWG, nameStyleLeader)
+                                'создаем стиль текста выноски
+                                Dim IdTextStyle As ObjectId = CadastralLeaderStyle.getIDTextStyleByName(db, "CADASTRAL_OBJECT")
+                                If IdTextStyle.IsNull Then
+                                    Dim arrayParameterTextStyle As String(,) = {}
+                                    If CadastralTools.TemplateXML.FuncReadTextStylePropertiesInfoToXML(fileTemlateXML1, "CADASTRAL_OBJECT", arrayParameterTextStyle) AndAlso arrayParameterTextStyle.Length > 0 Then
+                                        IdTextStyle = CadastralLeaderStyle.createTextStyleByArrayProperties(db, arrayParameterTextStyle)
+                                    End If
+                                End If
+                                styleLeaderObject.TextStyleLeader = If(IdTextStyle.IsNull, db.Textstyle, IdTextStyle)
+                                '=======================================================================================================================
+                                'создаем стиль выноски
+                                Dim idLeaderStyle As ObjectId = CadastralLeaderStyle.getStyleId(db, nameStyleLeader)
+                                If idLeaderStyle.IsNull Then
+                                    CadastralLeaderStyle.copyStyleMLeaderDestDraw(fileTemplateDWG, nameStyleLeader)
+                                    idLeaderStyle = CadastralLeaderStyle.getStyleId(db, nameStyleLeader)
+                                End If
+                                styleLeaderObject.IDLeaderStyle = If(idLeaderStyle.IsNull, db.MLeaderstyle, idLeaderStyle)
+                                '=======================================================================================================================
+                                'создаем слой для текста выноски
+                                Dim leaderLayer As String = styleObject.NameLayer & "_текст"
                                 Dim idLayer As ObjectId = styleObject.createLayer(leaderLayer)
-                                If IsNothing(idLayer) = True Then
-                                    leaderLayer = "0"
-                                End If
-                                If idLayer.IsNull = True Then
-                                    leaderLayer = "0"
-                                End If
+                                If idLayer.IsNull Then leaderLayer = "0"
+                                styleLeaderObject.NameLayer = leaderLayer
                             End If
                             'список участков для сортировки
                             Dim listSelectParcels As New List(Of Geometry)
                             'перебираем выбранные элементы
                             For Each acSSObj As ObjectId In acSSet1.GetObjectIds()
                                 If Not IsDBNull(acSSObj) Then
-                                    Dim selectEntity As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(acSSObj, OpenMode.ForWrite)
+                                    Dim selectEntity As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(acSSObj, OpenMode.ForRead)
                                     If Not IsDBNull(selectEntity) Then
                                         If TypeOf selectEntity Is Polyline Then
                                             Dim plineParcels As Polyline = selectEntity
                                             Dim dataStructureSelectCounter As StructureElement = Nothing
                                             Dim boolReadData As Boolean = FuncXRecords.getXRecords(plineParcels, dataStructureSelectCounter)
-                                            If IsNothing(dataStructureSelectCounter) = True Then
-                                                dataStructureSelectCounter = New StructureElement()
-                                                dataStructureSelectCounter.IdObject = plineParcels.Handle.ToString
+                                            If Not boolReadData OrElse dataStructureSelectCounter Is Nothing Then
+                                                dataStructureSelectCounter = New StructureElement With {.IdElement = String.Empty}
                                             End If
+                                            dataStructureSelectCounter.IdObject = plineParcels.Handle.ToString()
                                             'обрабатываем полигон
                                             If typeGeometryObject = StructureElement.typeGeometryObject.polygon Then
                                                 If plineParcels.Area > 0 Then
@@ -184,9 +175,20 @@ Public Class CreateCadastralObject
                             '=======================================================================================================================
                             'делаем оформление
                             If listSelectParcels.Count > 0 Then
+                                Dim processedIds As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+                                Dim leadersByParent As New Dictionary(Of String, StructureElement)(StringComparer.OrdinalIgnoreCase)
+                                If boolCreateMleader Then
+                                    For Each leader In SelectCadastralObject.GetMLeaderDwg(db).Values
+                                        If String.IsNullOrWhiteSpace(leader.IdStructure) OrElse leadersByParent.ContainsKey(leader.IdStructure) Then Continue For
+                                        If String.Equals(leader.TableObject, nameTableObject, StringComparison.OrdinalIgnoreCase) Then
+                                            leadersByParent.Add(leader.IdStructure, leader)
+                                        End If
+                                    Next
+                                End If
                                 For Each cadastralPoly As Geometry In listSelectParcels
                                     'тескт выноски
                                     Dim maskLeader As String = globalMaskLeader
+                                    Dim dictionaryPropertiesObject As New Dictionary(Of String, String)(formValues, StringComparer.OrdinalIgnoreCase)
                                     'расширенные данные
                                     Dim userDataStructure As StructureElement = cadastralPoly.UserData
                                     'точка вставки мультивыноски
@@ -228,6 +230,7 @@ Public Class CreateCadastralObject
                                                             If IsNothing(plineRing) Then Continue For
                                                             styleObject.setStyle(plineRing)
                                                             Dim polyRing As NetTopologySuite.Geometries.Polygon = localClassTopology.CreatePolygon(plineRing)
+                                                            If polyRing Is Nothing Then Continue For
                                                             polyRing.UserData = tempDataOstrov
                                                             outPolygon = cadastralNetSuit.AddPolygonAsHole(outPolygon, polyRing)
                                                         Next
@@ -246,6 +249,7 @@ Public Class CreateCadastralObject
                                                             Dim plineRing As Polyline = TryCast(tr.GetObject(idPolyLineRing, OpenMode.ForWrite), Polyline)
                                                             If IsNothing(plineRing) Then Continue For
                                                             Dim polyRing As NetTopologySuite.Geometries.Polygon = localClassTopology.CreatePolygon(plineRing)
+                                                            If polyRing Is Nothing Then Continue For
                                                             polyRing.UserData = tempDataCounter
                                                             outPolygon = cadastralNetSuit.AddPolygonAsHole(outPolygon, polyRing)
                                                         Next
@@ -253,10 +257,10 @@ Public Class CreateCadastralObject
                                                 End If
                                                 'ищем внутреннюю точку
                                                 If boolCreateMleader = True Then
-                                                    innerPoint = cadastralNetSuit.GetInteriorPoint(cadastralPoly)
+                                                    innerPoint = cadastralNetSuit.GetInteriorPoint(outPolygon)
                                                 End If
-                                                If dictionaryPropertiesObject.ContainsKey("Area") = True Then
-                                                    areaCounter = CadastralTools.MathFunction.getAreaPolygon(outPolygon)
+                                                areaCounter = CadastralTools.MathFunction.getAreaPolygon(outPolygon)
+                                                If dictionaryPropertiesObject.ContainsKey("Area") Then
                                                     dictionaryPropertiesObject.Item("Area") = areaCounter
                                                 End If
                                             ElseIf TypeOf cadastralPoly Is LineString Then
@@ -273,8 +277,9 @@ Public Class CreateCadastralObject
                                                     Dim midCoordinate As Coordinate = locationIndexedLine.ExtractPoint(targetLocation)
                                                     innerPoint = New NetTopologySuite.Geometries.Point(midCoordinate)
                                                 End If
+                                                lenghtCounter = Math.Round(cadastralPoly.Length, 2)
                                                 If dictionaryPropertiesObject.ContainsKey("Lenght") = True Then
-                                                    dictionaryPropertiesObject.Item("Lenght") = Math.Round(cadastralPoly.Length, 2)
+                                                    dictionaryPropertiesObject.Item("Lenght") = lenghtCounter
                                                 End If
                                             End If
                                             '========================================================================================================
@@ -294,8 +299,17 @@ Public Class CreateCadastralObject
                                                 dictionaryPropertiesObject.Item("GLOBALID") = globalID
                                             End If
                                             'формируем свойства объекта
+                                            Dim localId As String = userDataStructure.IdElement
+                                            If String.IsNullOrWhiteSpace(localId) OrElse localId = "-" Then localId = ReadContourId(tr, polyline, PS)
+                                            If Not processedIds.Add(localId) Then
+                                                Throw New InvalidOperationException("У нескольких выбранных контуров одинаковый LOCALID " & localId)
+                                            End If
+                                            If dictionaryPropertiesObject.ContainsKey("LOCALID") Then dictionaryPropertiesObject("LOCALID") = localId
+                                            If PS = "PROJECT_ZONA" AndAlso dictionaryPropertiesObject.ContainsKey("IDRNG") Then
+                                                dictionaryPropertiesObject("IDRNG") = globalID
+                                            End If
                                             Dim keyParamObject As String = CadastralTools.JsonValidator.convertDictionaryToJson(dictionaryPropertiesObject)
-                                            Dim dataCadastralObject As CadastralTools.StructureElement = New CadastralTools.StructureElement
+                                            Dim dataCadastralObject As CadastralTools.StructureElement = New CadastralTools.StructureElement()
                                             dataCadastralObject.Label = formCreateParcels.nameCategory
                                             dataCadastralObject.NameClassObject = CadastralTools.StructureElement.classObject.TERRITORIAL_PLANNING
                                             dataCadastralObject.TypeGeometry = formCreateParcels.typeGeometry
@@ -305,40 +319,24 @@ Public Class CreateCadastralObject
                                             dataCadastralObject.KeyParameter = keyParamObject
                                             dataCadastralObject.TablePS = formCreateParcels.PS
                                             dataCadastralObject.IdStructure = globalID
-                                            If dictionaryPropertiesObject.ContainsKey("LOCALID") Then
-                                                dataCadastralObject.IdElement = dictionaryPropertiesObject.Item("LOCALID")
-                                            Else
-                                                dataCadastralObject.IdElement = Guid.NewGuid.ToString
+                                            dataCadastralObject.IdElement = localId
+                                            Dim properties As New Dictionary(Of String, String)(dictionaryPropertiesObject, StringComparer.OrdinalIgnoreCase)
+                                            properties("LABEL") = dataCadastralObject.Description
+                                            properties("GLOBALID") = globalID
+                                            properties("LOCALID") = localId
+                                            WriteManualProperties(tr, polyline, PS, IDPSTable, properties)
+                                            If Not FuncPropertySet.FuncDeleteAllPSTables(polyline, {PS}) Then
+                                                Throw New InvalidOperationException("Не удалось удалить лишние наборы свойств контура " & polyline.Handle.ToString())
                                             End If
-                                            'записываем кадастровые данные
-                                            Dim boolWriteDataOstriv As Boolean = FuncXRecords.setXRecords(polyline, dataCadastralObject)
-                                            'записываем PS
-                                            Dim boolRemoveTables As Boolean = FuncPropertySet.FuncDeleteAllPSTables(polyline, {formCreateParcels.PS})
-                                            If IsNothing(IDPSTable) = False Then
-                                                If IDPSTable.IsNull = False Then
-                                                    Dim boolPSObject As Boolean = FuncPropertySet.FuncAddDataSetProperties(polyline, IDPSTable)
-                                                    If boolPSObject = True Then
-                                                        Dim boolRec As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(polyline, dataCadastralObject)
-                                                    End If
-                                                End If
+                                            If Not FuncXRecords.setXRecords(polyline, dataCadastralObject, tr) Then
+                                                Throw New InvalidOperationException("Не удалось записать Xrecord контура " & polyline.Handle.ToString())
                                             End If
                                             styleObject.setStyle(polyline)
                                             '========================================================================================================
                                             'находим мультивыноску
-                                            If formCreateParcels.boolCreateMleader = True Then
-                                                Dim parentLeader As StructureElement = SelectCadastralObject.getCadastralLeaderByOutCounter(polyline)
-                                                Dim acMleader As MLeader = Nothing
-                                                Dim createMLeader As Boolean = False
-                                                If IsNothing(parentLeader) = False Then
-                                                    Dim hgMLeader As String = parentLeader.IdObject
-                                                    Dim idMLeader As ObjectId = AcadDataBase.getObjectIDByHandle(hgMLeader)
-                                                    If idMLeader.IsNull = False Then
-                                                        acMleader = TryCast(tr.GetObject(idMLeader, OpenMode.ForWrite), MLeader)                                                        '
-                                                    End If
-                                                Else
-                                                    createMLeader = True
-                                                End If
-
+                                            If boolCreateMleader Then
+                                                Dim parentLeader As StructureElement = Nothing
+                                                leadersByParent.TryGetValue(dataCadastralObject.IdElement, parentLeader)
                                                 Dim listParemetersMask As List(Of String) = CadastralTools.DataFormatting.ExtractNamesInAngleBrackets(maskLeader)
                                                 If listParemetersMask.Count > 0 Then
                                                     For i As Integer = 0 To listParemetersMask.Count - 1
@@ -356,52 +354,31 @@ Public Class CreateCadastralObject
                                                         End If
                                                     Next
                                                 End If
-                                                '===============================================================
-                                                'вторая точка
-                                                If createMLeader = True Then
-                                                    Dim pointBound As Extents3d = polyline.Bounds
-                                                    acMleader = classDrawObject.createLeader(New Point3d(innerPoint.X, innerPoint.Y, 0), conditionalParcel, pointBound.MaxPoint)
+                                                Dim parts = CadastralTools.CadastralLeader.ParseNumeratorDenominator(maskLeader)
+                                                If parts IsNot Nothing Then
+                                                    maskLeader = parts(0)
+                                                    If parts.Length > 1 AndAlso Not String.IsNullOrWhiteSpace(parts(1)) Then maskLeader &= "\P" & parts(1)
                                                 End If
-                                                styleLeaderObject.setLeaderStyle(acMleader)
-                                                Dim createXdata As StructureElement = CadastralTools.CadastralLeader.getLeaderXData(dataCadastralObject, deskLeader, globalMaskLeader, fileTemlateXML1)
-                                                Dim boolWriteDataLeader As Boolean = FuncXRecords.setXRecords(acMleader, createXdata)
-                                                If IsNothing(IDLabelPSTable) = False Then
-                                                    'формируем новый массив для Xrecords
-                                                    Dim ArrayDataObj As String(,) = Nothing
-                                                    ReDim ArrayDataObj(2, 5)
-                                                    'условный номер
-                                                    ArrayDataObj(0, 0) = "PROJECT_LABEL"
-                                                    ArrayDataObj(1, 0) = "LABEL"
-                                                    ArrayDataObj(2, 0) = deskLeader
-                                                    'условный номер
-                                                    ArrayDataObj(0, 1) = "PROJECT_LABEL"
-                                                    ArrayDataObj(1, 1) = "ParentName"
-                                                    ArrayDataObj(2, 1) = dataCadastralObject.Description
-                                                    'id контура
-                                                    ArrayDataObj(0, 2) = "PROJECT_LABEL"
-                                                    ArrayDataObj(1, 2) = "MASK"
-                                                    ArrayDataObj(2, 2) = globalMaskLeader
-                                                    'id контура
-                                                    ArrayDataObj(0, 3) = "PROJECT_LABEL"
-                                                    ArrayDataObj(1, 3) = "IDRNG"
-                                                    ArrayDataObj(2, 3) = dataCadastralObject.IdElement
-                                                    'локальный id
-                                                    ArrayDataObj(0, 4) = "PROJECT_LABEL"
-                                                    ArrayDataObj(1, 4) = "LOCALID"
-                                                    ArrayDataObj(2, 4) = Guid.NewGuid.ToString
-                                                    'примечание
-                                                    ArrayDataObj(0, 5) = "PROJECT_LABEL"
-                                                    ArrayDataObj(1, 5) = "NOTE"
-                                                    ArrayDataObj(2, 5) = ""
-                                                    If IsNothing(IDLabelPSTable) = False Then
-                                                        If IDLabelPSTable.IsNull = False Then
-                                                            Dim boolADDPSTBL As Boolean = FuncPropertySet.FuncAddDataSetProperties(acMleader, IDLabelPSTable)
-                                                            If boolADDPSTBL = True Then
-                                                                Dim boolADDPSData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(acMleader, ArrayDataObj)
-                                                            End If
-                                                        End If
+
+                                                Dim acMleader As MLeader = Nothing
+                                                If parentLeader Is Nothing Then
+                                                    Dim pointBound As Extents3d = polyline.GeometricExtents
+                                                    acMleader = classDrawObject.createLeader(New Point3d(innerPoint.X, innerPoint.Y, 0), maskLeader, pointBound.MaxPoint)
+                                                    If acMleader Is Nothing OrElse acMleader.ObjectId.IsNull Then
+                                                        Throw New InvalidOperationException("Не удалось создать выноску контура " & polyline.Handle.ToString())
+                                                    End If
+                                                    acMleader = DirectCast(tr.GetObject(acMleader.ObjectId, OpenMode.ForWrite), MLeader)
+                                                Else
+                                                    Dim idMLeader As ObjectId = AcadDataBase.getObjectIDByHandle(parentLeader.IdObject)
+                                                    If Not idMLeader.IsNull AndAlso Not idMLeader.IsErased Then
+                                                        acMleader = TryCast(tr.GetObject(idMLeader, OpenMode.ForWrite), MLeader)
+                                                    End If
+                                                    If Not CadastralLeader.updateTextLeader(acMleader, maskLeader) Then
+                                                        Throw New InvalidOperationException("Не удалось обновить текст выноски " & parentLeader.IdObject)
                                                     End If
                                                 End If
+                                                styleLeaderObject.setLeaderStyle(acMleader)
+                                                WriteManualLeader(tr, acMleader, dataCadastralObject, parentLeader, deskLeader, globalMaskLeader, fileTemlateXML1, IDLabelPSTable)
 
                                             End If
                                         End If
@@ -412,10 +389,85 @@ Public Class CreateCadastralObject
                     Catch ex As System.Exception
                         MsgBox(ex.Message.ToString)
                         tr.Abort()
+                        Return
                     End Try
                     tr.Commit()
                 End Using
             End If
+        End If
+    End Sub
+
+    ' Если на старом контуре остался только PropertySet, сохраняем его локальный идентификатор.
+    Private Shared Function ReadContourId(tr As Transaction, polyline As Polyline, table As String) As String
+        Dim ps = FuncPropertySet.FindObjectPropertySet(tr, polyline, table)
+        If ps IsNot Nothing Then
+            For Each field As AecPS.PropertySetData In ps.PropertySetData
+                If String.Equals(ps.PropertyIdToName(field.Id), "LOCALID", StringComparison.OrdinalIgnoreCase) Then
+                    Dim value = Convert.ToString(field.GetData()).Trim()
+                    If value.Length > 0 AndAlso value <> "-" Then Return value
+                End If
+            Next
+        End If
+        Return Guid.NewGuid().ToString()
+    End Function
+
+    ' Используем определение текущего DWG. XML нужен только при первом создании таблицы.
+    Private Shared Function ManualTableId(table As String, template As String) As ObjectId
+        Dim id = FuncPropertySet.FuncReturnIDDictSetProperties(table)
+        If Not id.IsNull Then Return id
+        Dim fields As String(,) = {}
+        If TemplateXML.FuncReadTablePSToXML(template, table, fields) AndAlso fields.Length > 0 Then
+            id = FuncPropertySet.FuncCreatedSetProperties(table, fields)
+        End If
+        If id.IsNull Then Throw New InvalidOperationException("Не удалось получить таблицу " & table)
+        Return id
+    End Function
+
+    ' Обновляем только поля, имеющиеся в прикреплённой версии таблицы.
+    ' Ошибка записи прерывает общую транзакцию контура и выноски.
+    Private Shared Sub WriteManualProperties(tr As Transaction, entity As Entity, table As String,
+                                             definitionId As ObjectId, values As Dictionary(Of String, String))
+        Dim ps = FuncPropertySet.FindObjectPropertySet(tr, entity, table)
+        If ps Is Nothing Then
+            AecPS.PropertyDataServices.AddPropertySet(entity, definitionId)
+            ps = FuncPropertySet.FindObjectPropertySet(tr, entity, table)
+        End If
+        If ps Is Nothing Then Throw New InvalidOperationException("Не удалось добавить " & table & " к объекту " & entity.Handle.ToString())
+        Dim edits As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+        For Each field As AecPS.PropertySetData In ps.PropertySetData
+            Dim name = ps.PropertyIdToName(field.Id)
+            Dim value As String = Nothing
+            If Not values.TryGetValue(name, value) Then Continue For
+            If String.IsNullOrWhiteSpace(value) Then
+                Select Case field.DataType
+                    Case Autodesk.Aec.PropertyData.DataType.Real, Autodesk.Aec.PropertyData.DataType.Integer
+                        value = "0"
+                    Case Autodesk.Aec.PropertyData.DataType.TrueFalse
+                        value = "False"
+                End Select
+            End If
+            edits(name) = If(value, String.Empty)
+        Next
+        If edits.Count = 0 Then Throw New InvalidOperationException("Не найдены поля для записи в " & table)
+        FuncPropertySet.UpdatePropertyValues(tr, entity, table, edits)
+    End Sub
+
+    ' В старых чертежах связь хранилась в IDRNG. В новых для неё предусмотрено поле PARENTID.
+    Private Shared Sub WriteManualLeader(tr As Transaction, leader As MLeader, parent As StructureElement,
+                                         previous As StructureElement, label As String, mask As String,
+                                         template As String, definitionId As ObjectId)
+        Dim data = CadastralTools.CadastralLeader.createLeaderXData(parent, label, mask, template)
+        If previous IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(previous.IdElement) Then
+            data.IdElement = previous.IdElement
+            data.Note = previous.Note
+        End If
+        Dim values As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase) From {
+            {"LABEL", label}, {"MASK", mask}, {"LOCALID", data.IdElement},
+            {"ParentName", parent.Description}, {"IDRNG", parent.IdElement}, {"PARENTID", parent.IdElement}}
+        If previous Is Nothing Then values("NOTE") = String.Empty
+        WriteManualProperties(tr, leader, "PROJECT_LABEL", definitionId, values)
+        If Not FuncXRecords.setXRecords(leader, data, tr) Then
+            Throw New InvalidOperationException("Не удалось записать Xrecord выноски " & leader.Handle.ToString())
         End If
     End Sub
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
@@ -1353,7 +1405,7 @@ Public Class CreateCadastralObject
                                                                 Dim leaderObject As MLeader = classDrawObject.createLeader(New Point3d(innerPoint.X, innerPoint.Y, 0), conditionalParcel, pointBound.MaxPoint)
                                                                 If IsNothing(leaderObject) = False Then
                                                                     styleLeaderObject.setLeaderStyle(leaderObject)
-                                                                    Dim createXdata As StructureElement = CadastralTools.CadastralLeader.getLeaderXData(dataCadastralObject, deskLeader, maskLabel, fileTemlateXML1)
+                                                                    Dim createXdata As StructureElement = CadastralTools.CadastralLeader.createLeaderXData(dataCadastralObject, deskLeader, maskLabel, fileTemlateXML1)
                                                                     If IsNothing(createXdata) = False Then
                                                                         Dim boolWriteDataLeader As Boolean = FuncXRecords.setXRecords(leaderObject, createXdata)
                                                                         If IsNothing(IDLabelPSTable) = False Then
@@ -1686,7 +1738,7 @@ Public Class CreateCadastralObject
                                                                 Dim leaderObject As MLeader = classDrawObject.createLeader(New Point3d(innerPoint.X, innerPoint.Y, 0), conditionalParcel, pointBound.MaxPoint)
                                                                 If IsNothing(leaderObject) = False Then
                                                                     styleLeaderObject.setLeaderStyle(leaderObject)
-                                                                    Dim createXdata As StructureElement = CadastralTools.CadastralLeader.getLeaderXData(dataCadastralObject, deskLeader, maskLabel, fileTemlateXML1)
+                                                                    Dim createXdata As StructureElement = CadastralTools.CadastralLeader.createLeaderXData(dataCadastralObject, deskLeader, maskLabel, fileTemlateXML1)
                                                                     If IsNothing(createXdata) = False Then
                                                                         Dim boolWriteDataLeader As Boolean = FuncXRecords.setXRecords(leaderObject, createXdata)
                                                                         If IsNothing(IDLabelPSTable) = False Then

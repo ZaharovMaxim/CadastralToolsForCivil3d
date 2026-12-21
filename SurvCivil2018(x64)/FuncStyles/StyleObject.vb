@@ -577,7 +577,7 @@ Public Class StyleCadastralObject
         End If
         Return result
     End Function
-    Public Function createTextStyleByArrayProperties(ByRef arrayProperties As String(,)) As ObjectId
+    Public Shared Function createTextStyleByArrayProperties(ByRef DBDrawing As Database, ByRef arrayProperties As String(,)) As ObjectId
         Dim result As ObjectId = Nothing
         If IsNothing(DBDrawing) = False Then
             If IsArray(arrayProperties) = True Then
@@ -644,7 +644,7 @@ Public Class StyleCadastralObject
                                 result = idTextStyle
                             Else
                                 Dim idTextStyle As ObjectId = StText.Item(nameTextStyle)
-                                If IsNothing(idTextStyle) = True Then
+                                If IsNothing(idTextStyle) = False Then
                                     If idTextStyle.IsNull = False Then
                                         result = idTextStyle
                                     End If
@@ -688,7 +688,7 @@ Public Class StyleCadastralObject
                     Dim NameStyle As String = acTextStyleRec.Name.Trim
                     If NameTextStyle Like NameStyle Then
                         result = acTextStyleRec.Id
-                        Exit Function
+                        Return result
                     End If
                 Next
             End Using
@@ -797,8 +797,6 @@ Public Class CadastralLeaderStyle
             _sizeArraow = value
         End Set
     End Property
-
-
 
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'функция возвращает возвращает id стиля мультивыноски по его имени
@@ -998,7 +996,7 @@ Public Class CadastralLeaderStyle
                             Dim boolFindTextStyle As Boolean = CadastralTools.TemplateXML.FuncReadTextStylePropertiesInfoToXML(TemplateXML, value, arrayPropertiesTextStyle)
                             Dim idTextStyle As ObjectId = Nothing
                             If arrayPropertiesTextStyle.Length > 0 Then
-                                idTextStyle = createTextStyleByArrayProperties(arrayPropertiesTextStyle)
+                                idTextStyle = createTextStyleByArrayProperties(DBDrawing, arrayPropertiesTextStyle)
                             End If
                             If IsNothing(idTextStyle) = True Then
                                 idTextStyle = DBDrawing.Textstyle
@@ -1105,6 +1103,12 @@ Public Class CadastralLeaderStyle
                     If SizeArrow > 0 Then
                         mleader.ArrowSize = SizeArrow
                     End If
+                    'стиль мультивыноски
+                    If IsNothing(IDLeaderStyle) = False Then
+                        If IDLeaderStyle.IsNull = False Then
+                            mleader.MLeaderStyle = IDLeaderStyle
+                        End If
+                    End If
                     ' Возвращаем объект через ByRef (если он был переоткрыт)
                     entityLeader = mleader
                     setLeaderStyle = True
@@ -1199,6 +1203,7 @@ Public Class CadastralLeaderStyle
             sourceDb.Dispose()
         End Try
     End Function
+
 End Class
 '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
 'класс полилиний

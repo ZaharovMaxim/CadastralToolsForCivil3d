@@ -14,6 +14,37 @@ Imports Editor = Autodesk.AutoCAD.EditorInput.Editor
 Imports Application = Autodesk.AutoCAD.ApplicationServices.Application
 
 Public Class CadastralLeader
+    ''' <summary>
+    ''' Обновляет текст мультивыноски, открытой на запись в транзакции вызывающего кода.
+    ''' Принимает готовый текст или маску numerator=...; denominator=... с подставленными значениями.
+    ''' Возвращает False, если текст не задан или изменить выноску нельзя.
+    ''' </summary>
+    Public Shared Function updateTextLeader(ByVal acMleader As MLeader, ByVal maskLeader As String) As Boolean
+        If acMleader Is Nothing OrElse acMleader.IsDisposed OrElse maskLeader Is Nothing Then Return False
+
+        Try
+            If Not acMleader.IsWriteEnabled OrElse acMleader.IsErased OrElse
+                acMleader.ContentType <> ContentType.MTextContent Then Return False
+
+            Dim textLeader As String = maskLeader
+            If maskLeader.TrimStart().StartsWith("numerator=", StringComparison.Ordinal) Then
+                Dim parts As String() = CadastralTools.CadastralLeader.ParseNumeratorDenominator(maskLeader)
+                textLeader = parts(0)
+                If parts(1).Length > 0 Then textLeader &= vbLf & parts(1)
+            End If
+
+            ' MLeader.MText возвращает копию. После изменения её нужно присвоить выноске обратно.
+            Using leaderText As MText = acMleader.MText
+                If leaderText Is Nothing Then Return False
+                leaderText.Contents = textLeader.Replace(vbCrLf, vbLf).Replace(vbCr, vbLf).Replace(vbLf, "\P")
+                acMleader.MText = leaderText
+            End Using
+            Return True
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+            Return False
+        End Try
+    End Function
+
     '=============================================================================================
     'восстановить метки для участков
     <CommandMethod("RestoreLabelCadastralObject")>
@@ -227,7 +258,7 @@ Public Class CadastralLeader
                                                                 End If
                                                                 leaderCadastralStyle.setLeaderStyle(MLeader1)
                                                                 'пишем служебную информацию
-                                                                Dim dataNewMLeader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.getLeaderXData(cadastralData, leaderCadastralStyle.Label, mask, leaderCadastralStyle.TemplateXML)
+                                                                Dim dataNewMLeader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.createLeaderXData(cadastralData, leaderCadastralStyle.Label, mask, leaderCadastralStyle.TemplateXML)
                                                                 Dim boolWriteData As Boolean = FuncXRecords.setXRecords(MLeader1, dataNewMLeader)
                                                                 If IsNothing(idPSTable) = False Then
                                                                     If idPSTable.IsNull = False Then
@@ -267,7 +298,7 @@ Public Class CadastralLeader
                                             leaderCadastralStyle.setLeaderStyle(MLeader1)
                                             acBlkTblRec.AppendEntity(MLeader1)
                                             tr.AddNewlyCreatedDBObject(MLeader1, True)
-                                            Dim dataNewMLeader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.getLeaderXData(cadastralData, leaderCadastralStyle.Label, mask, leaderCadastralStyle.TemplateXML)
+                                            Dim dataNewMLeader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.createLeaderXData(cadastralData, leaderCadastralStyle.Label, mask, leaderCadastralStyle.TemplateXML)
                                             Dim boolWriteData As Boolean = FuncXRecords.setXRecords(MLeader1, dataNewMLeader)
                                             If IsNothing(idPSTable) = False Then
                                                 If idPSTable.IsNull = False Then
@@ -383,7 +414,7 @@ Public Class CadastralLeader
                                                     End If
                                                     leaderCadastralStyle.setLeaderStyle(MLeader1)
                                                     'пишем служебную информацию
-                                                    Dim dataNewMLeader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.getLeaderXData(cadastralData, leaderCadastralStyle.Label, mask, leaderCadastralStyle.TemplateXML)
+                                                    Dim dataNewMLeader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.createLeaderXData(cadastralData, leaderCadastralStyle.Label, mask, leaderCadastralStyle.TemplateXML)
                                                     Dim boolWriteData As Boolean = FuncXRecords.setXRecords(MLeader1, dataNewMLeader)
                                                     'If IsNothing(idPSTable) = False Then
                                                     '    If idPSTable.IsNull = False Then
@@ -423,7 +454,7 @@ Public Class CadastralLeader
                                 leaderCadastralStyle.setLeaderStyle(MLeader1)
                                 acBlkTblRec.AppendEntity(MLeader1)
                                 tr.AddNewlyCreatedDBObject(MLeader1, True)
-                                Dim dataNewMLeader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.getLeaderXData(cadastralData, leaderCadastralStyle.Label, mask, leaderCadastralStyle.TemplateXML)
+                                Dim dataNewMLeader As CadastralTools.StructureElement = CadastralTools.CadastralLeader.createLeaderXData(cadastralData, leaderCadastralStyle.Label, mask, leaderCadastralStyle.TemplateXML)
                                 Dim boolWriteData As Boolean = FuncXRecords.setXRecords(MLeader1, dataNewMLeader)
                                 'If IsNothing(idPSTable) = False Then
                                 '    If idPSTable.IsNull = False Then

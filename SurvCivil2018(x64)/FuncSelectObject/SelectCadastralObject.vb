@@ -320,60 +320,18 @@ Public Class SelectCadastralObject
 
         Return polygon
     End Function
-    'возвращает мультивыноску
-    Public Shared Function getCadastralLeaderByOutCounter(ByVal polyline As Autodesk.AutoCAD.DatabaseServices.Polyline) As StructureElement
-
+    ' Связь задаёт идентификатор родителя. Ось может быть разомкнутой, а выноска — вне экрана.
+    Public Shared Function getCadastralLeaderByOutCounter(ByVal polyline As Polyline) As StructureElement
         If polyline Is Nothing Then Return Nothing
-        Dim classTopology As New FuncNetTopologySuite()
-        Dim classNetTopology As New FuncNetTopologySuite()   ' оставлен, если методы разные;
-        ' --- Расширенные данные родительского контура ---
-        Dim parentCadastralData As StructureElement = Nothing
-        If Not FuncXRecords.getXRecords(polyline, parentCadastralData) Then Return Nothing
-        If parentCadastralData Is Nothing Then Return Nothing
-        Dim tableParentObject As String = parentCadastralData.TableObject
-        ' --- Выбор объектов в габаритах контура ---
-        Dim minPt As Point3d = polyline.GeometricExtents.MinPoint
-        Dim maxPt As Point3d = polyline.GeometricExtents.MaxPoint
+        Dim parent As StructureElement = Nothing
+        If Not FuncXRecords.getXRecords(polyline, parent) OrElse parent Is Nothing OrElse
+            String.IsNullOrWhiteSpace(parent.IdElement) Then Return Nothing
+
         Dim db As Database = polyline.Database
-        Dim acDocEd As Editor = Application.DocumentManager.GetDocument(db).Editor
-        Dim acSSPrompt As PromptSelectionResult = acDocEd.SelectCrossingWindow(minPt, maxPt)
-
-        If acSSPrompt.Status <> PromptStatus.OK Then
-            Return Nothing
-        End If
-
-        Dim acSSet As SelectionSet = acSSPrompt.Value
-        If acSSet Is Nothing OrElse acSSet.Count = 0 Then
-            Return Nothing
-        End If
-
-        Dim polygon As NetTopologySuite.Geometries.Polygon = classTopology.CreatePolygon(polyline)
-        If polygon Is Nothing Then
-            Return Nothing
-        End If
-
-        Using acTrans As Transaction = db.TransactionManager.StartTransaction()
-            For Each acSSObj As SelectedObject In acSSet
-                If acSSObj Is Nothing Then Continue For
-                Dim acEnt As Entity = TryCast(acTrans.GetObject(acSSObj.ObjectId, OpenMode.ForRead), Entity)
-                If acEnt Is Nothing Then Continue For
-
-                Dim userMleader As MLeader = TryCast(acEnt, MLeader)
-                If userMleader Is Nothing Then Continue For
-
-                ' --- XData мультивыноски ---
-                Dim userCadastralData As StructureElement = Nothing
-                If Not FuncXRecords.getXRecords(userMleader, userCadastralData) Then Continue For
-                If userCadastralData Is Nothing Then Continue For
-                If Not userCadastralData.TableObject Like parentCadastralData.TableObject Then
-                    userCadastralData = Nothing
-                    Continue For
-                End If
-                If userCadastralData.IdStructure Like parentCadastralData.IdElement Then
-                    Return userCadastralData
-                End If
-            Next
-        End Using
+        For Each leader In GetMLeaderDwg(db).Values
+            If String.Equals(leader.IdStructure, parent.IdElement, StringComparison.OrdinalIgnoreCase) AndAlso
+                String.Equals(leader.TableObject, parent.TableObject, StringComparison.OrdinalIgnoreCase) Then Return leader
+        Next
         Return Nothing
     End Function
 
@@ -1356,23 +1314,19 @@ Public Class SelectCadastralObject
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'функция возвращает блоки из чертежа по имени и видимости слоя
     Public Shared Function GetMLeaderDwg(ByRef db As Database) As Dictionary(Of String, StructureElement)
-        Dim result As Dictionary(Of String, StructureElement)
+        Dim result As New Dictionary(Of String, StructureElement)()
+        Dim leaderClass = RXObject.GetClass(GetType(MLeader))
         ' Фильтр по типу объекта и имени блока (имя слоя в фильтр не заложить — проверяем вручную)
         Using acTrans As Transaction = db.TransactionManager.StartTransaction()
             Dim acBlkTbl As BlockTable = acTrans.GetObject(db.BlockTableId, OpenMode.ForRead)
             Dim btr As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForRead)
             For Each id As ObjectId In btr
-                Try
-                    Dim ent As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(id, OpenMode.ForRead, False) 'открываем объект на чтение
-                    If TypeOf ent Is MLeader Then 'если объект имеет тип атрибут
-                        Dim dataStructures As StructureElement = Nothing
-                        Dim boolReadData As Boolean = FuncXRecords.getXRecords(ent, dataStructures)
-                        If IsNothing(dataStructures) = False Then
-                            result.Add(ent.Handle.ToString, dataStructures)
-                        End If
-                    End If
-                Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                End Try
+                If Not id.ObjectClass.IsDerivedFrom(leaderClass) Then Continue For
+                Dim ent = DirectCast(acTrans.GetObject(id, OpenMode.ForRead), MLeader)
+                Dim dataStructures As StructureElement = Nothing
+                If FuncXRecords.getXRecords(ent, dataStructures) AndAlso dataStructures IsNot Nothing Then
+                    result(ent.Handle.ToString()) = dataStructures
+                End If
             Next
         End Using
         Return result

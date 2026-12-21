@@ -1166,43 +1166,58 @@ Public Class FuncPropertySet
         End Using
         FuncDeleteDataSetTables1 = True
     End Function
-    'функция удаляет словарь из объекта
+    ''' <summary>
+    ''' Снимает с объекта все наборы свойств, кроме перечисленных по имени.
+    ''' Nothing или пустой массив означает удаление всех наборов. Определения таблиц остаются в чертеже.
+    ''' При ошибке отменяет изменения этой функции и возвращает False.
+    ''' </summary>
     Public Shared Function FuncDeleteAllPSTables(ByVal dbObj As Autodesk.AutoCAD.DatabaseServices.DBObject, Optional notRemoveTables As String() = Nothing) As Boolean
-        FuncDeleteAllPSTables = False
-        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-        Dim tr As Transaction = HostApplicationServices.WorkingDatabase.TransactionManager.StartTransaction()
-        Using tr
-            Try
-                Dim setIds As ObjectIdCollection = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(dbObj)
-                If setIds.Count > 0 Then
-                    For Each psId As ObjectId In setIds
-                        Try
-                            Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet = tr.GetObject(psId, OpenMode.ForWrite, True, False)
-                            Dim NamepSet As String = pset.PropertySetDefinitionName
-                            If IsNothing(notRemoveTables) = False Then
-                                If IsArray(notRemoveTables) = True Then
-                                    If notRemoveTables.Length > 0 Then
-                                        For i As Integer = 0 To notRemoveTables.Length - 1
-                                            Dim nameTable As String = notRemoveTables(i)
-                                            If IsNothing(nameTable) = False Then
-                                                If NamepSet.Trim Like nameTable.Trim Then
-                                                    Continue For
-                                                End If
-                                            End If
-                                        Next
-                                    End If
-                                End If
-                            End If
-                            Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.RemovePropertySet(dbObj, psId)
-                        Catch ex As System.Exception
-                        End Try
+        If dbObj Is Nothing OrElse dbObj.IsDisposed Then Return False
+
+        Dim keepNames As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        If notRemoveTables IsNot Nothing Then
+            For Each tableName As String In notRemoveTables
+                If Not String.IsNullOrWhiteSpace(tableName) Then keepNames.Add(tableName.Trim())
+            Next
+            ' Не удаляем всё, если вместо имени из формы пришла пустая строка.
+            If notRemoveTables.Length > 0 AndAlso keepNames.Count = 0 Then Return False
+        End If
+
+        Try
+            If dbObj.Database Is Nothing OrElse dbObj.ObjectId.IsNull OrElse dbObj.IsErased Then Return False
+            Using tr As Transaction = dbObj.Database.TransactionManager.StartTransaction()
+                Dim owner As DBObject = tr.GetObject(dbObj.ObjectId, OpenMode.ForRead)
+                Dim removeIds As New List(Of ObjectId)
+                Dim keepIds As New HashSet(Of ObjectId)
+                For Each psId As ObjectId In AecPS.PropertyDataServices.GetPropertySets(owner)
+                    Dim ps = DirectCast(tr.GetObject(psId, OpenMode.ForRead), AecPS.PropertySet)
+                    If keepNames.Contains(ps.PropertySetDefinitionName.Trim()) Then
+                        keepIds.Add(psId)
+                        Continue For
+                    End If
+                    ' RemovePropertySet принимает идентификатор определения, а не экземпляра набора.
+                    removeIds.Add(ps.PropertySetDefinition)
+                Next
+
+                If removeIds.Count > 0 Then
+                    owner = tr.GetObject(dbObj.ObjectId, OpenMode.ForWrite)
+                    For Each definitionId As ObjectId In removeIds
+                        AecPS.PropertyDataServices.RemovePropertySet(owner, definitionId)
                     Next
+
+                    ' До фиксации проверяем, что сохранились именно исходные защищённые наборы.
+                    For Each psId As ObjectId In AecPS.PropertyDataServices.GetPropertySets(owner)
+                        If Not keepIds.Remove(psId) Then Return False
+                    Next
+                    If keepIds.Count <> 0 Then Return False
                 End If
-            Catch ex As System.Exception
-            End Try
-            tr.Commit()
-        End Using
-        FuncDeleteAllPSTables = True
+                tr.Commit()
+                Return True
+            End Using
+        Catch ex As System.Exception
+            System.Diagnostics.Debug.WriteLine(ex.ToString())
+            Return False
+        End Try
     End Function
     'функция удаляет словарь из объекта
     Public Shared Function FuncDeleteDataSetTables1(ByVal dbObj As Autodesk.AutoCAD.DatabaseServices.DBObject, ByVal propSetDef As ObjectId) As Boolean
