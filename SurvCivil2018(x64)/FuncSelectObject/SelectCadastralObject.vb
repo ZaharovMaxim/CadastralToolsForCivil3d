@@ -320,16 +320,7 @@ Public Class SelectCadastralObject
 
         Return polygon
     End Function
-
-
-
-
-
-
-
-
-    'фильтрация всех внутренних островков и участков которые попадают внутрь другого контура
-    'возвращает два словаря (1-внутренние островки, 2-участки)
+    'возвращает мультивыноску
     Public Shared Function getCadastralLeaderByOutCounter(ByVal polyline As Autodesk.AutoCAD.DatabaseServices.Polyline) As StructureElement
 
         If polyline Is Nothing Then Return Nothing
@@ -374,14 +365,13 @@ Public Class SelectCadastralObject
                 Dim userCadastralData As StructureElement = Nothing
                 If Not FuncXRecords.getXRecords(userMleader, userCadastralData) Then Continue For
                 If userCadastralData Is Nothing Then Continue For
+                If Not userCadastralData.TableObject Like parentCadastralData.TableObject Then
+                    userCadastralData = Nothing
+                    Continue For
+                End If
                 If userCadastralData.IdStructure Like parentCadastralData.IdElement Then
                     Return userCadastralData
                 End If
-                'If userCadastralData.TableObject = parentCadastralData.TableObject Then
-                '    Dim firstPoint As Point3d = userMleader.GetFirstVertex(0)
-                '    Dim netPoint As NetTopologySuite.Geometries.Point = New Geometries.Point(firstPoint.X, firstPoint.Y)
-                '    Dim boolInterior As Boolean = classNetTopology.IsPointInsidePolygon(netPoint, polygon)
-                'End If
             Next
         End Using
         Return Nothing

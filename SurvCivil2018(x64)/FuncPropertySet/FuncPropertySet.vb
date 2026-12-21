@@ -1167,6 +1167,44 @@ Public Class FuncPropertySet
         FuncDeleteDataSetTables1 = True
     End Function
     'функция удаляет словарь из объекта
+    Public Shared Function FuncDeleteAllPSTables(ByVal dbObj As Autodesk.AutoCAD.DatabaseServices.DBObject, Optional notRemoveTables As String() = Nothing) As Boolean
+        FuncDeleteAllPSTables = False
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        Dim tr As Transaction = HostApplicationServices.WorkingDatabase.TransactionManager.StartTransaction()
+        Using tr
+            Try
+                Dim setIds As ObjectIdCollection = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(dbObj)
+                If setIds.Count > 0 Then
+                    For Each psId As ObjectId In setIds
+                        Try
+                            Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet = tr.GetObject(psId, OpenMode.ForWrite, True, False)
+                            Dim NamepSet As String = pset.PropertySetDefinitionName
+                            If IsNothing(notRemoveTables) = False Then
+                                If IsArray(notRemoveTables) = True Then
+                                    If notRemoveTables.Length > 0 Then
+                                        For i As Integer = 0 To notRemoveTables.Length - 1
+                                            Dim nameTable As String = notRemoveTables(i)
+                                            If IsNothing(nameTable) = False Then
+                                                If NamepSet.Trim Like nameTable.Trim Then
+                                                    Continue For
+                                                End If
+                                            End If
+                                        Next
+                                    End If
+                                End If
+                            End If
+                            Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.RemovePropertySet(dbObj, psId)
+                        Catch ex As System.Exception
+                        End Try
+                    Next
+                End If
+            Catch ex As System.Exception
+            End Try
+            tr.Commit()
+        End Using
+        FuncDeleteAllPSTables = True
+    End Function
+    'функция удаляет словарь из объекта
     Public Shared Function FuncDeleteDataSetTables1(ByVal dbObj As Autodesk.AutoCAD.DatabaseServices.DBObject, ByVal propSetDef As ObjectId) As Boolean
         FuncDeleteDataSetTables1 = False
         Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
