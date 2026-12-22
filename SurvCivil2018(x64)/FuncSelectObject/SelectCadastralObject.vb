@@ -510,7 +510,7 @@ Public Class SelectCadastralObject
                 Dim boolRecData As Boolean = FuncXRecords.getXRecords(selectEntity, dataStructuresObject)
                 If boolRecData = True Then
                     Dim deskObject As String = dataStructuresObject.Description
-                    Dim dictionaryPs As Dictionary(Of String, Object) = FuncPropertySet.FuncReadDataIoDictionary(selectEntity, dataStructuresObject.TablePS)
+                    Dim dictionaryPs As Dictionary(Of String, Object) = FuncPropertySet.FuncReadDataToDictionary(selectEntity, dataStructuresObject.TablePS)
                     If dictionaryPs.ContainsKey("LABEL") = True Then
                         deskObject = dictionaryPs.Item("LABEL")
                     End If

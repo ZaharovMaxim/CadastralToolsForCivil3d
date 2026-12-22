@@ -1,5 +1,5 @@
 Imports System.IO
-Imports AecPS = Autodesk.Aec.PropertyData.DatabaseServices
+Imports AecPS = Autodesk.AEC.PropertyData.DatabaseServices
 Imports System.Text.RegularExpressions
 Imports Autodesk.AEC.ApplicationServices.Utility
 Imports Autodesk.AutoCAD.ApplicationServices
@@ -10,6 +10,9 @@ Imports Autodesk.AutoCAD.Runtime
 Imports CadastralTools
 Imports NetTopologySuite.Geometries
 Imports NetTopologySuite.LinearReferencing
+Imports CadastralTools.StructureElement
+Imports Microsoft.Office.Interop.Excel
+Imports Application = Autodesk.AutoCAD.ApplicationServices.Application
 
 Public Class CreateCadastralObject
     'создать проектируемый участок (новая версия)
@@ -440,9 +443,9 @@ Public Class CreateCadastralObject
             If Not values.TryGetValue(name, value) Then Continue For
             If String.IsNullOrWhiteSpace(value) Then
                 Select Case field.DataType
-                    Case Autodesk.Aec.PropertyData.DataType.Real, Autodesk.Aec.PropertyData.DataType.Integer
+                    Case Autodesk.AEC.PropertyData.DataType.Real, Autodesk.AEC.PropertyData.DataType.Integer
                         value = "0"
-                    Case Autodesk.Aec.PropertyData.DataType.TrueFalse
+                    Case Autodesk.AEC.PropertyData.DataType.TrueFalse
                         value = "False"
                 End Select
             End If
@@ -752,6 +755,7 @@ Public Class CreateCadastralObject
                 Dim selectParentObject As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(per.ObjectId, OpenMode.ForWrite) 'ссылка на объект
                 If TypeOf selectParentObject Is Polyline Then
                     Dim parentPolyline As Polyline = selectParentObject
+                    'читаем расширенные данные
                     Dim dataParentParcel As StructureElement = Nothing
                     Dim boolReadData As Boolean = FuncXRecords.getXRecords(parentPolyline, dataParentParcel)
                     If IsNothing(dataParentParcel) = True Then
@@ -759,24 +763,26 @@ Public Class CreateCadastralObject
                         MsgBox("Выберите объект с присвоенными кадастрвыми данными.")
                         Exit Sub
                     End If
-                    'выбираем подобные объекты в чертеже
                     Dim deskSelectObject As String = dataParentParcel.Description 'описание объекта
                     Dim keyParamSelectObject As String = dataParentParcel.KeyParameter
                     Dim nameTablePS As String = dataParentParcel.TablePS
                     Dim idStructure As String = dataParentParcel.IdStructure
                     'читаем PS это приоритет
-                    Dim IDLabelPSTable As ObjectId = FuncPropertySet.FuncReturnIDDictSetProperties(nameTablePS)
-                    Dim conditionalParentParcel As String = FuncPropertySet.FuncReadValueSetProperties(parentPolyline, "ConditionalNumber", nameTablePS)
+                    Dim IDLabelPSTable As ObjectId = FuncPropertySet.FuncReturnIDDictSetProperties(nameTablePS) 'ID PropertySet
+                    Dim dictPropertyObject As Dictionary(Of String, Object) = FuncPropertySet.FuncReadDataToDictionary(parentPolyline, nameTablePS)
+                    Dim conditionalParentParcel As String = ""
+                    If dictPropertyObject.ContainsKey("ConditionalNumber") = True Then
+                        conditionalParentParcel = dictPropertyObject.Item("ConditionalNumber")
+                    End If
                     Dim numberParentParcel As Integer = 1
                     Dim startNumberCounter As Integer = 0
                     'номер объекта (участка) может быть пустым, тогда читаем его из StructureElement.KeyParameter
-                    Dim dictionaryDataParent As New Dictionary(Of String, Object)
                     If conditionalParentParcel.Trim.Length = 0 Then
-                        dictionaryDataParent = CadastralTools.JsonValidator.DeserializeJsonToDictionary(keyParamSelectObject)
-                        If IsNothing(dictionaryDataParent) = False Then
-                            If dictionaryDataParent.Count > 0 Then
-                                If dictionaryDataParent.ContainsKey("ConditionalNumber") = True Then
-                                    conditionalParentParcel = dictionaryDataParent.Item("ConditionalNumber")
+                        dictPropertyObject = CadastralTools.JsonValidator.DeserializeJsonToDictionary(keyParamSelectObject)
+                        If IsNothing(dictPropertyObject) = False Then
+                            If dictPropertyObject.Count > 0 Then
+                                If dictPropertyObject.ContainsKey("ConditionalNumber") = True Then
+                                    conditionalParentParcel = dictPropertyObject.Item("ConditionalNumber")
                                     numberParentParcel = CadastralTools.DataFormatting.GetNumberBeforeParenthesis(conditionalParentParcel)
                                 End If
                             End If
@@ -791,33 +797,35 @@ Public Class CreateCadastralObject
                     '===============================================================================================================
                     'копируем стиль родительской полилинии для оформления контуров
                     Dim lineStyle As CadastralPolylineStyle = New CadastralPolylineStyle(parentPolyline)
-                    lineStyle.DBDrawing = db
                     '==========================================================================================================================
                     'находим метку контура
                     Dim leaderCounter As MLeader = Nothing
                     Dim styleMleader As CadastralLeaderStyle = Nothing
-                    Dim maskLeader As String = ""
+                    Dim globalMaskLeader As String = ""
                     Dim parentLeader As StructureElement = SelectCadastralObject.getCadastralLeaderByOutCounter(parentPolyline)
+                    Dim boolCreateMleader As Boolean = False
                     If IsNothing(parentLeader) = False Then
                         Dim hgMLeader As String = parentLeader.IdObject
-                        Dim idMLeader As ObjectId = AcadFunction.FuncReturnObjectID(hgMLeader)
+                        Dim idMLeader As ObjectId = AcadDataBase.getObjectIDByHandle(hgMLeader)
                         If IsNothing(idMLeader) = False Then
                             If idMLeader.IsNull = False Then
                                 leaderCounter = TryCast(tr.GetObject(idMLeader, OpenMode.ForWrite), MLeader)
                                 styleMleader = New CadastralLeaderStyle(leaderCounter)
-                                maskLeader = FuncPropertySet.FuncReadValueSetProperties(parentPolyline, "MASK")
+                                globalMaskLeader = FuncPropertySet.FuncReadValueSetProperties(leaderCounter, "MASK")
                             End If
                         End If
-                        If maskLeader.Trim.Length = 0 Then
-                            maskLeader = CadastralTools.JsonValidator.GetValueFromJson(parentLeader.KeyParameter, "MASK")
+                        If globalMaskLeader.Trim.Length = 0 Then
+                            globalMaskLeader = CadastralTools.JsonValidator.GetValueFromJson(parentLeader.KeyParameter, "MASK")
                         End If
+                        boolCreateMleader = True
                     End If
                     '===========================================================================================================================
                     'находим все входящие контура
                     Dim dictCountersObject As Dictionary(Of Integer, StructureElement) = CadastralTools.SelectCadastralObject.getCountersCadastralObjectByNumber(numberParentParcel, deskSelectObject, listCadastralObject)
                     'проверяем словарь с найденными контурами
                     Dim newListCountersObject As New List(Of Geometry)
-                    If dictCountersObject.Count > 0 Then
+                    Dim boolSortCounters As Boolean = False
+                    If dictCountersObject.Count > 1 Then
                         Dim pIntOpts As PromptStringOptions = New PromptStringOptions("")
                         pIntOpts.Message = vbCrLf & "Упорядочить заново объекты? "
                         pIntOpts.AllowSpaces = False
@@ -826,24 +834,27 @@ Public Class CreateCadastralObject
                         pIntOpts.Keywords.Default = "Да"
                         Dim pIntRes As PromptResult = acDoc.Editor.GetString(pIntOpts)
                         If pIntRes.StringResult Like "Да" Then
-                            For i As Integer = 0 To dictCountersObject.Count - 1
-                                Dim polygonCounter As Polygon = FuncNetTopologySuite.getTopologyObject(dictCountersObject.ElementAt(i).Value)
-                                polygonCounter.UserData = dictCountersObject.ElementAt(i).Value
-                                newListCountersObject.Add(polygonCounter)
-                            Next i
-                        Else
-                            For i As Integer = 0 To dictCountersObject.Count - 1
-                                Dim tempNumberCounter As Integer = dictCountersObject.ElementAt(i).Key
-                                If tempNumberCounter >= 10000000 Then
-                                    tempNumberCounter = startNumberCounter + 1
-                                Else
-                                    startNumberCounter = tempNumberCounter
-                                End If
-                            Next i
-                            Dim polygonCounter As Polygon = FuncNetTopologySuite.getTopologyObject(dictCountersObject.ElementAt(0).Value)
-                            polygonCounter.UserData = dictCountersObject.ElementAt(0).Value
-                            newListCountersObject.Add(polygonCounter)
+                            boolSortCounters = True
                         End If
+                    End If
+                    If boolSortCounters = True Then
+                        For i As Integer = 0 To dictCountersObject.Count - 1
+                            Dim polygonCounter As Polygon = FuncNetTopologySuite.getTopologyObject(dictCountersObject.ElementAt(i).Value)
+                            polygonCounter.UserData = dictCountersObject.ElementAt(i).Value
+                            newListCountersObject.Add(polygonCounter)
+                        Next i
+                    Else
+                        For i As Integer = 0 To dictCountersObject.Count - 1
+                            Dim tempNumberCounter As Integer = dictCountersObject.ElementAt(i).Key
+                            If tempNumberCounter >= 10000000 Then
+                                tempNumberCounter = startNumberCounter + 1
+                            Else
+                                startNumberCounter = tempNumberCounter
+                            End If
+                        Next i
+                        Dim polygonCounter As Polygon = FuncNetTopologySuite.getTopologyObject(dictCountersObject.ElementAt(0).Value)
+                        polygonCounter.UserData = dictCountersObject.ElementAt(0).Value
+                        newListCountersObject.Add(polygonCounter)
                     End If
                     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
                     'выбираем новые контура (дополнительные)
@@ -863,15 +874,22 @@ Public Class CreateCadastralObject
                                 Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(acSSObj, OpenMode.ForWrite)
                                 If TypeOf (acEnt) Is Polyline Then
                                     Dim plineCounter As Polyline = acEnt
+                                    Dim shildDataElement As StructureElement = Nothing
+                                    Dim boolReadDataElement As Boolean = FuncXRecords.getXRecords(plineCounter, shildDataElement)
+                                    If IsNothing(shildDataElement) = True Then
+                                        shildDataElement = New StructureElement()
+                                        shildDataElement.IdObject = plineCounter.Handle.ToString
+                                    End If
                                     If dataParentParcel.TypeGeometry = StructureElement.typeGeometryObject.polygon Then
                                         If plineCounter.NumberOfVertices > 2 Then
                                             If plineCounter.Area > 0 Then
                                                 Dim counterPolygon As NetTopologySuite.Geometries.Polygon = acadNetTopoSuite.CreatePolygon(plineCounter)
-                                                counterPolygon = cadastralNetTopoSuite.RemoveDuplicateVertices(counterPolygon, 0.01)
-                                                counterPolygon = cadastralNetTopoSuite.ReversePolygonPreserveOrientation(counterPolygon)
+                                                counterPolygon = CadastralTools.FuncNetTopologySuite.RemoveDuplicateVertices(counterPolygon, 0.01)
                                                 If counterPolygon.Coordinates.Count > 2 Then
                                                     If counterPolygon.Area > 0 Then
-                                                        counterPolygon.UserData = plineCounter.ObjectId
+                                                        counterPolygon = CadastralTools.FuncNetTopologySuite.ReversePolygonPreserveOrientation(counterPolygon)
+                                                        counterPolygon = CadastralTools.FuncNetTopologySuite.NorthWestVertexFirst(counterPolygon)
+                                                        counterPolygon.UserData = shildDataElement
                                                         newListCountersObject.Add(counterPolygon)
                                                     End If
                                                 End If
@@ -880,10 +898,10 @@ Public Class CreateCadastralObject
                                     ElseIf dataParentParcel.TypeGeometry = StructureElement.typeGeometryObject.line Then
                                         Dim cadastralLine As NetTopologySuite.Geometries.LineString = acadNetTopoSuite.CreateLineString(plineCounter)
                                         If cadastralLine IsNot Nothing AndAlso Not cadastralLine.IsEmpty AndAlso cadastralLine.Length > 0 Then
-                                            cadastralLine = cadastralNetTopoSuite.RemoveDuplicateVertices(cadastralLine, 0.01)
-                                            If cadastralLine.Coordinates.Count > 2 Then
-                                                If cadastralLine.Area > 0 Then
-                                                    cadastralLine.UserData = plineCounter.ObjectId
+                                            cadastralLine = CadastralTools.FuncNetTopologySuite.RemoveDuplicateVertices(cadastralLine, 0.01)
+                                            If cadastralLine.Coordinates.Count > 1 Then
+                                                If cadastralLine.Length > 0 Then
+                                                    cadastralLine.UserData = shildDataElement
                                                     newListCountersObject.Add(cadastralLine)
                                                 End If
                                             End If
@@ -895,159 +913,216 @@ Public Class CreateCadastralObject
                         'упорядочиваем полигоны
                         If listCounter.Count > 2 Then
                             'упорядочиваем полигоны
-                            newListCountersObject = cadastralNetTopoSuite.SortByNearestNeighbor(newListCountersObject)
+                            newListCountersObject = CadastralTools.FuncNetTopologySuite.SortByNearestNeighbor(newListCountersObject)
                         End If
                         '======================================================================================================================
                         'создаем контура
-                        Dim numberCounter As Integer = 1
-                        For Each topoObject As NetTopologySuite.Geometries.Geometry In newListCountersObject
-                            Dim dataCounter As StructureElement = topoObject.UserData
-                            Dim polylineCounter As Polyline = Nothing
-                            If IsNothing(dataCounter) = False Then
-                                Dim hgPline As String = dataCounter.IdObject
-                                Dim idPline As ObjectId = AcadDataBase.getObjectIDByHandle(hgPline)
-                                If IsNothing(idPline) = False Then
-                                    If idPline.IsNull = False Then
-                                        polylineCounter = tr.GetObject(idPline, OpenMode.ForWrite)
-                                    End If
-                                End If
-                            Else
-                                dataCounter = New StructureElement(dataParentParcel)
-                            End If
-                            If polylineCounter.Id.IsNull OrElse polylineCounter.Id.IsErased Then
-                                polylineCounter = Nothing
-                            End If
-                            If IsNothing(polylineCounter) Then
+                        Dim numberCounter As Integer = startNumberCounter + 1
+                        For Each cadastralPoly As NetTopologySuite.Geometries.Geometry In newListCountersObject
+                            Try
+                                'тескт выноски
+                                Dim maskLeader As String = globalMaskLeader
+                                'преобразуем словарь из object в String
+                                Dim dictionaryPropertiesObject1 As New Dictionary(Of String, String)(
+        dictPropertyObject.ToDictionary(
+            Function(kvp) kvp.Key,
+            Function(kvp) Convert.ToString(kvp.Value),
+            StringComparer.OrdinalIgnoreCase))
+                                Dim dictionaryPropertiesObject As New Dictionary(Of String, String)(dictionaryPropertiesObject1, StringComparer.OrdinalIgnoreCase)
+                                'расширенные данные
+                                Dim dataCadastralObject As StructureElement = cadastralPoly.UserData
+                                'точка вставки мультивыноски
+                                Dim innerPoint As NetTopologySuite.Geometries.Point = Nothing
+                                'площадь
                                 Dim areaCounter As Double = 0
+                                'протяженность
                                 Dim lenghtCounter As Double = 0
-                                Dim condParcel As String = numberParentParcel & "(" & numberCounter & ")"
-                                Dim keyParamCounter As String = dataCounter.KeyParameter
-                                If TypeOf topoObject Is NetTopologySuite.Geometries.Polygon Then
-                                    'находим внутренние кольца
-                                    Dim polygonCounter As NetTopologySuite.Geometries.Polygon = SelectCadastralObject.getCadastralPolygonWithHoles(polylineCounter)
-                                    areaCounter = CadastralTools.MathFunction.getAreaPolygon(polygonCounter)
-                                    If CadastralTools.JsonValidator.GetValueFromJson(keyParamSelectObject, "Area") = True Then
-                                        keyParamCounter = CadastralTools.JsonValidator.SetJsonFieldValue(keyParamCounter, "Area", Math.Round(areaCounter, 0))
+                                If IsNothing(dataCadastralObject) = False Then
+                                    Dim handleStr As String = dataCadastralObject.IdObject
+                                    Dim idPolyline As ObjectId = AcadDataBase.getObjectIDByHandle(handleStr)
+                                    Dim polyline As Polyline = Nothing
+                                    If IsNothing(idPolyline) = False Then
+                                        If idPolyline.IsNull = False Then
+                                            polyline = tr.GetObject(idPolyline, OpenMode.ForWrite)
+                                        Else
+                                            Continue For
+                                        End If
+                                    Else
+                                        Continue For
                                     End If
-                                End If
-                                If CadastralTools.JsonValidator.GetValueFromJson(keyParamSelectObject, "ConditionalNumber") = True Then
-                                    keyParamCounter = CadastralTools.JsonValidator.SetJsonFieldValue(keyParamCounter, "ConditionalNumber", condParcel)
-                                End If
-                                If CadastralTools.JsonValidator.GetValueFromJson(keyParamSelectObject, "Lenght") = True Then
-                                    lenghtCounter = Math.Round(polylineCounter.Length, 2)
-                                    keyParamCounter = CadastralTools.JsonValidator.SetJsonFieldValue(keyParamCounter, "Lenght", lenghtCounter)
-                                End If
-                                dataCounter.KeyParameter = keyParamCounter
-                                Dim boolWriteDataCounter As Boolean = FuncXRecords.setXRecords(polylineCounter, dataCounter, StructureElement.tableXRecords.PROJECT_STRUCTURES)
-                                lineStyle.setStyle(polylineCounter)
-                                If IsNothing(IDLabelPSTable) = False Then
-                                    If IDLabelPSTable.IsNull = False Then
-                                        Dim boolADDPSTBL As Boolean = FuncPropertySet.FuncAddDataSetProperties(polylineCounter, IDLabelPSTable)
-                                        If boolADDPSTBL = True Then
-                                            Dim boolADDPSData As Boolean = FuncPropertySet.FuncWriteDataSetByStructureElement(polylineCounter, dataCounter)
+                                    If IsNothing(polyline) = False Then
+                                        '============================================================================================================
+                                        'ищем уже готовую выноску
+                                        Dim leaderLocalCounter As MLeader = Nothing
+                                        Dim leaderDataCounter As StructureElement = SelectCadastralObject.getCadastralLeaderByOutCounter(polyline)
+                                        If IsNothing(leaderDataCounter) = False Then
+                                            Dim hgMLeader As String = leaderDataCounter.IdObject
+                                            Dim idMLeader As ObjectId = AcadDataBase.getObjectIDByHandle(hgMLeader)
+                                            If IsNothing(idMLeader) = False Then
+                                                If idMLeader.IsNull = False Then
+                                                    leaderLocalCounter = TryCast(tr.GetObject(idMLeader, OpenMode.ForWrite), MLeader)
+                                                End If
+                                            End If
+                                        End If
+                                        '====================================================================================================================
+                                        'надо найти все вутренние контура и островки (только для точного вычисления площади)
+                                        If dataParentParcel.TypeGeometry = typeGeometryObject.polygon Then
+                                            Dim outPolygon As Polygon = cadastralPoly
+                                            Dim listInnerCounter As List(Of Dictionary(Of Integer, StructureElement)) = SelectCadastralObject.getCadastralPolygonByOutCounter(polyline)
+                                            'вычитаем островки
+                                            If listInnerCounter.Count > 0 Then
+                                                Dim dictOstrov As Dictionary(Of Integer, StructureElement) = listInnerCounter(0)
+                                                If dictOstrov.Count > 0 Then
+                                                    For i As Integer = 0 To dictOstrov.Count - 1
+                                                        Dim tempDataOstrov As StructureElement = dictOstrov.ElementAt(i).Value
+                                                        Dim hgObject As String = tempDataOstrov.IdObject
+                                                        Dim idPolyLineRing As ObjectId = AcadDataBase.getObjectIDByHandle(hgObject)
+                                                        'пропускаем кольца с устаревшим handle (объект стерт или чертеж пересохранен)
+                                                        If idPolyLineRing.IsNull Then Continue For
+                                                        Dim plineRing As Polyline = TryCast(tr.GetObject(idPolyLineRing, OpenMode.ForWrite), Polyline)
+                                                        If IsNothing(plineRing) Then Continue For
+                                                        lineStyle.setStyle(plineRing)
+                                                        Dim polyRing As NetTopologySuite.Geometries.Polygon = acadNetTopoSuite.CreatePolygon(plineRing)
+                                                        If polyRing Is Nothing Then Continue For
+                                                        polyRing.UserData = tempDataOstrov
+                                                        outPolygon = cadastralNetTopoSuite.AddPolygonAsHole(outPolygon, polyRing)
+                                                    Next
+                                                End If
+                                            End If
+                                            'вычитаем внутренние контура
+                                            If listInnerCounter.Count > 1 Then
+                                                Dim dictCounter As Dictionary(Of Integer, StructureElement) = listInnerCounter(1)
+                                                If dictCounter.Count > 0 Then
+                                                    For i As Integer = 0 To dictCounter.Count - 1
+                                                        Dim tempDataCounter As StructureElement = dictCounter.ElementAt(i).Value
+                                                        Dim hgObject As String = tempDataCounter.IdObject
+                                                        Dim idPolyLineRing As ObjectId = AcadDataBase.getObjectIDByHandle(hgObject)
+                                                        'пропускаем кольца с устаревшим handle (объект стерт или чертеж пересохранен)
+                                                        If idPolyLineRing.IsNull Then Continue For
+                                                        Dim plineRing As Polyline = TryCast(tr.GetObject(idPolyLineRing, OpenMode.ForWrite), Polyline)
+                                                        If IsNothing(plineRing) Then Continue For
+                                                        Dim polyRing As NetTopologySuite.Geometries.Polygon = acadNetTopoSuite.CreatePolygon(plineRing)
+                                                        If polyRing Is Nothing Then Continue For
+                                                        polyRing.UserData = tempDataCounter
+                                                        outPolygon = cadastralNetTopoSuite.AddPolygonAsHole(outPolygon, polyRing)
+                                                    Next
+                                                End If
+                                            End If
+                                            'ищем внутреннюю точку
+                                            If boolCreateMleader = True Then
+                                                innerPoint = cadastralNetTopoSuite.GetInteriorPoint(outPolygon)
+                                            End If
+                                            areaCounter = CadastralTools.MathFunction.getAreaPolygon(outPolygon)
+                                            If dictionaryPropertiesObject.ContainsKey("Area") Then
+                                                dictionaryPropertiesObject.Item("Area") = areaCounter
+                                            End If
+                                        ElseIf dataParentParcel.TypeGeometry = typeGeometryObject.line Then
+                                            If boolCreateMleader = True Then
+                                                ' Ищем внутреннюю точку на ГРАНИЦЕ (используем cadastralLine, а не plineParcels)
+                                                Dim locationIndexedLine As New LocationIndexedLine(cadastralPoly)
+                                                ' Вычисляем половину длины от cadastralLine
+                                                Dim totalLength As Double = cadastralPoly.Length / 2.0
+                                                ' Создаем "карту" для преобразования расстояния в LinearLocation
+                                                Dim lengthLocationMap As New LengthLocationMap(cadastralPoly)
+                                                ' Преобразуем длину в LinearLocation
+                                                Dim targetLocation As LinearLocation = lengthLocationMap.GetLocation(totalLength)
+                                                ' Извлекаем координату
+                                                Dim midCoordinate As Coordinate = locationIndexedLine.ExtractPoint(targetLocation)
+                                                innerPoint = New NetTopologySuite.Geometries.Point(midCoordinate)
+                                            End If
+                                            lenghtCounter = Math.Round(cadastralPoly.Length, 2)
+                                            If dictionaryPropertiesObject.ContainsKey("Lenght") = True Then
+                                                dictionaryPropertiesObject.Item("Lenght") = lenghtCounter
+                                            End If
+                                        End If
+                                        '========================================================================================================
+                                        'обновляем свойства
+                                        Dim conditionalParcel As String = numberParentParcel & "(" & numberCounter & ")"
+                                        'обновляем условный номер и локальный ID
+                                        If dictionaryPropertiesObject.ContainsKey("ConditionalNumber") = True Then
+                                            dictionaryPropertiesObject.Item("ConditionalNumber") = conditionalParcel
+                                        End If
+                                        If dictionaryPropertiesObject.ContainsKey("GLOBALID") = True Then
+                                            dictionaryPropertiesObject.Item("GLOBALID") = idStructure
+                                        End If
+                                        'формируем свойства объекта
+                                        Dim localId As String = dataCadastralObject.IdElement
+                                        If String.IsNullOrWhiteSpace(localId) OrElse localId = "-" Then localId = ReadContourId(tr, polyline, nameTablePS)
+                                        If dictionaryPropertiesObject.ContainsKey("LOCALID") Then dictionaryPropertiesObject("LOCALID") = localId
+
+                                        Dim keyParamObject As String = CadastralTools.JsonValidator.convertDictionaryToJson(dictionaryPropertiesObject)
+                                        dataCadastralObject.Label = dataParentParcel.Label
+                                        dataCadastralObject.NameClassObject = CadastralTools.StructureElement.classObject.TERRITORIAL_PLANNING
+                                        dataCadastralObject.TypeGeometry = dataParentParcel.TypeGeometry
+                                        dataCadastralObject.NameTypeObject = dataParentParcel.NameTypeObject
+                                        dataCadastralObject.TableObject = dataParentParcel.TableObject
+                                        dataCadastralObject.Description = dataParentParcel.Description
+                                        dataCadastralObject.KeyParameter = keyParamObject
+                                        dataCadastralObject.TablePS = dataParentParcel.TablePS
+                                        dataCadastralObject.IdStructure = idStructure
+                                        Dim properties As New Dictionary(Of String, String)(dictionaryPropertiesObject, StringComparer.OrdinalIgnoreCase)
+                                        properties("LABEL") = dataCadastralObject.Description
+                                        properties("GLOBALID") = idStructure
+                                        WriteManualProperties(tr, polyline, dataParentParcel.TablePS, IDLabelPSTable, properties)
+                                        If Not FuncPropertySet.FuncDeleteAllPSTables(polyline, {dataParentParcel.TablePS}) Then
+                                            Throw New InvalidOperationException("Не удалось удалить лишние наборы свойств контура " & polyline.Handle.ToString())
+                                        End If
+                                        If Not FuncXRecords.setXRecords(polyline, dataCadastralObject, tr) Then
+                                            Throw New InvalidOperationException("Не удалось записать Xrecord контура " & polyline.Handle.ToString())
+                                        End If
+                                        lineStyle.setStyle(polyline)
+                                        '========================================================================================================
+                                        'находим мультивыноску
+                                        If boolCreateMleader Then
+                                            Dim listParemetersMask As List(Of String) = CadastralTools.DataFormatting.ExtractNamesInAngleBrackets(maskLeader)
+                                            If listParemetersMask.Count > 0 Then
+                                                For i As Integer = 0 To listParemetersMask.Count - 1
+                                                    Dim nameField As String = listParemetersMask.Item(i)
+                                                    If nameField Like "Area" Then
+                                                        maskLeader = maskLeader.Replace("<Area>", areaCounter)
+                                                    ElseIf nameField Like "Lenght" Then
+                                                        maskLeader = maskLeader.Replace("<Lenght>", lenghtCounter)
+                                                    ElseIf nameField Like "ConditionalNumber" Then
+                                                        maskLeader = maskLeader.Replace("<ConditionalNumber>", conditionalParcel)
+                                                    Else
+                                                        If dictionaryPropertiesObject.ContainsKey(nameField) Then
+                                                            maskLeader = maskLeader.Replace("<" & nameField & ">", dictionaryPropertiesObject.Item(nameField))
+                                                        End If
+                                                    End If
+                                                Next
+                                            End If
+                                            Dim parts = CadastralTools.CadastralLeader.ParseNumeratorDenominator(maskLeader)
+                                            If parts IsNot Nothing Then
+                                                maskLeader = parts(0)
+                                                If parts.Length > 1 AndAlso Not String.IsNullOrWhiteSpace(parts(1)) Then maskLeader &= "\P" & parts(1)
+                                            End If
+
+                                            If leaderLocalCounter Is Nothing Then
+                                                Dim pointBound As Extents3d = polyline.GeometricExtents
+                                                leaderLocalCounter = classDrawObject.createLeader(New Point3d(innerPoint.X, innerPoint.Y, 0), maskLeader, pointBound.MaxPoint)
+                                                If leaderLocalCounter Is Nothing OrElse leaderLocalCounter.ObjectId.IsNull Then
+                                                    Throw New InvalidOperationException("Не удалось создать выноску контура " & polyline.Handle.ToString())
+                                                End If
+                                            Else
+                                                Dim boolUpdateText As Boolean = CadastralLeader.updateTextLeader(leaderLocalCounter, maskLeader)
+                                                If boolUpdateText = False Then
+                                                    Throw New InvalidOperationException("Не удалось обновить текст выноски " & parentLeader.IdObject)
+                                                End If
+                                            End If
+                                            styleMleader.setLeaderStyle(leaderLocalCounter)
+                                            WriteManualLeader(tr, leaderLocalCounter, dataCadastralObject, parentLeader, parentLeader.Description, globalMaskLeader, putchTemplateXML, IDLabelPSTable)
+                                            numberCounter += 1
                                         End If
                                     End If
                                 End If
-                                'делаем обновление метки
-                                If IsNothing(styleMleader) = False Then
-                                    'ищем существующую метку
-                                    Dim dataStructuleLeader As StructureElement = SelectCadastralObject.getCadastralLeaderByOutCounter(polylineCounter)
-                                    Dim counterMask As String = ""
-                                    If IsNothing(dataStructuleLeader) = False Then
-                                        counterMask = CadastralTools.JsonValidator.GetValueFromJson(dataStructuleLeader.KeyParameter, "MASK")
-                                    Else
-                                        counterMask = maskLeader
-                                    End If
-                                    Dim listParemetersMask As List(Of String) = CadastralTools.DataFormatting.ExtractNamesInAngleBrackets(counterMask)
-                                    If listParemetersMask.Count > 0 Then
-                                        For i As Integer = 0 To listParemetersMask.Count - 1
-                                            Dim nameField As String = listParemetersMask.Item(i)
-                                            If nameField Like "Area" Then
-                                                counterMask.Replace("<Area>", areaCounter)
-                                            ElseIf nameField Like "Lenght" Then
-                                                counterMask.Replace("<Lenght>", areaCounter)
-                                            ElseIf nameField Like "ConditionalNumber" Then
-                                                counterMask.Replace("<ConditionalNumber>", areaCounter)
-                                            Else
-                                                If dictionaryDataParent.ContainsKey(nameField) Then
-                                                    counterMask.Replace("<" & nameField & ">", dictionaryDataParent.Item(nameField))
-                                                End If
-                                            End If
-                                        Next
-                                    End If
-                                    Dim znMleader As String() = CadastralTools.CadastralLeader.ParseNumeratorDenominator(counterMask)
-
-
-                                End If
-                                numberCounter += 1
-                            End If
+                            Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                            End Try
                         Next
                     End If
                 End If
             End If
             tr.Commit()
         End Using
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        'меняем метку
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        'формируем строку подписи
-        '===============================================================================================================
-        'If boolDrawMLeader = True Then
-        '                                    '===============================================================================================================
-        '                                    'формируем строку подписы
-        '                                    Dim ParcelNumerator As String = ""
-        '                                    Dim ParcelDenumerator As String = ""
-        '                                    If numerator.IndexOf("ConditionalNumber") > -1 Then
-        '                                        ParcelNumerator = numerator.Replace("<ConditionalNumber>", oboznZU)
-        '                                    End If
-        '                                    If denumerator.IndexOf("ConditionalNumber") > -1 Then
-        '                                        ParcelDenumerator = denumerator.Replace("<ConditionalNumber>", oboznZU)
-        '                                    End If
-
-        '                                    If numerator.IndexOf("Name") > -1 Then
-        '                                        ParcelNumerator = numerator.Replace("<Description>", DeskDercel)
-        '                                    End If
-        '                                    If denumerator.IndexOf("Name") > -1 Then
-        '                                        ParcelDenumerator = denumerator.Replace("<Description>", DeskDercel)
-        '                                    End If
-
-        '                                    If numerator.IndexOf("KeyParameter") > -1 Then
-        '                                        ParcelNumerator = numerator.Replace("<KeyParameter>", keyParam)
-        '                                    End If
-        '                                    If denumerator.IndexOf("KeyParameter") > -1 Then
-        '                                        ParcelDenumerator = denumerator.Replace("<KeyParameter>", keyParam)
-        '                                    End If
-
-        '                                    If numerator.IndexOf("TypeWork") > -1 Then
-        '                                        ParcelNumerator = numerator.Replace("<TypeWork>", workType)
-        '                                    End If
-        '                                    If denumerator.IndexOf("TypeWork") > -1 Then
-        '                                        ParcelDenumerator = denumerator.Replace("<TypeWork>", workType)
-        '                                    End If
-
-        '                                    If numerator.IndexOf("Area") > -1 Then
-        '                                        Dim StrId As Long = PlineCounter.Id.OldIdPtr
-        '                                        Dim AreaStr As String = "%<\AcObjProp Object(%<\_ObjId " & StrId & ">%).Area \f " & """" & "%lu2%pr0" & """" & ">%"
-        '                                        ParcelNumerator = numerator.Replace("<Area>", AreaStr)
-        '                                    End If
-        '                                    If denumerator.IndexOf("Area") > -1 Then
-        '                                        Dim StrId As Long = PlineCounter.Id.OldIdPtr
-        '                                        Dim AreaStr As String = "%<\AcObjProp Object(%<\_ObjId " & StrId & ">%).Area \f " & """" & "%lu2%pr0" & """" & ">%"
-        '                                        ParcelDenumerator = denumerator.Replace("<Area>", AreaStr)
-        '                                    End If
-
-        '                                    If numerator.IndexOf("Lenght") > -1 Then
-        '                                        Dim StrId As Long = PlineCounter.Id.OldIdPtr
-        '                                        Dim AreaStr As String = "%<\AcObjProp Object(%<\_ObjId " & StrId & ">%).Length \f " & """" & "%lu2%pr0" & """" & ">%"
-        '                                        ParcelNumerator = numerator.Replace("<Lenght>", AreaStr)
-        '                                    End If
-        '                                    If denumerator.IndexOf("Lenght") > -1 Then
-        '                                        Dim StrId As Long = PlineCounter.Id.OldIdPtr
-        '                                        Dim AreaStr As String = "%<\AcObjProp Object(%<\_ObjId " & StrId & ">%).Length \f " & """" & "%lu2%pr0" & """" & ">%"
-        '                                        ParcelDenumerator = denumerator.Replace("<Lenght>", AreaStr)
-        '                                    End If
-
     End Sub
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'рисование объектов по аналогу

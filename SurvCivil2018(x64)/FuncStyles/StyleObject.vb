@@ -1223,6 +1223,7 @@ Public Class CadastralPolylineStyle
         ScaleTypeLine = parentPolyline.LinetypeScale
         WeightLine = parentPolyline.LineWeight
         LineGWidth = parentPolyline.ConstantWidth
+        DBDrawing = parentPolyline.Database
     End Sub
     'Получить или установить глобальную ширину линии</summary>
     Public Property LineGWidth As Double

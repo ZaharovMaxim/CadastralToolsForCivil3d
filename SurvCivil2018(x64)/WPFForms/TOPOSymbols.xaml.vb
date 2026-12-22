@@ -3919,7 +3919,7 @@ line6:
                         'словарь со значениями
                         If arrayTablesPS.Length > 0 Then
                             'считываем поля из PS первой Таблицы и заносим данные (все остальные подлежат удалению)
-                            dictValue = FuncPropertySet.FuncReadDataIoDictionary(userEntity, arrayTablesPS(0))
+                            dictValue = FuncPropertySet.FuncReadDataToDictionary(userEntity, arrayTablesPS(0))
                         End If
                         If dictValue.Count > 0 Then
                             Dim boolReplaceZn As Boolean = CadastralTools.DataFormatting.ReplaceDictionaryValues(dictCadastralData, dictValue)
