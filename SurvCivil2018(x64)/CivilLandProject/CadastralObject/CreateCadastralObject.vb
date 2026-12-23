@@ -456,9 +456,7 @@ Public Class CreateCadastralObject
     End Sub
 
     ' В старых чертежах связь хранилась в IDRNG. В новых для неё предусмотрено поле PARENTID.
-    Private Shared Sub WriteManualLeader(tr As Transaction, leader As MLeader, parent As StructureElement,
-                                         previous As StructureElement, label As String, mask As String,
-                                         template As String, definitionId As ObjectId)
+    Private Shared Sub WriteManualLeader(tr As Transaction, leader As MLeader, parent As StructureElement, previous As StructureElement, label As String, mask As String, template As String, definitionId As ObjectId)
         Dim data = CadastralTools.CadastralLeader.createLeaderXData(parent, label, mask, template)
         If previous IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(previous.IdElement) Then
             data.IdElement = previous.IdElement

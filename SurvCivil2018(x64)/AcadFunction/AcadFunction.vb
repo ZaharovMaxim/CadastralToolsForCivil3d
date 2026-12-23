@@ -2490,43 +2490,17 @@ Line1:
     '===============================================================================================
     'функция рисует полилинию
     Public Shared Function FuncDrawPolylineByPolygon(ByVal userGeometry As NetTopologySuite.Geometries.Geometry) As Polyline()
+        'обёртка для совместимости: реализация перенесена в CreateDWGObject.createPolylineByPolygon(Geometry)
         Dim result As Polyline() = {}
-        Dim countPoly As Integer = 0
         Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        If IsNothing(acDoc) Then Return result
+        If IsNothing(userGeometry) Then Return result
         Dim acCurDb As Database = acDoc.Database
-        If IsNothing(userGeometry) = False Then
-            If userGeometry.Coordinates.Count > 0 Then
-                Dim countPolygon As Integer = userGeometry.Boundary.NumGeometries
-                If countPolygon > 0 Then
-                    Try
-                        Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
-                            Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
-                            Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
-                            For i As Integer = 0 To countPolygon - 1
-                                Dim tempGeo As NetTopologySuite.Geometries.Geometry = userGeometry.Boundary.GetGeometryN(i)
-                                Dim coordPoly As List(Of NetTopologySuite.Geometries.Coordinate) = tempGeo.Coordinates.ToList
-                                Dim acPoly As Autodesk.AutoCAD.DatabaseServices.Polyline = New Autodesk.AutoCAD.DatabaseServices.Polyline()
-                                For j As Integer = 0 To coordPoly.Count - 1
-                                    Dim coodPoint As NetTopologySuite.Geometries.Coordinate = coordPoly.Item(j)
-                                    acPoly.AddVertexAt(i, New Point2d(coodPoint.X, coodPoint.Y), 0, 0, 0)
-                                Next j
-                                If acPoly.Area > 0 Then
-                                    acPoly.Closed = True
-                                    acPoly.SetDatabaseDefaults()
-                                    acBlkTblRec.AppendEntity(acPoly)
-                                    acTrans.AddNewlyCreatedDBObject(acPoly, True)
-                                    ReDim Preserve result(countPoly)
-                                    result(countPoly) = acPoly
-                                    countPoly += 1
-                                End If
-                            Next i
-                            acTrans.Commit()
-                        End Using
-                    Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                    End Try
-                End If
-            End If
-        End If
+        Try
+            Dim classDraw As New CreateDWGObject(acCurDb)
+            result = classDraw.createPolylineByPolygon(userGeometry)
+        Catch ex As System.Exception
+        End Try
         Return result
     End Function
 

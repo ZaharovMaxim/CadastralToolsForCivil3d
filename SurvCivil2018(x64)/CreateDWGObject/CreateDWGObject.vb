@@ -111,6 +111,75 @@ Public Class CreateDWGObject
             Return ringPolyline
         End If
     End Function
+    '===================================================================================================
+    'создание полилиний из любой геометрии NTS (аналог FuncDrawPolylineByPolygon из AcadFunction)
+    'Polygon — внешний контур + островки; MultiPolygon/GeometryCollection — рекурсивно по частям;
+    'замкнутая LineString — одна полилиния. Возвращает массив созданных полилиний (Area > 0).
+    Public Function createPolylineByPolygon(ByVal userGeometry As NetTopologySuite.Geometries.Geometry) As Polyline()
+        Dim result As New List(Of Polyline)()
+        If IsNothing(DBDrawing) Then Return result.ToArray()
+        If IsNothing(userGeometry) OrElse userGeometry.IsEmpty Then Return result.ToArray()
+
+        Dim userPolygon As NetTopologySuite.Geometries.Polygon = TryCast(userGeometry, NetTopologySuite.Geometries.Polygon)
+        If IsNothing(userPolygon) = False Then
+            Try
+                Dim islandIds As New List(Of ObjectId)()
+                Dim ringPolyline As Polyline = Nothing
+                ringPolyline = createPolylineByPolygon(userPolygon, ringPolyline, islandIds)
+                If IsNothing(ringPolyline) = False Then
+                    If ringPolyline.Area > 0 Then result.Add(ringPolyline)
+                End If
+                If islandIds.Count > 0 Then
+                    Using acTrans As Transaction = DBDrawing.TransactionManager.StartTransaction()
+                        For Each idIsland As ObjectId In islandIds
+                            Dim islandPolyline As Polyline = TryCast(acTrans.GetObject(idIsland, OpenMode.ForWrite), Polyline)
+                            If IsNothing(islandPolyline) = False Then
+                                If islandPolyline.Area > 0 Then result.Add(islandPolyline)
+                            End If
+                        Next
+                        acTrans.Commit()
+                    End Using
+                End If
+            Catch ex As System.Exception
+            End Try
+            Return result.ToArray()
+        End If
+
+        Select Case userGeometry.GeometryType
+            Case "MultiPolygon", "GeometryCollection"
+                For i As Integer = 0 To userGeometry.NumGeometries - 1
+                    result.AddRange(createPolylineByPolygon(userGeometry.GetGeometryN(i)))
+                Next
+            Case "LineString", "LinearRing"
+                Try
+                    Dim coords As NetTopologySuite.Geometries.Coordinate() = userGeometry.Coordinates
+                    If coords.Length > 2 Then
+                        Dim firstCoord As NetTopologySuite.Geometries.Coordinate = coords(0)
+                        Dim lastCoord As NetTopologySuite.Geometries.Coordinate = coords(coords.Length - 1)
+                        'только замкнутые линии (кольца)
+                        If firstCoord.Distance(lastCoord) <= 0.01 Then
+                            Dim linePolyline As New Polyline()
+                            linePolyline.SetDatabaseDefaults()
+                            For j As Integer = 0 To coords.Length - 1
+                                linePolyline.AddVertexAt(j, New Point2d(coords(j).X, coords(j).Y), 0, 0, 0)
+                            Next
+                            linePolyline.Closed = True
+                            If linePolyline.Area > 0 Then
+                                Using acTrans As Transaction = DBDrawing.TransactionManager.StartTransaction()
+                                    Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(DBDrawing.CurrentSpaceId, OpenMode.ForWrite)
+                                    acBlkTblRec.AppendEntity(linePolyline)
+                                    acTrans.AddNewlyCreatedDBObject(linePolyline, True)
+                                    acTrans.Commit()
+                                End Using
+                                result.Add(linePolyline)
+                            End If
+                        End If
+                    End If
+                Catch ex As System.Exception
+                End Try
+        End Select
+        Return result.ToArray()
+    End Function
     'рерактирование полилинии из полигона
     Public Function UpdatePolylineFromPolygon(ByVal polygon As NetTopologySuite.Geometries.Polygon) As Boolean
         If IsNothing(DBDrawing) = True Then Return False

@@ -13,8 +13,8 @@ Imports Application = Autodesk.AutoCAD.ApplicationServices.Application
 
 Public Class SelectCadastralObject
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'фильтрация объектов чертежа
-    Public Shared Function getCadastralObject(db As Database, Optional selectionObject As SelectionSet = Nothing, Optional updatePS As Boolean = False) As List(Of StructureElement)
+    'фильтрация объектов чертежа (результат список StructureElement)
+    Public Shared Function getCadastralObject(db As Database, Optional selectionObject As SelectionSet = Nothing, Optional updatePS As Boolean = False, Optional writeTopology As Boolean = False) As List(Of StructureElement)
         Dim result As New List(Of StructureElement)
         If db Is Nothing Then Return result
         ' 1. Определяем источник ObjectId:
@@ -120,12 +120,41 @@ Public Class SelectCadastralObject
                         End If
                     End If
                 End If
+                '=======================================================================================================================
+                'записываем геометрию объекта
+                If writeTopology = True Then
+                    Dim acadTopologySuite As FuncNetTopologySuite = New FuncNetTopologySuite()
+                    If dataCadastralObject.TypeGeometry = StructureElement.typeGeometryObject.polygon Then
+                        If TypeOf acEnt Is Polyline Then
+                            Dim polyline As Polyline = acEnt
+                            Dim polygon As NetTopologySuite.Geometries.Polygon = acadTopologySuite.CreatePolygon(polyline)
+                            dataCadastralObject._geometry = polygon
+                        End If
+                    ElseIf dataCadastralObject.TypeGeometry = StructureElement.typeGeometryObject.line Then
+                        If TypeOf acEnt Is Polyline Then
+                            Dim polyline As Polyline = acEnt
+                            Dim line As NetTopologySuite.Geometries.LineString = acadTopologySuite.CreateLineString(polyline)
+                            dataCadastralObject._geometry = line
+                        End If
+                    ElseIf dataCadastralObject.TypeGeometry = StructureElement.typeGeometryObject.block Then
+                        If TypeOf acEnt Is BlockReference Then
+                            Dim blk As BlockReference = acEnt
+                            Dim point As NetTopologySuite.Geometries.Point = New Geometries.Point(New Coordinate(blk.Position.X, blk.Position.Y))
+                            dataCadastralObject._geometry = point
+                        End If
+                    End If
+                End If
                 result.Add(dataCadastralObject)
             Next
             tr.Commit()
         End Using
         Return result
     End Function
+
+
+
+
+
     'фильтрация всех внутренних островков и участков которые попадают внутрь другого контура
     'возвращает два словаря (1-внутренние островки, 2-участки)
     Public Shared Function getCadastralPolygonByOutCounter(ByVal polyline As Autodesk.AutoCAD.DatabaseServices.Polyline) As List(Of Dictionary(Of Integer, StructureElement))
