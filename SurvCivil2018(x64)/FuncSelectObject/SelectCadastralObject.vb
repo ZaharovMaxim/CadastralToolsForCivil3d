@@ -13,7 +13,7 @@ Imports Application = Autodesk.AutoCAD.ApplicationServices.Application
 
 Public Class SelectCadastralObject
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'фильтрация объектов чертежа (результат список StructureElement)
+    'фильтрация всех объектов чертежа (результат список StructureElement)
     Public Shared Function getCadastralObject(db As Database, Optional selectionObject As SelectionSet = Nothing, Optional updatePS As Boolean = False, Optional writeTopology As Boolean = False) As List(Of StructureElement)
         Dim result As New List(Of StructureElement)
         If db Is Nothing Then Return result
@@ -40,6 +40,7 @@ Public Class SelectCadastralObject
 
         If ids Is Nothing OrElse ids.Length = 0 Then Return result
         ' 2. Одна read-only транзакция на разбор
+        Dim acadTopologySuite As FuncNetTopologySuite = New FuncNetTopologySuite()
         Using tr As Transaction = db.TransactionManager.StartTransaction()
             Dim key As StructureElement.typeGeometryObject
             Dim list As List(Of StructureElement)
@@ -123,7 +124,7 @@ Public Class SelectCadastralObject
                 '=======================================================================================================================
                 'записываем геометрию объекта
                 If writeTopology = True Then
-                    Dim acadTopologySuite As FuncNetTopologySuite = New FuncNetTopologySuite()
+
                     If dataCadastralObject.TypeGeometry = StructureElement.typeGeometryObject.polygon Then
                         If TypeOf acEnt Is Polyline Then
                             Dim polyline As Polyline = acEnt
@@ -150,13 +151,96 @@ Public Class SelectCadastralObject
         End Using
         Return result
     End Function
+    'фильтрация всех объектов которые попадают внутрь другого контура
+    Public Shared Function getCadastralObjectByOutCounter(ByVal polyline As Autodesk.AutoCAD.DatabaseServices.Polyline) As Dictionary(Of String, List(Of StructureElement))
+        ' result(0) — островки, result(1) — участки
+        Dim result As Dictionary(Of String, List(Of StructureElement))
 
+        If polyline Is Nothing Then Return result
+        If polyline.Area <= 0 Then Return result
 
+        Dim acadTopologySuite As New FuncNetTopologySuite()
+        Dim cadastralTopologySuite As New CadastralTools.FuncNetTopologySuite()
 
+        ' --- Расширенные данные родительского контура ---
+        Dim parentCadastralData As StructureElement = Nothing
+        If Not FuncXRecords.getXRecords(polyline, parentCadastralData) Then Return result
+        If parentCadastralData Is Nothing Then Return result
 
+        ' --- Выбор объектов в габаритах контура ---
+        Dim minPt As Point3d = polyline.GeometricExtents.MinPoint
+        Dim maxPt As Point3d = polyline.GeometricExtents.MaxPoint
+        Dim db As Database = polyline.Database
+        Dim acDocEd As Editor = Application.DocumentManager.GetDocument(db).Editor
+        Dim acSSPrompt As PromptSelectionResult = acDocEd.SelectCrossingWindow(minPt, maxPt)
+        If acSSPrompt.Status = PromptStatus.OK Then
+            Dim acSSet As SelectionSet = acSSPrompt.Value
+            If IsNothing(acSSet) Then Return result
+            If acSSet.Count > 0 Then
+                Dim parentPolygon As NetTopologySuite.Geometries.Polygon = acadTopologySuite.CreatePolygon(polyline)
+                If parentPolygon Is Nothing Then Return result
+                Using acTrans As Transaction = db.TransactionManager.StartTransaction()
+                    For Each acSSObj As SelectedObject In acSSet
+                        Try
+                            If acSSObj Is Nothing Then Continue For
+                            Dim acEnt As Entity = TryCast(acTrans.GetObject(acSSObj.ObjectId, OpenMode.ForRead), Entity)
+                            If acEnt Is Nothing Then Continue For
+                            ' --- XData вложенного объекта ---
+                            Dim userCadastralData As StructureElement = Nothing
+                            If Not FuncXRecords.getXRecords(acEnt, userCadastralData) Then Continue For
+                            If userCadastralData Is Nothing Then Continue For
+                            Dim deskObject As String = userCadastralData.Description
+                            Dim positionVertex As NetTopologySuite.Geometries.Geometry = Nothing
+                            If TypeOf acEnt Is Polyline Then
+                                Dim shildPline As Polyline = TryCast(acEnt, Polyline)
+                                If shildPline Is Nothing Then Continue For
+                                If shildPline.Area <= 0 Then Continue For
+                                If shildPline.Area >= polyline.Area Then Continue For
+                                ' --- Проверка вложенности ---
+                                If userCadastralData.TypeGeometry = StructureElement.typeGeometryObject.polygon Then
+                                    Dim shildPolygon As NetTopologySuite.Geometries.Polygon = acadTopologySuite.CreatePolygon(shildPline)
+                                    If shildPolygon Is Nothing Then Continue For
+                                    If Not cadastralTopologySuite.CanUnion(parentPolygon, shildPolygon) Then Continue For
+                                    userCadastralData._geometry = shildPolygon
+                                ElseIf userCadastralData.TypeGeometry = StructureElement.typeGeometryObject.polyline Then
+                                    Dim shildLine As NetTopologySuite.Geometries.LineString = acadTopologySuite.CreateLineString(shildPline)
+                                    If shildLine Is Nothing Then Continue For
+                                    If Not cadastralTopologySuite.DoesLineIntersectPolygon(shildLine, parentPolygon) Then Continue For
+                                    userCadastralData._geometry = shildLine
+                                End If
+                            ElseIf TypeOf acEnt Is BlockReference Then
+                                Dim blk As BlockReference = acEnt
+                                Dim pt As NetTopologySuite.Geometries.Point = New Geometries.Point(blk.Position.X, blk.Position.Y)
+                                If Not cadastralTopologySuite.IsPointInsidePolygon(pt, parentPolygon) Then Continue For
+                                userCadastralData._geometry = pt
+                            ElseIf TypeOf acEnt Is Circle Then
+                                Dim circ As Circle = acEnt
+                                Dim pt As NetTopologySuite.Geometries.Point = New Geometries.Point(circ.Center.X, circ.Center.Y)
+                                If Not cadastralTopologySuite.IsPointInsidePolygon(pt, parentPolygon) Then Continue For
+                                userCadastralData._geometry = pt
+                            ElseIf TypeOf acEnt Is MLeader Then
+                                Dim mleader As MLeader = acEnt
+                                Dim pt As NetTopologySuite.Geometries.Point = New Geometries.Point(mleader.GetFirstVertex(0).X, mleader.GetFirstVertex(0).Y)
+                                If Not cadastralTopologySuite.IsPointInsidePolygon(pt, parentPolygon) Then Continue For
+                                userCadastralData._geometry = pt
+                            End If
+                            If result.ContainsKey(deskObject) = True Then
+                                Dim listObject As List(Of StructureElement) = result.Item(deskObject)
+                                listObject.Add(userCadastralData)
+                                result.Item(deskObject) = listObject
+                            Else
+                                result.Add(deskObject, New List(Of StructureElement) From {userCadastralData})
+                            End If
+                        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                        End Try
+                    Next
+                End Using
+            End If
+        End If
+        Return result
+    End Function
 
-    'фильтрация всех внутренних островков и участков которые попадают внутрь другого контура
-    'возвращает два словаря (1-внутренние островки, 2-участки)
+    'фильтрация всех объектов которые попадают внутрь другого контура, возвращает два словаря (1-внутренние островки, 2-участки)
     Public Shared Function getCadastralPolygonByOutCounter(ByVal polyline As Autodesk.AutoCAD.DatabaseServices.Polyline) As List(Of Dictionary(Of Integer, StructureElement))
         ' result(0) — островки, result(1) — участки
         Dim result As New List(Of Dictionary(Of Integer, StructureElement))()

@@ -44,6 +44,170 @@ Public Class CadastralLeader
             Return False
         End Try
     End Function
+    '=============================================================================================
+    'создать метки
+    <CommandMethod("RestoreLabelCadastralObject")>
+    Public Sub CreateCadastralLabel()
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        Dim ed As Editor = acDoc.Editor
+        Dim db As Database = acDoc.Database
+        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+        'сохраняем документ
+        Try
+            Dim strDWGName As String = acDoc.Name
+            Dim objBase As Object = Application.GetSystemVariable("DWGTITLED")
+            If System.Convert.ToInt16(objBase) > 0 Then
+                Dim obj1 As Object = Application.GetSystemVariable("DBMOD")
+                If Not (System.Convert.ToInt16(obj1) = 0) Then
+                    acDoc.Database.SaveAs(strDWGName, True, DwgVersion.Current, acDoc.Database.SecurityParameters)
+                End If
+            End If
+        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+        End Try
+        'основная директория
+        Dim generalDidectory As String = FuncFiles.getSupportFolderPath("Civil3DToolsUtility")
+        'получаем все слои
+        Dim listLayer As List(Of String) = StyleCadastralObject.getAllLayersDWG(db)
+        'получаем все стили текста
+        Dim listTextStyle As List(Of String) = StyleCadastralObject.getAllTextStyleDwg(db)
+        'шаблон xml
+        Dim putchTemplateXML As String = ""
+        Dim putchTemplateDWG As String = ""
+        Dim labetMleader As String = ""
+        Dim nameTextStyle As String = ""
+        Dim idTextStyle As ObjectId = Nothing
+        'слой для выноски
+        Dim layerMLeader As String = "0"
+        Dim nameStyleMLeader As String = ""
+        Dim idStyleMLeader As ObjectId = Nothing
+        Dim hText As Double = 2
+        Dim mask As String = ""
+        Dim listMaskField As New List(Of String)
+        'описание объекта для которого создаестя выноска
+        Dim deskObject As String = ""
+        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+        'список объектов общий
+        Dim listAllCadastralObject As New List(Of StructureElement)
+        'словарь всех выбранных объектов с распределением по описанию 
+        Dim dictAllCadastralObject As New Dictionary(Of String, List(Of StructureElement))
+        'делаем выбор объектов
+        Dim SelectParcel As PromptSelectionResult = ed.GetSelection()
+        'если выбор состоялся тогда формируем список
+        If SelectParcel.Status = PromptStatus.OK Then
+            Dim acSSetCadastralObject As SelectionSet = SelectParcel.Value
+            listAllCadastralObject = SelectCadastralObject.getCadastralObject(db, acSSetCadastralObject)
+            'сортируем объекты по описанию
+            If listAllCadastralObject.Count > 0 Then
+                dictAllCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectByDesk(listAllCadastralObject)
+            End If
+            If dictAllCadastralObject.Count > 0 Then
+                Dim listTypeObject As List(Of String) = dictAllCadastralObject.Keys.ToList
+                'вызываем форму
+                Dim formCreateLabel As CadastralTools.FormCreateLabelParcels = New CadastralTools.FormCreateLabelParcels(generalDidectory, listLayer, listTextStyle, listTypeObject)
+                formCreateLabel.ShowDialog()
+                If formCreateLabel.boolShow = False Then
+                    MsgBox("Прервано рользователем.")
+                    Exit Sub
+                Else
+                    layerMLeader = formCreateLabel.nameLayer
+                    nameStyleMLeader = formCreateLabel.nameStyleLeder
+                    hText = formCreateLabel.Height
+                    mask = formCreateLabel.maskTextLeader
+                    listMaskField = CadastralTools.DataFormatting.ExtractNamesInAngleBrackets(mask)
+                    putchTemplateXML = formCreateLabel.fileTemplateXML
+                    putchTemplateDWG = putchTemplateXML.Replace(".xml", ".dwg")
+                    nameTextStyle = formCreateLabel.nameTextStyle
+                    deskObject = formCreateLabel.typeObject
+                    labetMleader = formCreateLabel.labelMLeader
+                End If
+            End If
+        End If
+        '===============================================================================================================================
+        'открываем транзакцию
+        Dim tr As Transaction = db.TransactionManager.StartTransaction()
+        Using tr
+            Dim acBlkTbl As BlockTable = tr.GetObject(db.BlockTableId, OpenMode.ForRead)
+            Dim acBlkTblRec As BlockTableRecord = tr.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
+            idTextStyle = StyleCadastralObject.getIDTextStyleByName(db, nameTextStyle)
+            If IsNothing(idTextStyle) = True Then
+                idTextStyle = db.Textstyle
+            ElseIf idTextStyle.IsNull = True Then
+                idTextStyle = db.Textstyle
+            End If
+            Dim styleMleader As CadastralLeaderStyle = New CadastralLeaderStyle()
+            styleMleader.DBDrawing = db
+            styleMleader.TemplateDWG = putchTemplateDWG
+            styleMleader.TemplateXML = putchTemplateXML
+            Dim idLayer As ObjectId = styleMleader.createLayer(layerMLeader)
+            If IsNothing(idLayer) = False Then
+                If idLayer.IsNull = False Then
+                    styleMleader.NameLayer = layerMLeader
+                End If
+            End If
+            idStyleMLeader = CadastralLeaderStyle.getStyleId(db, nameStyleMLeader)
+            If IsNothing(idStyleMLeader) = True Then
+                Dim boolCopyStyles As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(putchTemplateDWG, nameStyleMLeader, False)
+            ElseIf idStyleMLeader.IsNull = True Then
+                Dim boolCopyStyles As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(putchTemplateDWG, nameStyleMLeader, False)
+            End If
+            idStyleMLeader = CadastralLeaderStyle.getStyleId(db, nameStyleMLeader)
+            If IsNothing(idStyleMLeader) = False Then
+                If idStyleMLeader.IsNull = False Then
+                    styleMleader.IDLeaderStyle = idStyleMLeader
+                End If
+            End If
+            idTextStyle = StyleCadastralObject.getIDTextStyleByName(db, nameTextStyle)
+            styleMleader.TextStyleLeader = idTextStyle
+            styleMleader.Label = labetMleader
+            'копируем таблицу PS
+            Dim idTablePs As ObjectId = FuncPropertySet.FuncReturnIDDictSetProperties("PROJECT_LABEL")
+            If idTablePs.IsNull = True Then
+                idTablePs = FuncPropertySet.FuncCreateTablePSByXML(putchTemplateXML, "PROJECT_LABEL")
+            End If
+            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+            Dim acadTopologySuite As FuncNetTopologySuite = New FuncNetTopologySuite()
+            Dim cadastralTopologySuite As CadastralTools.FuncNetTopologySuite = New CadastralTools.FuncNetTopologySuite
+            'смотрим тип объектов
+            If dictAllCadastralObject.ContainsKey(deskObject) = True Then
+                'получаем нужный тип объектов (если это полигоны, то еще с учетом дырок, если они там есть
+                Dim dictCadastralObject As List(Of StructureElement) = dictAllCadastralObject.Item(deskObject)
+                If dictCadastralObject.Count > 0 Then
+                    Dim listObjectNumber As List(Of Integer) = CadastralTools.SelectCadastralObject.getNumberCadastralObject(dictCadastralObject)
+                    If listObjectNumber.Count > 0 Then
+                        For i As Integer = 0 To listObjectNumber.Count - 1
+                            Dim numberObject As Integer = listObjectNumber(i)
+                            Dim dictCounters As Dictionary(Of Integer, StructureElement) = CadastralTools.SelectCadastralObject.getCountersCadastralObjectByNumber(numberObject, deskObject, dictCadastralObject)
+                            If dictCounters.Count > 0 Then
+                                For j As Integer = 0 To dictCounters.Count - 1
+                                    Dim userCounterData As StructureElement = dictCounters(j)
+                                    Dim hgCounter As String = userCounterData.IdObject
+                                    Dim idCounter As ObjectId = AcadDataBase.getObjectIDByHandle(hgCounter)
+                                    Dim entCounter As Entity = tr.GetObject(idCounter, OpenMode.ForRead)
+                                    If userCounterData.TypeGeometry = StructureElement.typeGeometryObject.polygon Then
+                                        Dim polyCounter As Autodesk.AutoCAD.DatabaseServices.Polyline = entCounter
+                                        Dim dictElementCounter As Dictionary(Of String, List(Of StructureElement)) = SelectCadastralObject.getCadastralObjectByOutCounter(polyCounter)
+                                        'вычисляем площадь полигона
+
+
+                                    End If
+                                Next j
+                            End If
+                        Next i
+                    End If
+
+
+
+
+                    'CreateCadastralLeaders(dictCadastralObject, styleMleader, mask, listLeader, idTablePs)
+                End If
+            End If
+            tr.Commit()
+        End Using
+    End Sub
+
+
+
+
 
     '=============================================================================================
     'восстановить метки для участков
@@ -168,6 +332,7 @@ Public Class CadastralLeader
             End Using
         End Using
     End Sub
+
     Public Sub CreateCadastralLeaders(ByVal dictCadastralObject As Dictionary(Of String, List(Of NetTopologySuite.Geometries.Geometry)), ByRef leaderCadastralStyle As CadastralLeaderStyle, ByVal mask As String, ByRef listLeader As Dictionary(Of String, CadastralTools.StructureElement), ByVal idPSTable As ObjectId)
         If IsNothing(leaderCadastralStyle) = True Then Exit Sub
         Dim db As Database = leaderCadastralStyle.DBDrawing
