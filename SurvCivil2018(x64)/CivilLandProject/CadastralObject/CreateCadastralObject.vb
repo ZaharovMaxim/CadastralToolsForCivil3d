@@ -382,7 +382,6 @@ Public Class CreateCadastralObject
                                                 End If
                                                 styleLeaderObject.setLeaderStyle(acMleader)
                                                 WriteManualLeader(tr, acMleader, dataCadastralObject, parentLeader, deskLeader, globalMaskLeader, fileTemlateXML1, IDLabelPSTable)
-
                                             End If
                                         End If
                                     End If
