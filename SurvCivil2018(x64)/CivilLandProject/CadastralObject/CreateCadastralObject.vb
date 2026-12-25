@@ -792,7 +792,7 @@ Public Class CreateCadastralObject
             Function(item) item.TypeGeometry = parent.TypeGeometry AndAlso item.TablePS = parent.TablePS AndAlso
                 item.TableObject = parent.TableObject AndAlso item.IdObject <> parent.IdObject AndAlso
                 If(noGroup, String.IsNullOrWhiteSpace(item.IdStructure) OrElse item.IdStructure = "-", item.IdStructure = parent.IdStructure)).ToList()
-        For Each pair In CadastralTools.SelectCadastralObject.getCountersCadastralObjectByNumber(parcelNumber, parent.Description, candidates)
+        For Each pair In CadastralTools.SelectCadastralObject.getCadastralObjectCountersByNumber(parcelNumber, parent.Description, candidates)
             If pair.Key <= 0 OrElse pair.Key >= 10000000 Then Continue For
             If result.ContainsKey(pair.Key) Then Throw New InvalidOperationException("Повторяется номер контура " & pair.Key)
             result.Add(pair.Key, pair.Value)
