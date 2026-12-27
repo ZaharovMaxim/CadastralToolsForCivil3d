@@ -60,7 +60,7 @@ Public Class ReadCoordinatesParcelByExcel
                         Using tr1
                             Dim acBlkTbl As BlockTable = tr1.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
                             If acBlkTbl.Has("PROJECT_POINT") = False Then
-                                Dim boolCopyBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(fileDWG, "PROJECT_POINT")
+                                Dim boolCopyBlk As Boolean = StyleCadastralBlock.CopyBlockReferenceByDestDraw(fileDWG, "PROJECT_POINT")
                                 If boolCopyBlk = True Then
                                     PutchTemplateFile = fileDWG
                                     tr1.Commit()

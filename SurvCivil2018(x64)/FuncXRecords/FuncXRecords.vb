@@ -7,11 +7,20 @@ Imports CadastralTools
 Imports Autodesk.AutoCAD.Runtime
 Imports Newtonsoft.Json.Linq
 Imports Newtonsoft.Json
+
+''' <summary>Читает и записывает StructureElement в именованных Xrecord словаря расширения примитива DWG.</summary>
+''' <remarks>По умолчанию используется PROJECT_STRUCTURES. Вторая таблица CADASTRAL_OBJECT хранится
+''' отдельно. Длинные значения KeyParameter разбиваются на части, остальные поля записываются целиком.
+''' Класс не изменяет таблицы PropertySet и не сохраняет DWG на диск.</remarks>
 Public Class FuncXRecords
+
+    ''' <summary>Связывает служебные поля PropertySet с полями StructureElement.
+    ''' GLOBALID и IDRNG соответствуют одному полю IdStructure.</summary>
     Private Shared ReadOnly serviceFields As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase) From {
         {"LABEL", "Description"}, {"NOTE", "Note"}, {"LOCALID", "IdElement"},
         {"GLOBALID", "IdStructure"}, {"IDRNG", "IdStructure"}}
 
+    ''' <summary>Максимальная длина строки при записи KeyParameter в байтах UTF-8 с учётом имени поля и знака равенства.</summary>
     Private Const MaxStringBytes As Integer = 240
     Private Const ParameterName As String = "KeyParameter"
     Private Const PartPrefix As String = ParameterName & "_"
@@ -19,7 +28,12 @@ Public Class FuncXRecords
     Private Const EncodingName As String = PartPrefix & "Encoding"
     Private Shared ReadOnly Utf8 As New System.Text.UTF8Encoding(False, True)
 
-    ' Сохраняем исходный текст, включая пробелы и даты. Пересобираем JSON только при удалении ListCoord.
+    ''' <summary>Подготавливает значение KeyParameter к записи и удаляет свойство ListCoord
+    ''' из корня JSON-объекта, чтобы не дублировать координаты примитива.</summary>
+    ''' <param name="value">Исходный текст или JSON из StructureElement.KeyParameter.</param>
+    ''' <returns>Пустая строка для Nothing. При удалении ListCoord возвращает компактный JSON.
+    ''' В остальных случаях сохраняет исходный текст, включая пробелы.</returns>
+    ''' <exception cref="System.ArgumentException">В строке присутствует нулевой символ.</exception>
     Private Shared Function PrepareKeyParameter(value As String) As String
         If String.IsNullOrEmpty(value) Then Return String.Empty
         If value.IndexOf(ChrW(0)) >= 0 Then Throw New ArgumentException("В KeyParameter недопустим нулевой символ.")
@@ -32,8 +46,13 @@ Public Class FuncXRecords
         Return value
     End Function
 
-    ''' <summary>Лимит учитывает имя поля и знак равенства. Нумерация с 1, минимум три цифры.
-    ''' Граница фрагмента всегда проходит перед началом следующего символа UTF-8.</summary>
+    ''' <summary>Добавляет KeyParameter в буфер Xrecord одной строкой или последовательностью частей.</summary>
+    ''' <param name="rb">Буфер, в который добавляются поля. Освобождает его вызывающий код.</param>
+    ''' <param name="value">Значение после обработки методом PrepareKeyParameter.</param>
+    ''' <remarks>Если строка вместе с префиксом занимает до 240 байт UTF-8, используется поле KeyParameter.
+    ''' Для более длинных значений записываются KeyParameter_Count и части KeyParameter_001, KeyParameter_002
+    ''' и далее. Граница части не разрывает символ UTF-8. Если длинный текст содержит суррогатные пары,
+    ''' байты UTF-8 кодируются в Base64 с указанием KeyParameter_Encoding.</remarks>
     Private Shared Sub WriteKeyParameter(rb As ResultBuffer, value As String)
         Const prefix As String = ParameterName & "="
         Dim bytes = Utf8.GetBytes(value)
@@ -70,6 +89,10 @@ Public Class FuncXRecords
         Next
     End Sub
 
+    ''' <summary>Проверяет, относится ли поле к представлению KeyParameter в Xrecord.</summary>
+    ''' <param name="name">Имя поля без знака равенства и значения.</param>
+    ''' <returns>True для KeyParameter, полей количества и кодировки, а также частей с цифровым суффиксом.
+    ''' Регистр не учитывается. Корректность номеров проверяет ReadKeyParameter.</returns>
     Private Shared Function IsParameterField(name As String) As Boolean
         If name.Equals(ParameterName, StringComparison.OrdinalIgnoreCase) OrElse
            name.Equals(EncodingName, StringComparison.OrdinalIgnoreCase) OrElse
@@ -82,8 +105,14 @@ Public Class FuncXRecords
         Return True
     End Function
 
-    ''' <summary>Читает старую строку любой длины либо полный комплект пронумерованных частей.
-    ''' При повреждении записи вызывающий код прекращает чтение или запись до изменения Xrecord.</summary>
+    ''' <summary>Восстанавливает KeyParameter из одиночного поля или полного набора пронумерованных частей.</summary>
+    ''' <param name="rb">Буфер существующей записи. Порядок следования частей в буфере не важен.</param>
+    ''' <returns>Исходный текст после объединения частей и декодирования Base64, если оно применялось.
+    ''' При отсутствии полей KeyParameter возвращает пустую строку.</returns>
+    ''' <exception cref="System.IO.InvalidDataException">Смешаны два формата, нарушена нумерация,
+    ''' отсутствуют части, обнаружены повторы или неверные служебные поля.</exception>
+    ''' <exception cref="System.FormatException">Значение с пометкой Base64 содержит некорректные данные.</exception>
+    ''' <exception cref="System.Text.DecoderFallbackException">Декодированные байты не образуют текст UTF-8.</exception>
     Private Shared Function ReadKeyParameter(rb As ResultBuffer) As String
         Dim original As String = Nothing
         Dim encoded As Boolean = False
@@ -134,8 +163,20 @@ Public Class FuncXRecords
         Return result.ToString()
     End Function
 
-    ''' <summary>Обновляет PROJECT_STRUCTURES в транзакции вызывающего кода, в том числе в заблокированной Xref.
-    ''' Возвращает записанные поля для обновления дерева только после успешного сохранения DWG.</summary>
+    ''' <summary>Обновляет отдельные поля существующей записи PROJECT_STRUCTURES, сохраняя остальные данные.</summary>
+    ''' <param name="tr">Транзакция базы объекта. Её подтверждает или отменяет вызывающий код.</param>
+    ''' <param name="ent">Примитив с существующим StructureElement и доступной для записи записью Xrecord.</param>
+    ''' <param name="table">Ожидаемое имя таблицы tablePS. Пустое имя в самой записи трактуется как OBJECT.</param>
+    ''' <param name="changes">Изменения по именам полей PropertySet. LABEL задаёт Description, NOTE — Note,
+    ''' LOCALID — IdElement, GLOBALID и IDRNG — IdStructure. Остальные значения попадают в JSON KeyParameter.</param>
+    ''' <returns>Словарь обновлённых полей StructureElement с новым значением KeyParameter.
+    ''' Для обновления интерфейса используйте его после успешного сохранения изменений.</returns>
+    ''' <remarks>Метод изменяет только Xrecord. Доступ к внешней ссылке, запись PropertySet и сохранение
+    ''' DWG обеспечивает вызывающий код. Непустой KeyParameter должен содержать JSON-объект.</remarks>
+    ''' <exception cref="System.InvalidOperationException">Запись отсутствует или пуста, имя таблицы
+    ''' изменилось либо переданы разные значения GLOBALID и IDRNG.</exception>
+    ''' <exception cref="System.IO.InvalidDataException">Нарушена структура частей KeyParameter.</exception>
+    ''' <exception cref="Newtonsoft.Json.JsonReaderException">Не удалось прочитать JSON-объект параметров.</exception>
     Public Shared Function UpdateStructureProperties(tr As Transaction, ent As Entity, table As String,
                                                     changes As IDictionary(Of String, String)) As Dictionary(Of String, String)
         If ent.ExtensionDictionary.IsNull Then Throw New InvalidOperationException("У объекта отсутствует StructureElement.")
@@ -201,7 +242,17 @@ Public Class FuncXRecords
         Return updates
     End Function
 
-    'чтение данных XRecords из примитива
+
+    ''' <summary>Читает StructureElement из указанной записи словаря расширения примитива
+    ''' в собственной транзакции чтения.</summary>
+    ''' <param name="entity">Примитив, которому принадлежит запись.</param>
+    ''' <param name="dataXRecord">При успехе получает прочитанный StructureElement. При неудаче получает Nothing.</param>
+    ''' <param name="nameTableXRecords">Имя записи в словаре. По умолчанию PROJECT_STRUCTURES.</param>
+    ''' <param name="db">База примитива. Если она не передана, используется entity.Database.</param>
+    ''' <returns>True, если запись прочитана. False при отсутствии объекта, базы, словаря или записи,
+    ''' а также при ошибке восстановления параметров.</returns>
+    ''' <remarks>IdObject берётся из текущего Handle примитива, PathDataBase — из имени файла базы.
+    ''' В значениях полей сохраняются пробелы и знаки равенства после первого разделителя.</remarks>
     Public Shared Function getXRecords(ByVal entity As Entity, ByRef dataXRecord As StructureElement, Optional nameTableXRecords As StructureElement.tableXRecords = StructureElement.tableXRecords.PROJECT_STRUCTURES, Optional db As Database = Nothing) As Boolean
         dataXRecord = Nothing
         If entity Is Nothing Then Return False
@@ -273,7 +324,16 @@ Public Class FuncXRecords
             Return False
         End Try
     End Function
-    'запись данных в примитив
+
+    ''' <summary>Создаёт или полностью заменяет именованную запись StructureElement в собственной транзакции.</summary>
+    ''' <param name="entityObject">Примитив с действующим ObjectId, доступный для записи.</param>
+    ''' <param name="dataRecords">Данные для записи. Исходное значение KeyParameter в объекте не меняется.</param>
+    ''' <param name="tableXRecords">Ключ записи в словаре расширения. По умолчанию PROJECT_STRUCTURES.</param>
+    ''' <param name="db">База для открытия транзакции. По умолчанию используется entityObject.Database.</param>
+    ''' <returns>True после подтверждения транзакции. False, если входных данных недостаточно
+    ''' или записать объект не удалось.</returns>
+    ''' <remarks>Словарь расширения при необходимости создаётся. Другие записи словаря сохраняются.
+    ''' Для частичного изменения полей PROJECT_STRUCTURES используйте UpdateStructureProperties.</remarks>
     Public Shared Function setXRecords(ByRef entityObject As Entity, ByRef dataRecords As StructureElement, Optional ByVal tableXRecords As CadastralTools.StructureElement.tableXRecords = CadastralTools.StructureElement.tableXRecords.PROJECT_STRUCTURES, Optional db As Database = Nothing) As Boolean
 
         If entityObject Is Nothing OrElse dataRecords Is Nothing Then Return False
@@ -293,7 +353,14 @@ Public Class FuncXRecords
         End Try
     End Function
 
-    'перегрузка: запись XRecords во ВНЕШНЕЙ транзакции (без своей транзакции — для пакетных операций)
+    ''' <summary>Записывает StructureElement в транзакции вызывающего кода для пакетной обработки примитивов.</summary>
+    ''' <param name="entityObject">Примитив из той же базы, что и переданная транзакция.</param>
+    ''' <param name="dataRecords">Полный набор данных для замены или создания записи.</param>
+    ''' <param name="tr">Открытая транзакция. Метод не подтверждает, не отменяет и не освобождает её.</param>
+    ''' <param name="tableXRecords">Ключ записи. По умолчанию PROJECT_STRUCTURES.</param>
+    ''' <returns>True, если данные переданы в Xrecord. При False вызывающий код решает,
+    ''' нужно ли отменить транзакцию.</returns>
+    ''' <remarks>Измеренное время операции добавляется в PerfReport под именем xrecords.</remarks>
     Public Shared Function setXRecords(ByRef entityObject As Entity, ByRef dataRecords As StructureElement, ByVal tr As Transaction, Optional ByVal tableXRecords As CadastralTools.StructureElement.tableXRecords = CadastralTools.StructureElement.tableXRecords.PROJECT_STRUCTURES) As Boolean
         If entityObject Is Nothing OrElse dataRecords Is Nothing OrElse tr Is Nothing Then Return False
         PerfReport.Sw.Restart()
@@ -308,7 +375,15 @@ Public Class FuncXRecords
         End Try
     End Function
 
-    ' Обе перегрузки используют один формат. Транзакцию завершает только её владелец.
+    ''' <summary>Формирует единый для обеих перегрузок setXRecords буфер и записывает его
+    ''' в словарь расширения примитива.</summary>
+    ''' <param name="tr">Транзакция, в которой открываются примитив, словарь и Xrecord.</param>
+    ''' <param name="entityObject">Примитив, из Handle которого берётся фактический IdObject.</param>
+    ''' <param name="dataRecords">Поля StructureElement для сохранения. Путь к файлу базы не записывается.</param>
+    ''' <param name="tableXRecords">Ключ создаваемой или заменяемой записи.</param>
+    ''' <returns>True после присвоения данных. False, если объект не удалось получить как Entity.</returns>
+    ''' <remarks>Перед заменой проверяет, можно ли восстановить прежний KeyParameter. Ошибки передаются
+    ''' вызвавшей перегрузке setXRecords. Транзакция остаётся открытой.</remarks>
     Private Shared Function WriteStructure(tr As Transaction, entityObject As Entity, dataRecords As StructureElement,
                                            tableXRecords As StructureElement.tableXRecords) As Boolean
         Dim name = tableXRecords.ToString()
@@ -348,6 +423,11 @@ Public Class FuncXRecords
         End Using
     End Function
 
+    ''' <summary>Добавляет в буфер Xrecord одно строковое поле в формате имя=значение с кодом DXF 1000.</summary>
+    ''' <param name="rb">Формируемый буфер записи.</param>
+    ''' <param name="name">Имя поля без разделителя.</param>
+    ''' <param name="value">Значение поля. Nothing заменяется пустой строкой.</param>
+    ''' <remarks>Деление строки на части выполняется отдельно только для KeyParameter.</remarks>
     Private Shared Sub AddField(rb As ResultBuffer, name As String, value As String)
         rb.Add(New TypedValue(DxfCode.ExtendedDataAsciiString, name & "=" & If(value, String.Empty)))
     End Sub

@@ -2069,7 +2069,7 @@ Public Class TOPOSymbols
                                                         NameBlk = ArrayPropBlk(1, i)
                                                         If IsNothing(NameBlk) = False Then
                                                             If NameBlk.Trim.Length > 0 Then
-                                                                Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PutchFileTemplateDwg, NameBlk)
+                                                                Dim boolInsRefBlk As Boolean = StyleCadastralBlock.CopyBlockReferenceByDestDraw(PutchFileTemplateDwg, NameBlk)
                                                                 Exit For
                                                             End If
                                                         End If
@@ -2208,9 +2208,9 @@ line6:
                             cadastralStyle.DBDrawing = acCurDb
                             cadastralStyle.TemplateDWG = putchFileDWG
                             cadastralStyle.TemplateXML = putchFileXML
-                            Dim cadastralLineStyle As CadastralPolylineStyle = Nothing
-                            Dim cadastralBlockStyle As CadastralBlockStyle = Nothing
-                            Dim cadastralLeaderStyle As CadastralLeaderStyle = Nothing
+                            Dim cadastralLineStyle As StyleCadastralPolyline = Nothing
+                            Dim selectedBlockStyle As StyleCadastralBlock = Nothing
+                            Dim selectedMLeaderStyle As StyleCadastralMLeader = Nothing
                             Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
                                 If IsArray(ArrayParametrZn) = True Then
                                     For i As Integer = 0 To ArrayParametrZn.GetUpperBound(1)
@@ -2221,7 +2221,7 @@ line6:
                                                 If dataField Like "Name" Then
                                                     If typeZn = typeGeometryObject.line Or typeZn = typeGeometryObject.polygon Or typeZn = typeGeometryObject.polyline Then
                                                         'копируем тип линии
-                                                        cadastralLineStyle = New CadastralPolylineStyle()
+                                                        cadastralLineStyle = New StyleCadastralPolyline()
                                                         cadastralLineStyle.DBDrawing = acCurDb
                                                         cadastralLineStyle.TemplateDWG = putchFileDWG
                                                         cadastralLineStyle.TemplateXML = putchFileXML
@@ -2252,7 +2252,7 @@ line6:
                                                         'копируем определение блока
                                                         Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
                                                         If acBlkTbl.Has(val) = False Then
-                                                            Dim boolinsBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(putchFileDWG, val)
+                                                            Dim boolinsBlk As Boolean = StyleCadastralBlock.CopyBlockReferenceByDestDraw(putchFileDWG, val)
                                                         End If
                                                     ElseIf typeZn = typeGeometryObject.leader Then
                                                         'копируем стиль мультилинии
@@ -2262,14 +2262,14 @@ line6:
                                                         End If
                                                     ElseIf typeZn = typeGeometryObject.mLine Then
                                                         'копируем стиль мультивыноски
-                                                        Dim IDMLeaderStyles As ObjectId = CadastralLeaderStyle.getStyleId(acCurDb, val)
+                                                        Dim IDMLeaderStyles As ObjectId = StyleCadastralMLeader.getStyleId(acCurDb, val)
                                                         If IsNothing(IDMLeaderStyles) = True Then
-                                                            Dim boolStyleMLeader As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(putchFileDWG, val)
+                                                            Dim boolStyleMLeader As Boolean = StyleCadastralMLeader.copyStyleMLeaderDestDraw(putchFileDWG, val)
                                                         ElseIf IDMLeaderStyles.IsNull = True Then
-                                                            Dim boolStyleMLeader As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(putchFileDWG, val)
+                                                            Dim boolStyleMLeader As Boolean = StyleCadastralMLeader.copyStyleMLeaderDestDraw(putchFileDWG, val)
                                                         Else
                                                             If UserProperties.CheboxStyle.IsChecked = True Then
-                                                                Dim boolStyleMLeader As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(putchFileDWG, val, True)
+                                                                Dim boolStyleMLeader As Boolean = StyleCadastralMLeader.copyStyleMLeaderDestDraw(putchFileDWG, val, True)
                                                             End If
                                                         End If
                                                     ElseIf typeZn = typeGeometryObject.table Then
@@ -3199,7 +3199,7 @@ line6:
                                                 ' В таблице после записи уже будет номер следующего контура.
                                                 Dim dictAttrib As Dictionary(Of String, String) = Nothing
                                                 createCadastralData(acBlkObj, listPropertiesObject, dictAttrib)
-                                                Dim boolUpdateAttrib As Boolean = AttributeCadastralBlock.UpdateAttributesInBlockReference(acCurDb, acBlkObj, dictAttrib)
+                                                Dim boolUpdateAttrib As Boolean = StyleCadastralAttributeBlock.UpdateAttributesInBlockReference(acCurDb, acBlkObj, dictAttrib)
                                             End If
                                         End If
                                     Catch ex As Autodesk.AutoCAD.Runtime.Exception

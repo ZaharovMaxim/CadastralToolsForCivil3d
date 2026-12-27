@@ -3367,7 +3367,8 @@ Public Class ListProjectParcels
                 ReDim Preserve arrayTbl(1, 0)
                 arrayTbl(0, 0) = "LAND_CADASTRAL_PARCEL"
                 Dim listCadastralPolygon As Dictionary(Of String, Polygon) = New Dictionary(Of String, Polygon)
-                Dim netTopo As FuncNetTopologySuite = New FuncNetTopologySuite
+                Dim netTopo As AcadNetTopologySuite = New AcadNetTopologySuite
+                Dim cadastralNetTopo As CadastralTools.FuncNetTopologySuite = New CadastralTools.FuncNetTopologySuite
                 For Each id As ObjectId In btr
                     If id.IsNull = False Then
                         Dim ent As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(id, OpenMode.ForRead) 'открываем объект на чтение
@@ -3474,9 +3475,9 @@ Public Class ListProjectParcels
                                 For j As Integer = 0 To listCadastralPolygon.Count - 1
                                     Dim keyHandle As String = listCadastralPolygon.ElementAt(j).Key
                                     Dim cadParcelPolygon As Polygon = listCadastralPolygon.ElementAt(j).Value
-                                    Dim boolIntersect As Boolean = netTopo.DoPolygonsIntersect(userPolugon, cadParcelPolygon)
+                                    Dim boolIntersect As Boolean = cadastralNetTopo.DoPolygonsIntersect(userPolugon, cadParcelPolygon)
                                     If boolIntersect = True Then
-                                        Dim geo As Geometry = netTopo.GetIntersection(userPolugon, cadParcelPolygon)
+                                        Dim geo As Geometry = cadastralNetTopo.GetIntersection(userPolugon, cadParcelPolygon)
                                         If geo.Area > 1 Then
                                             Dim id As ObjectId = AcadFunction.FuncReturnObjectID(keyHandle)
                                             Dim cadParcel As Polyline = id.GetObject(OpenMode.ForRead)
@@ -3767,7 +3768,8 @@ Public Class ListProjectParcels
         End Try
         '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
         '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        Dim netTopo As FuncNetTopologySuite = New FuncNetTopologySuite
+        Dim netTopo As AcadNetTopologySuite = New AcadNetTopologySuite
+        Dim cadastralTopo As CadastralTools.FuncNetTopologySuite = New CadastralTools.FuncNetTopologySuite
         Dim tr As Transaction = db.TransactionManager.StartTransaction()
         '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
         Try
@@ -3876,9 +3878,9 @@ Public Class ListProjectParcels
                             Dim totalAreaIntersect As Double = 0
                             For j As Integer = 0 To listProjectPolygon.Count - 1
                                 Dim projectPolygon As Polygon = listProjectPolygon(j)
-                                Dim boolIntersect As Boolean = netTopo.DoPolygonsIntersect(cadastrPolugon, projectPolygon)
+                                Dim boolIntersect As Boolean = cadastralTopo.DoPolygonsIntersect(cadastrPolugon, projectPolygon)
                                 If boolIntersect = True Then
-                                    Dim geoIntersect As Geometry = netTopo.GetIntersection(cadastrPolugon, projectPolygon)
+                                    Dim geoIntersect As Geometry = cadastralTopo.GetIntersection(cadastrPolugon, projectPolygon)
                                     If geoIntersect.Area > 0 Then
                                         totalAreaIntersect += geoIntersect.Area
                                     End If

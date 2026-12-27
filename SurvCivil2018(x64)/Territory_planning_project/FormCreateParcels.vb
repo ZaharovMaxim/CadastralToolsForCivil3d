@@ -458,7 +458,7 @@ Public Class FormCreateParcels
                                             idMleaderStyle = mlstyles.GetAt(NameStyleMleader)
                                             boolCopyMleader = False
                                         Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                                            boolCopyMleader = CadastralLeaderStyle.copyStyleMLeaderDestDraw(PutchTemlateDwg, NameStyleMleader)
+                                            boolCopyMleader = StyleCadastralMLeader.copyStyleMLeaderDestDraw(PutchTemlateDwg, NameStyleMleader)
                                         End Try
                                         If boolCopyMleader = True Then
                                             Try

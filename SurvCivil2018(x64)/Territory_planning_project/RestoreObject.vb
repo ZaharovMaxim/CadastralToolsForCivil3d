@@ -133,7 +133,8 @@ Public Class RestoreObject
             End If
         Catch ex As Autodesk.AutoCAD.Runtime.Exception
         End Try
-        Dim netSuiteTopo As FuncNetTopologySuite = New FuncNetTopologySuite
+        Dim netSuiteTopo As AcadNetTopologySuite = New AcadNetTopologySuite
+        Dim acadTopo As CadastralTools.FuncNetTopologySuite = New CadastralTools.FuncNetTopologySuite
         Dim tr As Transaction = db.TransactionManager.StartTransaction()
         '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
         Using tr
@@ -190,7 +191,7 @@ Public Class RestoreObject
                             Dim boolFindTable As Boolean = FuncPropertySet.FuncReadAllDataSetTables(acPoly, nameTablePS)
                             If nameTablePS.Length > 0 Then
                                 Dim netPolygon As NetTopologySuite.Geometries.Polygon = netSuiteTopo.CreatePolygon(acPoly)
-                                Dim inPoint As NetTopologySuite.Geometries.Point = netSuiteTopo.GetInteriorPoint(netPolygon)
+                                Dim inPoint As NetTopologySuite.Geometries.Point = acadTopo.GetInteriorPoint(netPolygon)
                                 Dim pt3d As Point3d = New Point3d(inPoint.X, inPoint.Y, 0)
                                 Dim pt As Point3d = alignPoly.GetClosestPointTo(pt3d, True)
                                 Dim dist As Double = alignPoly.GetDistAtPoint(pt)
@@ -525,11 +526,11 @@ Line1:
             End If
             If IsNothing(idStyle) = True Then
                 If File.Exists(templateDWG) = True Then
-                    Dim boolCopyMleaderStyle As Boolean = CadastralLeaderStyle.copyLayerDestDraw(templateDWG, styleMLeader, False)
+                    Dim boolCopyMleaderStyle As Boolean = StyleCadastralMLeader.copyLayerDestDraw(templateDWG, styleMLeader, False)
                 End If
             ElseIf idStyle.IsNull = True Then
                 If File.Exists(templateDWG) = True Then
-                    Dim boolCopyMleaderStyle As Boolean = CadastralLeaderStyle.copyLayerDestDraw(templateDWG, styleMLeader, False)
+                    Dim boolCopyMleaderStyle As Boolean = StyleCadastralMLeader.copyLayerDestDraw(templateDWG, styleMLeader, False)
                 End If
             End If
             Dim acTextTbl As TextStyleTable = tr.GetObject(db.TextStyleTableId, OpenMode.ForRead)

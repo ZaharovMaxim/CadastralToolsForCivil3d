@@ -12,8 +12,14 @@ Imports NetTopologySuite.Geometries
 Imports Application = Autodesk.AutoCAD.ApplicationServices.Application
 
 Public Class SelectCadastralObject
-    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'фильтрация всех объектов чертежа (результат список StructureElement)
+    ''' <summary>
+    ''' Функция получает все объекты чертежа с xDtata=StructureElement
+    ''' </summary>
+    ''' <param name="db">Чертеж dwg.</param>
+    ''' <param name="selectionObject">Контейнер с выбранными объектами (если он пустой идет выборка по всему db).</param>
+    ''' <param name="updatePS">обновить все поря PropertySet из StructureElement.KeyParameter.</param>
+    ''' <param name="writeTopology">записать геометрию объекта в StructureElement._geometry.</param>
+    ''' <returns>Возвращает список объектов чертела в виде List=StructureElement.</returns>
     Public Shared Function getCadastralObject(db As Database, Optional selectionObject As SelectionSet = Nothing, Optional updatePS As Boolean = False, Optional writeTopology As Boolean = False) As List(Of StructureElement)
         Dim result As New List(Of StructureElement)
         If db Is Nothing Then Return result
@@ -40,10 +46,8 @@ Public Class SelectCadastralObject
 
         If ids Is Nothing OrElse ids.Length = 0 Then Return result
         ' 2. Одна read-only транзакция на разбор
-        Dim acadTopologySuite As FuncNetTopologySuite = New FuncNetTopologySuite()
+        Dim acadTopologySuite As AcadNetTopologySuite = New AcadNetTopologySuite()
         Using tr As Transaction = db.TransactionManager.StartTransaction()
-            Dim key As StructureElement.typeGeometryObject
-            Dim list As List(Of StructureElement)
             Dim dataCadastralObject As StructureElement
             For Each id As ObjectId In ids
                 Dim acEnt As Entity = TryCast(tr.GetObject(id, OpenMode.ForRead, False), Entity)
@@ -51,27 +55,29 @@ Public Class SelectCadastralObject
                 dataCadastralObject = Nothing
                 If Not FuncXRecords.getXRecords(acEnt, dataCadastralObject) Then Continue For
                 If dataCadastralObject Is Nothing Then Continue For
+                '=======================================================================================================================
+                'обновить все поря PropertySet из StructureElement.KeyParameter
                 If updatePS = True Then
                     Dim dictParam As New Dictionary(Of String, String)
                     'получаем таблицу PS и пытаемся обновить данные KeyParameter
                     Dim tablePS As String = dataCadastralObject.TablePS
                     If IsNothing(tablePS) = False Then
                         'читаем PropertySet
-                        Dim setIds As ObjectIdCollection = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(acEnt)
+                        Dim setIds As ObjectIdCollection = Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(acEnt)
                         If IsNothing(setIds) = False Then
                             If setIds.Count > 0 Then
                                 For Each psId As ObjectId In setIds
                                     If IsNothing(psId) Then Continue For
                                     If psId.IsNull = True Then Continue For
                                     Try
-                                        Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet = tr.GetObject(psId, OpenMode.ForRead, False, False)
+                                        Dim pset As Autodesk.Aec.PropertyData.DatabaseServices.PropertySet = tr.GetObject(psId, OpenMode.ForRead, False, False)
                                         If pset.PropertySetDefinitionName Like tablePS Then
-                                            Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
+                                            Dim psetDataColl As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
                                             If IsNothing(psetDataColl) Then Continue For
                                             If psetDataColl.Count > 0 Then
                                                 For i As Integer = 0 To psetDataColl.Count - 1
                                                     Try
-                                                        Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData = psetDataColl.Item(i)
+                                                        Dim pTempData As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetData = psetDataColl.Item(i)
                                                         Dim dataField As String = pset.PropertyIdToName(pTempData.Id) 'имя поля
                                                         If IsNothing(dataField) Then Continue For
                                                         If dataField.Trim.Length = 0 Then Continue For
@@ -124,7 +130,6 @@ Public Class SelectCadastralObject
                 '=======================================================================================================================
                 'записываем геометрию объекта
                 If writeTopology = True Then
-
                     If dataCadastralObject.TypeGeometry = StructureElement.typeGeometryObject.polygon Then
                         If TypeOf acEnt Is Polyline Then
                             Dim polyline As Polyline = acEnt
@@ -151,15 +156,18 @@ Public Class SelectCadastralObject
         End Using
         Return result
     End Function
-    'фильтрация всех объектов которые попадают внутрь другого контура
+    ''' <summary>
+    ''' Функция получает все объекты чертежа которые попадают внутрь другого контура с xDtata=StructureElement
+    ''' </summary>
+    ''' <param name="polyline">Внешний контур в котором планируется вести поиск.</param>
+    ''' <returns>Возвращает словарь Key=SeructureElement.Description, Value=список объектов чертела в виде List=StructureElement.</returns>
     Public Shared Function getCadastralObjectByOutCounter(ByVal polyline As Autodesk.AutoCAD.DatabaseServices.Polyline) As Dictionary(Of String, List(Of StructureElement))
-        ' result(0) — островки, result(1) — участки
-        Dim result As Dictionary(Of String, List(Of StructureElement))
+        Dim result As New Dictionary(Of String, List(Of StructureElement))
 
         If polyline Is Nothing Then Return result
         If polyline.Area <= 0 Then Return result
 
-        Dim acadTopologySuite As New FuncNetTopologySuite()
+        Dim acadTopologySuite As New AcadNetTopologySuite()
         Dim cadastralTopologySuite As New CadastralTools.FuncNetTopologySuite()
 
         ' --- Расширенные данные родительского контура ---
@@ -239,8 +247,11 @@ Public Class SelectCadastralObject
         End If
         Return result
     End Function
-
-    'фильтрация всех объектов которые попадают внутрь другого контура, возвращает два словаря (1-внутренние островки, 2-участки)
+    ''' <summary>
+    ''' Функция получает все объекты чертежа которые попадают внутрь другого контура с xDtata=StructureElement
+    ''' </summary>
+    ''' <param name="polyline">Внешний контур в котором планируется вести поиск.</param>
+    ''' <returns>Возвращает два словаря (1-внутренние островки, 2-участки). словарь Key=Номер островка (участка), Value=список объектов чертела в виде List=StructureElement.</returns>
     Public Shared Function getCadastralPolygonByOutCounter(ByVal polyline As Autodesk.AutoCAD.DatabaseServices.Polyline) As List(Of Dictionary(Of Integer, StructureElement))
         ' result(0) — островки, result(1) — участки
         Dim result As New List(Of Dictionary(Of Integer, StructureElement))()
@@ -250,8 +261,8 @@ Public Class SelectCadastralObject
         If polyline Is Nothing Then Return result
         If polyline.Area <= 0 Then Return result
 
-        Dim classTopology As New FuncNetTopologySuite()
-        Dim classNetTopology As New FuncNetTopologySuite()   ' оставлен, если методы разные;
+        Dim classTopology As New AcadNetTopologySuite()
+        Dim cadastralNetTopology As New CadastralTools.FuncNetTopologySuite   ' оставлен, если методы разные;
         ' иначе можно использовать один экземпляр
 
         ' --- Расширенные данные родительского контура ---
@@ -310,11 +321,10 @@ Public Class SelectCadastralObject
                 If userCadastralData Is Nothing Then Continue For
 
                 ' --- Проверка вложенности ---
-                Dim shildPolygon As NetTopologySuite.Geometries.Polygon =
-                    classTopology.CreatePolygon(shildPline)
+                Dim shildPolygon As NetTopologySuite.Geometries.Polygon = classTopology.CreatePolygon(shildPline)
                 If shildPolygon Is Nothing Then Continue For
 
-                If Not classNetTopology.CanUnion(polygon, shildPolygon) Then Continue For
+                If Not cadastralNetTopology.CanUnion(polygon, shildPolygon) Then Continue For
 
                 ' --- Проверка типа таблицы ---
                 Dim tableObject As String = userCadastralData.TableObject
@@ -358,29 +368,34 @@ Public Class SelectCadastralObject
         result.Add(dictParcels)
         Return result
     End Function
-    'функция создает участок с островками
-    Public Shared Function getCadastralPolygonWithHoles(ByVal polyline As Autodesk.AutoCAD.DatabaseServices.Polyline) As Polygon
+    ''' <summary>
+    ''' Функция создает Polygon с учетом объектов которые находятся внутри внешнего контура
+    ''' </summary>
+    ''' <param name="polyline">Внешний контур в котором планируется вести поиск.</param>
+    ''' <returns>Возвращает объект типа Polygon. входящие контура участков и островков не отсортированы.</returns>
+    Public Shared Function getCadastralPolygonWithHoles(ByVal polyline As Autodesk.AutoCAD.DatabaseServices.Polyline, Optional holesOnly As Boolean = False) As Polygon
         Dim result As Polygon = Nothing
 
         If polyline Is Nothing Then Return result
         If polyline.Area <= 0 Then Return result
 
-        Dim classTopology As New FuncNetTopologySuite()
-        Dim classNetTopology As New CadastralTools.FuncNetTopologySuite   ' оставлен, если методы разные;
-        ' иначе можно использовать один экземпляр
+        Dim acadTopologySuite As New AcadNetTopologySuite() 'для преобразования полилинии в полигон
+        Dim cadastralTopologySuite As New CadastralTools.FuncNetTopologySuite 'для вычисления пересечений
 
         ' --- Расширенные данные родительского контура ---
         Dim parentCadastralData As StructureElement = Nothing
         If Not FuncXRecords.getXRecords(polyline, parentCadastralData) Then Return result
         If parentCadastralData Is Nothing Then Return result
 
-        'таблмца родительского объекта
-        Dim tableParentObject As String = parentCadastralData.TableObject
+        'описание родительского объекта
+        Dim deskParentObject As String = parentCadastralData.Description
 
-        Dim polygon As NetTopologySuite.Geometries.Polygon = classTopology.CreatePolygon(polyline)
+        Dim polygon As NetTopologySuite.Geometries.Polygon = acadTopologySuite.CreatePolygon(polyline)
         If polygon Is Nothing Then
             Return result
         End If
+        polygon.UserData = parentCadastralData
+
         ' --- Выбор объектов в габаритах контура ---
         Dim minPt As Point3d = polyline.GeometricExtents.MinPoint
         Dim maxPt As Point3d = polyline.GeometricExtents.MaxPoint
@@ -396,10 +411,11 @@ Public Class SelectCadastralObject
         If acSSet Is Nothing OrElse acSSet.Count = 0 Then
             Return result
         End If
-        ' --- Счётчик для «безымянных» ключей ---
+        ' --- Счётчик для «безымянных» номеров  ---
         Dim errNumber As Integer = 1000000
 
         Using acTrans As Transaction = db.TransactionManager.StartTransaction()
+            Dim dictHoles As New Dictionary(Of Integer, Polygon)()
             For Each acSSObj As SelectedObject In acSSet
                 If acSSObj Is Nothing Then Continue For
 
@@ -416,124 +432,57 @@ Public Class SelectCadastralObject
                 If Not FuncXRecords.getXRecords(shildPline, userCadastralData) Then Continue For
                 If userCadastralData Is Nothing Then Continue For
 
-                ' --- Проверка вложенности ---
-                Dim shildPolygon As NetTopologySuite.Geometries.Polygon =
-                    classTopology.CreatePolygon(shildPline)
+                ' --- Преобразовываем в полигон ---
+                Dim shildPolygon As NetTopologySuite.Geometries.Polygon = acadTopologySuite.CreatePolygon(shildPline)
                 If shildPolygon Is Nothing Then Continue For
-
-                If Not classNetTopology.CanUnion(polygon, shildPolygon) Then Continue For
-
+                shildPolygon.UserData = userCadastralData
+                ' --- Проверка вложенности ---
+                If Not cadastralTopologySuite.CanUnion(polygon, shildPolygon) Then Continue For
                 ' --- Проверка типа таблицы ---
-                Dim tableObject As String = userCadastralData.TableObject
-                If Not (tableObject Like tableParentObject) Then Continue For
+                If userCadastralData.Description Like "Внутренний островок*" Then
+                    If userCadastralData.IdStructure Like parentCadastralData.IdElement Then
+                        ' Ключ островка — ConditionalNumber из JSON, иначе errNumber
+                        Dim keyParam As String = userCadastralData.KeyParameter
+                        Dim strNumber As String = JsonValidator.GetValueFromJson(keyParam, "ConditionalNumber")
+                        Dim numberOstrov As Integer
 
-                classNetTopology.AddPolygonAsHole(polygon, shildPolygon, userCadastralData)
-            Next
-        End Using
+                        If String.IsNullOrWhiteSpace(strNumber) OrElse Not Integer.TryParse(strNumber.Trim(), numberOstrov) Then
+                            numberOstrov = errNumber
+                            errNumber += 1
+                        End If
 
-        Return polygon
-    End Function
-    ' Связь задаёт идентификатор родителя. Ось может быть разомкнутой, а выноска — вне экрана.
-    Public Shared Function getCadastralLeaderByOutCounter(ByVal polyline As Polyline) As StructureElement
-        If polyline Is Nothing Then Return Nothing
-        Dim parent As StructureElement = Nothing
-        If Not FuncXRecords.getXRecords(polyline, parent) OrElse parent Is Nothing OrElse
-            String.IsNullOrWhiteSpace(parent.IdElement) Then Return Nothing
-
-        Dim db As Database = polyline.Database
-        For Each leader In GetMLeaderDwg(db).Values
-            If String.Equals(leader.IdStructure, parent.IdElement, StringComparison.OrdinalIgnoreCase) AndAlso
-                String.Equals(leader.TableObject, parent.TableObject, StringComparison.OrdinalIgnoreCase) Then Return leader
-        Next
-        Return Nothing
-    End Function
-
-    'функция фильтрует все объекты с чертежа и заносит их в словарь key=NameObject, value=list(of Geometry)
-    Public Shared Function selectAllObject(ByRef Db As Database) As Dictionary(Of StructureElement.nameObject, List(Of Geometries.Geometry))
-        Dim result As Dictionary(Of StructureElement.nameObject, List(Of Geometries.Geometry)) = New Dictionary(Of StructureElement.nameObject, List(Of Geometries.Geometry))
-        If IsNothing(Db) = True Then Return result
-        Dim acadTopoNet As FuncNetTopologySuite = New FuncNetTopologySuite
-        Using acTrans As Transaction = Db.TransactionManager.StartTransaction()
-            Dim acBlkTbl As BlockTable = acTrans.GetObject(Db.BlockTableId, OpenMode.ForRead)
-            Dim btr As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForRead)
-            For Each id As ObjectId In btr
-                Dim selectEntity As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(id, OpenMode.ForRead, False) 'открываем объект на чтение
-                Dim dataStructuresObject As StructureElement = Nothing
-                Dim boolRecData As Boolean = FuncXRecords.getXRecords(selectEntity, dataStructuresObject)
-                If boolRecData = True Then
-                    Dim nameObject As StructureElement.nameObject = dataStructuresObject.NameTypeObject
-                    Dim typeGeometry As StructureElement.typeGeometryObject = dataStructuresObject.TypeGeometry
-                    Dim objectGeometry As Geometries.Geometry = Nothing
-                    If typeGeometry = StructureElement.typeGeometryObject.polygon Then
-                        If TypeOf selectEntity Is Polyline Then
-                            Dim polyline As Polyline = selectEntity
-                            If polyline.Area > 0 Then
-                                Dim polygon As NetTopologySuite.Geometries.Polygon = acadTopoNet.CreatePolygon(polyline)
-                                If IsNothing(polygon) = False Then
-                                    polygon.UserData = dataStructuresObject
-                                    If result.ContainsKey(nameObject) = False Then
-                                        result.Add(nameObject, New List(Of Geometries.Geometry) From {polygon})
-                                    Else
-                                        Dim listObject As List(Of Geometries.Geometry) = result.Item(nameObject)
-                                        listObject.Add(polygon)
-                                        result.Item(nameObject) = listObject
-                                    End If
-                                End If
-                            End If
-                        End If
-                    ElseIf typeGeometry = StructureElement.typeGeometryObject.polyline Then
-                        If TypeOf selectEntity Is Polyline Then
-                            Dim polyline As Polyline = selectEntity
-                            If polyline.Length > 0 Then
-                                Dim line As NetTopologySuite.Geometries.LineString = acadTopoNet.CreateLineString(polyline)
-                                If IsNothing(line) = False Then
-                                    line.UserData = dataStructuresObject
-                                    If result.ContainsKey(nameObject) = False Then
-                                        result.Add(nameObject, New List(Of Geometries.Geometry) From {line})
-                                    Else
-                                        Dim listObject As List(Of Geometries.Geometry) = result.Item(nameObject)
-                                        listObject.Add(line)
-                                        result.Item(nameObject) = listObject
-                                    End If
-                                End If
-                            End If
-                        End If
-                    Else
-                        Dim insertPoint As Point3d = New Point3d()
-                        If TypeOf selectEntity Is MLeader Then
-                            Dim acLeader As MLeader = selectEntity
-                            insertPoint = acLeader.GetFirstVertex(0)
-                        ElseIf TypeOf selectEntity Is DBText Then
-                            Dim acText As DBText = selectEntity
-                            insertPoint = acText.Position
-                        ElseIf TypeOf selectEntity Is Circle Then
-                            Dim acCircle As Circle = selectEntity
-                            insertPoint = acCircle.Center
-                        ElseIf TypeOf selectEntity Is BlockReference Then
-                            Dim acBlock As BlockReference = selectEntity
-                            insertPoint = acBlock.Position
-                        End If
-                        Dim point As Geometries.Point = New Geometries.Point(insertPoint.X, insertPoint.Y, insertPoint.Z)
-                        point.UserData = dataStructuresObject
-                        If result.ContainsKey(nameObject) = False Then
-                            result.Add(nameObject, New List(Of Geometries.Geometry) From {point})
-                        Else
-                            Dim listObject As List(Of Geometries.Geometry) = result.Item(nameObject)
-                            listObject.Add(point)
-                            result.Item(nameObject) = listObject
-                        End If
+                        ' Защита от коллизии ключей (без бесконечного цикла)
+                        Do While dictHoles.ContainsKey(numberOstrov)
+                            numberOstrov = errNumber
+                            errNumber += 1
+                        Loop
+                        dictHoles.Add(numberOstrov, shildPolygon)
                     End If
+                Else
+                    'если это другой подобный объект
+                    If holesOnly = True Then Continue For
+                    Dim deskObject As String = userCadastralData.Description
+                    If Not (deskObject Like deskParentObject) Then Continue For
+                    cadastralTopologySuite.AddPolygonAsHole(polygon, shildPolygon, userCadastralData)
                 End If
             Next
-            acTrans.Commit()
+            If dictHoles.Count > 0 Then
+                If dictHoles.Count > 1 Then
+                    dictHoles = dictHoles.OrderBy(Function(pair) pair.Key).ToDictionary(Function(pair) pair.Key, Function(pair) pair.Value)
+                End If
+                For Each holePolygon As Polygon In dictHoles.Values
+                    polygon = cadastralTopologySuite.AddPolygonAsHole(polygon, holePolygon, holePolygon.UserData)
+                Next
+            End If
         End Using
-        Return result
+        Return polygon
     End Function
+
     'функция фильтрует все объекты с чертежа и заносит их в словарь key=Desk, value=list(of Geometry)
     Public Shared Function selectAllCadastralObjectByDesk(ByRef Db As Database) As Dictionary(Of String, List(Of Geometries.Geometry))
         Dim result As Dictionary(Of String, List(Of Geometries.Geometry)) = New Dictionary(Of String, List(Of Geometries.Geometry))
         If IsNothing(Db) = True Then Return result
-        Dim acadTopoNet As FuncNetTopologySuite = New FuncNetTopologySuite
+        Dim acadTopoNet As AcadNetTopologySuite = New AcadNetTopologySuite
         Using acTrans As Transaction = Db.TransactionManager.StartTransaction()
             Dim acBlkTbl As BlockTable = acTrans.GetObject(Db.BlockTableId, OpenMode.ForRead)
             Dim btr As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForRead)
@@ -610,119 +559,6 @@ Public Class SelectCadastralObject
         End Using
         Return result
     End Function
-    Public Shared Function selectPolygonObject(ByRef Db As Database) As Dictionary(Of String, List(Of Geometries.Geometry))
-        Dim result As Dictionary(Of String, List(Of Geometries.Geometry)) = New Dictionary(Of String, List(Of Geometries.Geometry))
-        If IsNothing(Db) = True Then Return result
-        Dim acadTopoNet As FuncNetTopologySuite = New FuncNetTopologySuite
-        Using acTrans As Transaction = Db.TransactionManager.StartTransaction()
-            Dim acBlkTbl As BlockTable = acTrans.GetObject(Db.BlockTableId, OpenMode.ForRead)
-            Dim btr As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForRead)
-            For Each id As ObjectId In btr
-                Dim selectEntity As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(id, OpenMode.ForRead, False) 'открываем объект на чтение
-                Dim dataStructuresObject As StructureElement = Nothing
-                Dim boolRecData As Boolean = FuncXRecords.getXRecords(selectEntity, dataStructuresObject)
-                If boolRecData = True Then
-                    Dim deskObject As String = dataStructuresObject.Description
-                    Dim dictionaryPs As Dictionary(Of String, Object) = FuncPropertySet.FuncReadDataToDictionary(selectEntity, dataStructuresObject.TablePS)
-                    If dictionaryPs.ContainsKey("LABEL") = True Then
-                        deskObject = dictionaryPs.Item("LABEL")
-                    End If
-
-                    Dim typeGeometry As StructureElement.typeGeometryObject = dataStructuresObject.TypeGeometry
-                    Dim objectGeometry As Geometries.Geometry = Nothing
-                    If typeGeometry = StructureElement.typeGeometryObject.polygon Then
-                        If TypeOf selectEntity Is Polyline Then
-                            Dim polyline As Polyline = selectEntity
-                            If polyline.Area > 0 Then
-                                Dim polygon As NetTopologySuite.Geometries.Polygon = acadTopoNet.CreatePolygon(polyline)
-                                If IsNothing(polygon) = False Then
-                                    polygon.UserData = dataStructuresObject
-                                    If result.ContainsKey(deskObject) = False Then
-                                        result.Add(deskObject, New List(Of Geometries.Geometry) From {polygon})
-                                    Else
-                                        Dim listObject As List(Of Geometries.Geometry) = result.Item(deskObject)
-                                        listObject.Add(polygon)
-                                        result.Item(deskObject) = listObject
-                                    End If
-                                End If
-                            End If
-                        End If
-                    End If
-                End If
-            Next
-            acTrans.Commit()
-        End Using
-        Return result
-    End Function
-    '==========================================================================================================================================================
-    'фильтрация объектов на основе таблицы PS
-    Public Shared Function selectCadastralObject(ByRef Db As Database, Optional tablePS As String = "") As Dictionary(Of String, List(Of Geometries.Geometry))
-        Dim result As Dictionary(Of String, List(Of Geometries.Geometry)) = New Dictionary(Of String, List(Of Geometries.Geometry))
-        If IsNothing(Db) = True Then Return result
-        Dim acadTopoNet As FuncNetTopologySuite = New FuncNetTopologySuite
-        Using acTrans As Transaction = Db.TransactionManager.StartTransaction()
-            Dim acBlkTbl As BlockTable = acTrans.GetObject(Db.BlockTableId, OpenMode.ForRead)
-            Dim btr As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForRead)
-            For Each id As ObjectId In btr
-                If id.IsNull = False Then
-                    Dim selectEntity As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(id, OpenMode.ForRead, False) 'открываем объект на чтение
-                    Dim dataStructuresObject As StructureElement = Nothing
-                    Dim boolRecData As Boolean = FuncXRecords.getXRecords(selectEntity, dataStructuresObject)
-                    If boolRecData = True Then
-                        Dim tablePSData As String = dataStructuresObject.TablePS
-                        Dim boolFindObject As Boolean = False
-                        If tablePS.Trim.Length > 0 Then
-                            If tablePS Like tablePSData Then
-                                boolFindObject = True
-                            End If
-                        Else
-                            boolFindObject = True
-                        End If
-                        If tablePSData Like "CADASTRAL_OSTROV" Then
-                            boolFindObject = True
-                        End If
-                        If boolFindObject = True Then
-                            If TypeOf selectEntity Is Polyline Then
-                                Dim polyline As Polyline = selectEntity
-                                If polyline.Area > 0 And dataStructuresObject.TypeGeometry = StructureElement.typeGeometryObject.polygon Then
-                                    Dim polygon As NetTopologySuite.Geometries.Polygon = acadTopoNet.CreatePolygon(polyline)
-                                    If IsNothing(polygon) = False Then
-                                        polygon.UserData = dataStructuresObject
-                                        If result.ContainsKey(tablePSData) = False Then
-                                            result.Add(tablePSData, New List(Of Geometries.Geometry) From {polygon})
-                                        Else
-                                            Dim listObject As List(Of Geometries.Geometry) = result.Item(tablePSData)
-                                            listObject.Add(polygon)
-                                            result.Item(tablePSData) = listObject
-                                        End If
-                                    End If
-                                ElseIf dataStructuresObject.TypeGeometry = StructureElement.typeGeometryObject.polyline Then
-                                    If TypeOf selectEntity Is Polyline Then
-                                        If polyline.Length > 0 Then
-                                            Dim line As NetTopologySuite.Geometries.LineString = acadTopoNet.CreateLineString(polyline)
-                                            If IsNothing(line) = False Then
-                                                line.UserData = dataStructuresObject
-                                                If result.ContainsKey(tablePSData) = False Then
-                                                    result.Add(tablePSData, New List(Of Geometries.Geometry) From {line})
-                                                Else
-                                                    Dim listObject As List(Of Geometries.Geometry) = result.Item(tablePSData)
-                                                    listObject.Add(line)
-                                                    result.Item(tablePSData) = listObject
-                                                End If
-                                            End If
-                                        End If
-                                    End If
-                                End If
-                            End If
-                        End If
-                    End If
-                End If
-            Next
-            acTrans.Commit()
-        End Using
-        Return result
-    End Function
-    '==========================================================================================================================================================
     'быстрая фильтрация объектов по описанию
     Public Shared Function getCadastralObjectByDesk(ByRef db As Database, ByVal deskCadastralObject As String, ByVal typeGeometry As CadastralTools.StructureElement.typeGeometryObject) As Dictionary(Of String, Geometries.Geometry)
         ' словарь с участками
@@ -735,7 +571,7 @@ Public Class SelectCadastralObject
 
         If db Is Nothing Then Return result
 
-        Dim classTopology As New FuncNetTopologySuite
+        Dim classTopology As New AcadNetTopologySuite
         Dim filter As String = If(deskCadastralObject, "").Trim()
 
         Try
@@ -796,14 +632,13 @@ Public Class SelectCadastralObject
         End Try
         Return result
     End Function
-
     'фильтрация объектов выбором (тип объекта, данные)
     Public Shared Function getCadastralObjectBySelectionSet(ByRef db As Database, ByVal selectionObject As SelectionSet) As Dictionary(Of String, List(Of Geometries.Geometry))
         ' словарь с участками
         Dim result As New Dictionary(Of String, List(Of Geometries.Geometry))
         If IsNothing(db) = True Then Return result
         If IsNothing(selectionObject) = True Then Return result
-        Dim classTopology As New FuncNetTopologySuite
+        Dim classTopology As New AcadNetTopologySuite
         If db Is Nothing Then Return result
         Try
             Dim tr As Transaction = db.TransactionManager.StartTransaction()
@@ -872,7 +707,7 @@ Public Class SelectCadastralObject
 
         If Db Is Nothing Then Return result
 
-        Dim classTopology As New FuncNetTopologySuite
+        Dim classTopology As New AcadNetTopologySuite
         Dim filter As String = If(deskCadastralObject, "").Trim()
 
         Try
@@ -1044,7 +879,6 @@ Public Class SelectCadastralObject
         End Try
         Return result
     End Function
-
     ''' <summary>
     ''' Запрашивает у пользователя замкнутую полилинию (из чертежа или внешней ссылки)
     ''' и возвращает соответствующий внешний полигон для обрезки.
@@ -1055,7 +889,7 @@ Public Class SelectCadastralObject
     Public Shared Function SelectOuterPolygon(ByVal ed As Editor, ByRef cancelled As Boolean) As NetTopologySuite.Geometries.Polygon
         Dim outerPolygon As NetTopologySuite.Geometries.Polygon = Nothing
         cancelled = False
-        Dim acadTopologySuite As FuncNetTopologySuite = New FuncNetTopologySuite
+        Dim acadTopologySuite As AcadNetTopologySuite = New AcadNetTopologySuite
         ' Выбираем замкнутую полилинию из чертежа или внешней ссылки,
         ' по которой будет производиться обрезка
         Dim selectOuterBoundary As PromptNestedEntityResult = ed.GetNestedEntity(vbLf & "Выберите внешний контур: ")
@@ -1123,7 +957,7 @@ Public Class SelectCadastralObject
 
         If Db Is Nothing Then Return result
 
-        Dim classTopology As New FuncNetTopologySuite
+        Dim classTopology As New AcadNetTopologySuite
         Dim filter As String = If(deskCadastralObject, "").Trim()
 
         Try
@@ -1178,57 +1012,34 @@ Public Class SelectCadastralObject
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'точечные объекты
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'функция возвращает блоки из чертежа по имени и видимости слоя
-    Public Shared Function GetAllBlockName() As List(Of String)
-        Dim result As New List(Of String)
+    '===================================================================================================================
+    ''' <summary>
+    ''' Возвращает все блоки чертежа, которые содержат XRecord с данными StructureElement.
+    ''' </summary>
+    ''' <param name="db">Чертеж (Database).</param>
+    ''' <param name="blockName">Имя блока.</param>
+    ''' <returns>Результат список StructureElement с геометрией.</returns>
+    Public Shared Function getAllBlockReference(ByRef db As Database, Optional ByVal blockName As String = "") As List(Of StructureElement)
+        Dim result As New List(Of StructureElement)
 
-        Dim doc As Document = Application.DocumentManager.MdiActiveDocument
+        Dim doc As Document = Application.DocumentManager.GetDocument(db)
         If doc Is Nothing Then Return result
-
         Dim ed As Editor = doc.Editor
-        Dim db As Database = doc.Database
-
-        ' Фильтр по типу объекта и имени блока (имя слоя в фильтр не заложить — проверяем вручную)
-        Dim filter As New SelectionFilter(New TypedValue() {
-            New TypedValue(CInt(DxfCode.Start), "INSERT")
-        })
+        ' Фильтр по типу объекта и имени блока
+        Dim filter As SelectionFilter = Nothing
+        If blockName.Trim.Length > 0 Then
+            filter = New SelectionFilter(New TypedValue() {
+                        New TypedValue(CInt(DxfCode.Start), "INSERT"),
+                        New TypedValue(CInt(DxfCode.BlockName), blockName)
+                    })
+        Else
+            filter = New SelectionFilter(New TypedValue() {
+                        New TypedValue(CInt(DxfCode.Start), "INSERT")
+                    })
+        End If
 
         Dim selRes As PromptSelectionResult = ed.SelectAll(filter)
         If selRes.Status <> PromptStatus.OK Then Return result
-
-        Using tr As Transaction = db.TransactionManager.StartTransaction()
-            For Each id As ObjectId In selRes.Value.GetObjectIds()
-                Dim br As BlockReference = TryCast(tr.GetObject(id, OpenMode.ForRead), BlockReference)
-                If br Is Nothing Then Continue For
-                result.Add(br.Name)
-            Next
-
-            tr.Commit()
-        End Using
-
-        Return result
-    End Function
-
-
-    'функция возвращает блоки из чертежа по имени и видимости слоя
-    Public Shared Function GetBlockReferencesOnVisibleLayers(ByVal blockName As String) As List(Of BlockReference)
-        Dim result As New List(Of BlockReference)()
-
-        Dim doc As Document = Application.DocumentManager.MdiActiveDocument
-        If doc Is Nothing Then Return result
-
-        Dim ed As Editor = doc.Editor
-        Dim db As Database = doc.Database
-
-        ' Фильтр по типу объекта и имени блока (имя слоя в фильтр не заложить — проверяем вручную)
-        Dim filter As New SelectionFilter(New TypedValue() {
-            New TypedValue(CInt(DxfCode.Start), "INSERT"),
-            New TypedValue(CInt(DxfCode.BlockName), blockName)
-        })
-
-        Dim selRes As PromptSelectionResult = ed.SelectAll(filter)
-        If selRes.Status <> PromptStatus.OK Then Return result
-
         Using tr As Transaction = db.TransactionManager.StartTransaction()
             ' Кэш состояний слоёв, чтобы не открывать один и тот же слой многократно
             Dim layerVisible As New Dictionary(Of ObjectId, Boolean)()
@@ -1248,67 +1059,25 @@ Public Class SelectCadastralObject
                 End If
 
                 If isVisible Then
-                    result.Add(br)
-                End If
-            Next
-
-            tr.Commit()
-        End Using
-
-        Return result
-    End Function
-    'функция возвращает блоки из чертежа по имени и видимости слоя
-    Public Shared Function GetMLeaderOnVisibleLayers() As Dictionary(Of String, StructureElement)
-        Dim result As New Dictionary(Of String, StructureElement)
-
-        Dim doc As Document = Application.DocumentManager.MdiActiveDocument
-        If doc Is Nothing Then Return result
-
-        Dim ed As Editor = doc.Editor
-        Dim db As Database = doc.Database
-
-        ' Фильтр по типу объекта — MLeader
-        Dim filter As New SelectionFilter(New TypedValue() {
-        New TypedValue(CInt(DxfCode.Start), "MULTILEADER")
-    })
-
-        Dim selRes As PromptSelectionResult = ed.SelectAll(filter)
-        If selRes.Status <> PromptStatus.OK Then Return result
-
-        Using tr As Transaction = db.TransactionManager.StartTransaction()
-            ' Кэш состояний слоёв, чтобы не открывать один и тот же слой многократно
-            Dim layerVisible As New Dictionary(Of ObjectId, Boolean)()
-
-            For Each id As ObjectId In selRes.Value.GetObjectIds()
-                Dim ml As MLeader = TryCast(tr.GetObject(id, OpenMode.ForRead), MLeader)
-                If ml Is Nothing Then Continue For
-
-                Dim layerId As ObjectId = ml.LayerId
-                Dim isVisible As Boolean
-
-                If Not layerVisible.TryGetValue(layerId, isVisible) Then
-                    Dim ltr As LayerTableRecord =
-                    TryCast(tr.GetObject(layerId, OpenMode.ForRead), LayerTableRecord)
-                    isVisible = (ltr IsNot Nothing) AndAlso (Not ltr.IsOff) AndAlso (Not ltr.IsFrozen)
-                    layerVisible(layerId) = isVisible
-                End If
-
-                If isVisible Then
-                    Dim dataStructures As StructureElement = Nothing
-                    Dim boolFindData As Boolean = FuncXRecords.getXRecords(ml, dataStructures)
-                    If IsNothing(dataStructures) = False Then
-                        result.Add(ml.Handle.ToString, dataStructures)
+                    Dim dataPoint As StructureElement = Nothing
+                    Dim boolReadData As Boolean = FuncXRecords.getXRecords(br, dataPoint)
+                    If IsNothing(dataPoint) = False Then
+                        Dim userPoint As NetTopologySuite.Geometries.Point = New Geometries.Point(br.Position.X, br.Position.Y)
+                        dataPoint._geometry = userPoint
+                        result.Add(dataPoint)
                     End If
                 End If
             Next
-
             tr.Commit()
         End Using
-
         Return result
     End Function
-    '===================================================================================================================
-    'работа с точками фильтрация точек чертежа
+    ''' <summary>
+    ''' Возвращает все блоки чертежа, которые содержат XRecord с данными StructureElement.
+    ''' </summary>
+    ''' <param name="db">Чертеж (Database).</param>
+    ''' <param name="blockName">Имя блока.</param>
+    ''' <returns>Результат словарь с геометрией.</returns>
     Public Shared Function getPointByListBlockReference(ByRef db As Database, Optional ByVal blockName As String = "") As Dictionary(Of String, NetTopologySuite.Geometries.Point)
         Dim result As New Dictionary(Of String, NetTopologySuite.Geometries.Point)
         Dim doc As Document = Application.DocumentManager.GetDocument(db)
@@ -1352,9 +1121,13 @@ Public Class SelectCadastralObject
                     Dim boolReadData As Boolean = FuncXRecords.getXRecords(br, dataPoint)
                     If IsNothing(dataPoint) = False Then
                         Dim userPoint As NetTopologySuite.Geometries.Point = New Geometries.Point(br.Position.X, br.Position.Y)
-                        Dim dictAttrib As Dictionary(Of String, String) = AttributeCadastralBlock.readArrtibutes(db, br)
-                        dictAttrib.Add("IDRNG", dataPoint.IdStructure)
-                        dictAttrib.Add("IdObject", br.Handle.ToString)
+                        Dim dictAttrib As Dictionary(Of String, String) = StyleCadastralAttributeBlock.readArrtibutes(db, br)
+                        If dictAttrib Is Nothing Then Continue For
+                        Dim owner = dataPoint.IdStructure
+                        ' В старых XRecord вместо идентификатора контура записано имя таблицы.
+                        If owner = "CADASTRAL_POINT" Then owner = CStr(JsonValidator.GetValueFromJson(dataPoint.KeyParameter, "IDRNG"))
+                        dictAttrib("IDRNG") = owner
+                        dictAttrib("IdObject") = br.Handle.ToString()
                         userPoint.UserData = dictAttrib
                         result.Add(br.Handle.ToString, userPoint)
                     End If
@@ -1364,69 +1137,15 @@ Public Class SelectCadastralObject
         End Using
         Return result
     End Function
-
-    '===================================================================================================================
-    'работа с точками фильтрация точек чертежа
-    Public Shared Function getBlockReferenceByName(ByRef db As Database, ByVal blockName As String) As Dictionary(Of String, NetTopologySuite.Geometries.Point)
-        Dim result As New Dictionary(Of String, NetTopologySuite.Geometries.Point)
-        Dim doc As Document = Application.DocumentManager.GetDocument(db)
-        If doc Is Nothing Then Return result
-        Dim ed As Editor = doc.Editor
-        ' Фильтр по типу объекта и имени блока (имя слоя в фильтр не заложить — проверяем вручную)
-        Dim filter As SelectionFilter = Nothing
-        If blockName.Trim.Length > 0 Then
-            filter = New SelectionFilter(New TypedValue() {
-                        New TypedValue(CInt(DxfCode.Start), "INSERT"),
-                        New TypedValue(CInt(DxfCode.BlockName), blockName)
-                    })
-        Else
-            filter = New SelectionFilter(New TypedValue() {
-                        New TypedValue(CInt(DxfCode.Start), "INSERT")
-                    })
-        End If
-
-        Dim selRes As PromptSelectionResult = ed.SelectAll(filter)
-        If selRes.Status <> PromptStatus.OK Then Return result
-        Using tr As Transaction = db.TransactionManager.StartTransaction()
-            ' Кэш состояний слоёв, чтобы не открывать один и тот же слой многократно
-            Dim layerVisible As New Dictionary(Of ObjectId, Boolean)()
-
-            For Each id As ObjectId In selRes.Value.GetObjectIds()
-                Dim br As BlockReference = TryCast(tr.GetObject(id, OpenMode.ForRead), BlockReference)
-                If br Is Nothing Then Continue For
-
-                Dim layerId As ObjectId = br.LayerId
-                Dim isVisible As Boolean
-
-                If Not layerVisible.TryGetValue(layerId, isVisible) Then
-                    Dim ltr As LayerTableRecord =
-                        TryCast(tr.GetObject(layerId, OpenMode.ForRead), LayerTableRecord)
-                    isVisible = (ltr IsNot Nothing) AndAlso (Not ltr.IsOff) AndAlso (Not ltr.IsFrozen)
-                    layerVisible(layerId) = isVisible
-                End If
-
-                If isVisible Then
-                    Dim dataPoint As StructureElement = Nothing
-                    Dim boolReadData As Boolean = FuncXRecords.getXRecords(br, dataPoint)
-                    If IsNothing(dataPoint) = False Then
-                        Dim userPoint As NetTopologySuite.Geometries.Point = New Geometries.Point(br.Position.X, br.Position.Y)
-                        Dim dictAttrib As Dictionary(Of String, String) = AttributeCadastralBlock.readArrtibutes(db, br)
-                        dictAttrib.Add("IDRNG", dataPoint.IdStructure)
-                        userPoint.UserData = dictAttrib
-                        result.Add(br.Handle.ToString, userPoint)
-                    End If
-                End If
-            Next
-            tr.Commit()
-        End Using
-        Return result
-    End Function
-
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'выноски
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'функция возвращает блоки из чертежа по имени и видимости слоя
-    Public Shared Function GetMLeaderDwg(ByRef db As Database) As Dictionary(Of String, StructureElement)
+    ''' <summary>
+    ''' Возвращает словарь всех мультивыносок (MLeader) в чертеже, у которых прочитаны XRecord с данными StructureElement.
+    ''' </summary>
+    ''' <param name="db">Чертеж (Database).</param>
+    ''' <returns>Результат в виде словаря, где ключ — Handle выноски, значение — соответствующий StructureElement.</returns>
+    Public Shared Function GetAllMLeaderDwg(ByRef db As Database) As Dictionary(Of String, StructureElement)
         Dim result As New Dictionary(Of String, StructureElement)()
         Dim leaderClass = RXObject.GetClass(GetType(MLeader))
         ' Фильтр по типу объекта и имени блока (имя слоя в фильтр не заложить — проверяем вручную)
@@ -1444,4 +1163,30 @@ Public Class SelectCadastralObject
         End Using
         Return result
     End Function
+    ''' <summary>
+    ''' Ищет в пространстве модели мультивыноску, связанную с указанной полилинией.
+    ''' IdStructure выноски должен совпадать с IdElement (LOCALID) полилинии,
+    ''' а значения TableObject у обоих объектов должны совпадать без учёта регистра.
+    ''' Положение выноски относительно полилинии не учитывается.
+    ''' </summary>
+    ''' <param name="polyline">Замкнутая или разомкнутая полилиния, для которой ищется выноска.</param>
+    ''' <returns>
+    ''' StructureElement первой найденной мультивыноски. Поле IdObject содержит её Handle.
+    ''' Возвращает Nothing, если полилиния не задана, её XRecord не прочитан,
+    ''' LOCALID отсутствует или подходящая выноска не найдена.
+    ''' </returns>
+    Public Shared Function GetCadastralLeaderByPolyline(ByVal polyline As Polyline) As StructureElement
+        If polyline Is Nothing Then Return Nothing
+        Dim parent As StructureElement = Nothing
+        If Not FuncXRecords.getXRecords(polyline, parent) OrElse parent Is Nothing OrElse
+            String.IsNullOrWhiteSpace(parent.IdElement) Then Return Nothing
+
+        Dim db As Database = polyline.Database
+        For Each leader In GetAllMLeaderDwg(db).Values
+            If String.Equals(leader.IdStructure, parent.IdElement, StringComparison.OrdinalIgnoreCase) AndAlso
+                String.Equals(leader.TableObject, parent.TableObject, StringComparison.OrdinalIgnoreCase) Then Return leader
+        Next
+        Return Nothing
+    End Function
+
 End Class

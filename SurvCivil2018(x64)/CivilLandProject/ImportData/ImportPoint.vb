@@ -1,179 +1,176 @@
-﻿Imports Autodesk.AutoCAD.ApplicationServices
+﻿Option Strict On
+
+Imports Autodesk.AutoCAD.ApplicationServices
 Imports Autodesk.AutoCAD.DatabaseServices
-Imports Autodesk.AutoCAD.EditorInput
 Imports Autodesk.AutoCAD.Geometry
 Imports Autodesk.AutoCAD.Runtime
-Imports Autodesk.Civil.ApplicationServices
-Imports Autodesk.Civil.DatabaseServices
-Imports System.IO
-Imports Microsoft.Office.Interop
-Imports Microsoft.Office.Interop.Word
-
+Imports CadastralTools
+Imports PsData = Autodesk.Aec.PropertyData.DatabaseServices
 Imports Application = Autodesk.AutoCAD.ApplicationServices.Application
+Imports System.IO
+
 Public Class ImportPoint
-    '=============================================================================================
-    'отрисовка полигона на основе соординат точек из таблицы Excel (1 - номер точки,2-X,3-Y,4-имя блока)    '
     <CommandMethod("ImportCadastralPoint")>
     Public Sub ImportCadastralPoint()
-        Dim docCol As Autodesk.AutoCAD.ApplicationServices.DocumentCollection = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager
-        Dim acDoc As Autodesk.AutoCAD.ApplicationServices.Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-        Dim acCurDb As Database = acDoc.Database
-        Dim Ed As Autodesk.AutoCAD.EditorInput.Editor = docCol.MdiActiveDocument.Editor
-        Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilApplication.ActiveDocument()
+        Dim doc = Application.DocumentManager.MdiActiveDocument
         Try
-            Dim strDWGName As String = acDoc.Name
-            Dim objBase As Object = Application.GetSystemVariable("DWGTITLED")
-            If System.Convert.ToInt16(objBase) > 0 Then
-                Dim obj1 As Object = Application.GetSystemVariable("DBMOD")
-                If Not (System.Convert.ToInt16(obj1) = 0) Then
-                    acDoc.Database.SaveAs(strDWGName, True, DwgVersion.Current, acDoc.Database.SecurityParameters)
+            Dim directory = FuncFiles.getSupportFolderPath("Civil3DToolsUtility")
+            Using form As New FormImportPoint(directory)
+                If Application.ShowModalDialog(form) <> System.Windows.Forms.DialogResult.OK Then Return
+                Dim result = DrawPoints(doc.Database, form.Data, form.Block, form.DrawLines)
+                doc.Editor.WriteMessage(vbLf & result)
+            End Using
+        Catch ex As System.Exception
+            doc.Editor.WriteMessage(vbLf & "Импорт отменён. " & ex.Message)
+            Application.ShowAlertDialog("Импорт отменён." & vbCrLf & ex.Message)
+        End Try
+    End Sub
+
+    ' Один импорт — одна транзакция. При любой ошибке не оставляем часть файла в чертеже.
+    Friend Shared Function DrawPoints(db As Database, data As ImportPointFile, block As ImportPointBlock, drawLines As Boolean) As String
+        Dim countBlocks As Integer = 0, countLines As Integer = 0
+        Using tr As Transaction = db.TransactionManager.StartTransaction()
+            Dim table = DirectCast(tr.GetObject(db.BlockTableId, OpenMode.ForRead), BlockTable)
+            Dim model = DirectCast(tr.GetObject(table(BlockTableRecord.ModelSpace), OpenMode.ForWrite), BlockTableRecord)
+            Dim layer = db.Clayer
+            Dim style As StyleCadastralBlock = Nothing
+            Dim definitionId As ObjectId = ObjectId.Null, psId As ObjectId = ObjectId.Null
+            Dim attributes As New List(Of AttributeDefinition)
+            If block IsNot Nothing Then
+                block.ValidateHeaders(data.Headers)
+                style = PrepareBlock(db, table, block)
+                definitionId = table(block.Name)
+                Dim definition = DirectCast(tr.GetObject(definitionId, OpenMode.ForRead), BlockTableRecord)
+                For Each id As ObjectId In definition
+                    Dim att = TryCast(tr.GetObject(id, OpenMode.ForRead), AttributeDefinition)
+                    If att IsNot Nothing AndAlso Not att.Constant Then attributes.Add(att)
+                Next
+                For Each header In data.Headers
+                    If block.Tags.Contains(header) AndAlso Not attributes.Any(Function(a) String.Equals(a.Tag, header, StringComparison.OrdinalIgnoreCase)) Then
+                        Throw ImportPointFile.RowError(1, $"В блоке {block.Name} в DWG отсутствует изменяемый атрибут «{header}».")
+                    End If
+                Next
+                If block.Defaults.Count > 0 Then
+                    psId = FuncPropertySet.FuncCreateTablePSByXML(block.XmlFile, block.PropertyTable)
+                    If psId.IsNull Then Throw New InvalidOperationException($"Не удалось создать PropertySet «{block.PropertyTable}».")
                 End If
             End If
-        Catch ex As Autodesk.AutoCAD.Runtime.Exception
-        End Try
-        'находим все директории с файлами
-        Dim generalDirectory As String = FuncFiles.getSupportFolderPath("Civil3DToolsUtility")
-        Dim formImportPoint As CadastralTools.FormImportPoint = New CadastralTools.FormImportPoint(generalDirectory)
-        formImportPoint.ShowDialog()
-        If formImportPoint.boolShow = False Then
-            Exit Sub
+
+            For Each group In data.Groups
+                Dim sourceRow As Integer = group.Points(0).RowNumber
+                Try
+                    If drawLines AndAlso group.Points.Count >= 2 Then
+                        Using pl As New Polyline(group.Points.Count)
+                            pl.SetDatabaseDefaults(db)
+                            pl.LayerId = layer
+                            For Each point In group.Points
+                                sourceRow = point.RowNumber
+                                ' Геодезический Y соответствует X AutoCAD, геодезический X — Y AutoCAD.
+                                pl.AddVertexAt(pl.NumberOfVertices, New Point2d(point.Y, point.X), 0, 0, 0)
+                            Next
+                            pl.Closed = group.Closed
+                            model.AppendEntity(pl)
+                            tr.AddNewlyCreatedDBObject(pl, True)
+                            countLines += 1
+                        End Using
+                    End If
+                    If block Is Nothing Then Continue For
+                    For Each point In group.Points
+                        sourceRow = point.RowNumber
+                        Dim position As New Point3d(point.Y, point.X, point.Z)
+                        Dim reference As New BlockReference(position, definitionId)
+                        model.AppendEntity(reference)
+                        tr.AddNewlyCreatedDBObject(reference, True)
+                        If Not style.setStyle(reference) Then Throw New InvalidOperationException("Не удалось применить стиль блока.")
+                        reference.LineWeight = CType(CInt(style.WeightLine), LineWeight)
+                        For Each att In attributes
+                            Dim instance As New AttributeReference()
+                            instance.SetAttributeFromBlock(att, reference.BlockTransform)
+                            Dim value As String = Nothing
+                            If ImportPointBlock.TryValue(point, att.Tag, value) Then instance.TextString = value
+                            reference.AttributeCollection.AppendAttribute(instance)
+                            tr.AddNewlyCreatedDBObject(instance, True)
+                            instance.AdjustAlignment(db)
+                        Next
+                        WritePointData(tr, reference, block, psId, point)
+                        countBlocks += 1
+                    Next
+                Catch ex As System.Exception
+                    Throw ImportPointFile.RowError(sourceRow, ex.Message)
+                End Try
+            Next
+            tr.Commit()
+        End Using
+        Return $"Импорт завершён. Блоков {countBlocks}, полилиний {countLines}."
+    End Function
+
+    ' Используем библиотеку блоков из DWG рядом с XML. Существующее определение сохраняем.
+    Private Shared Function PrepareBlock(db As Database, table As BlockTable, block As ImportPointBlock) As StyleCadastralBlock
+        Dim style As New StyleCadastralBlock With {
+            .DBDrawing = db, .TemplateXML = block.XmlFile, .TemplateDWG = Path.ChangeExtension(block.XmlFile, ".dwg"),
+            .NameBlock = block.Name}
+        Dim props = DirectCast(block.Properties.Clone(), String(,))
+        If table.Has(block.Name) Then
+            ' createBlockStyle копирует блок при непустом Name.
+            CadastralTools.MathFunction.setValueToArray2d(props, "Name", "", 0, 1)
+        ElseIf Not File.Exists(style.TemplateDWG) Then
+            Throw New FileNotFoundException("Не найден DWG шаблона " & style.TemplateDWG)
         End If
-        Dim putchTemplateXML As String = formImportPoint.PutchTemlateXML
-        Dim putchTemplateDwg As String = IO.Path.ChangeExtension(putchTemplateXML, ".dwg")
-        Dim deskBlk As String = formImportPoint.nameBlk
-        Dim arrayPropertiesBlk As String(,) = {}
-        Dim boolReadBlkProperties As Boolean = CadastralTools.TemplateXML.FuncReadPropertiesObjectToXML(putchTemplateXML, formImportPoint.categoryZn, formImportPoint.tableZn, CadastralTools.StructureElement.typeGeometryObject.block, deskBlk, arrayPropertiesBlk)
-        Dim styleBlkOnly As CadastralBlockStyle = New CadastralBlockStyle()
-        styleBlkOnly.DBDrawing = acCurDb
-        styleBlkOnly.TemplateDWG = putchTemplateDwg
-        styleBlkOnly.TemplateXML = putchTemplateXML
-        Dim tr As Transaction = HostApplicationServices.WorkingDatabase.TransactionManager.StartTransaction()
-        Try
-            Using tr
-                Dim acBlkTbl As BlockTable = tr.GetObject(acCurDb.BlockTableId, OpenMode.ForRead)
-                Dim acBlkTblRec As BlockTableRecord = tr.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
-                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                Dim arrayDataPoint As String(,) = formImportPoint.arrayData
-                If IsNothing(arrayDataPoint) = False Then
-                    If arrayDataPoint.Length > 0 Then
+        If Not style.createBlockStyle(props) OrElse Not table.Has(block.Name) Then
+            Throw New InvalidOperationException($"Не удалось загрузить блок «{block.Name}» из {style.TemplateDWG}.")
+        End If
+        Select Case CadastralTools.MathFunction.findValueToArray2d(props, "LineWidth")
+            Case "ПоСлою", "ByLayer", ""
+                style.WeightLine = CDbl(LineWeight.ByLayer)
+            Case "ПоБлоку", "ByBlock"
+                style.WeightLine = CDbl(LineWeight.ByBlock)
+        End Select
+        Return style
+    End Function
 
-                    End If
-                End If
-
-
-
-                'Выбираем файл
-                Dim ArrayDataWrite As String(,) = Nothing
-                Dim CountArrayDataWrite As Integer = 0
-                Dim opFile As New System.Windows.Forms.OpenFileDialog()
-                opFile.InitialDirectory = "c:\"
-                opFile.Filter = "Excel files (*.xlsx)|*.xlsx"
-                opFile.RestoreDirectory = True
-                opFile.ShowDialog()
-                Dim fFile1 As String = opFile.FileName
-                If IsNothing(fFile1) = True Then Exit Sub
-                If fFile1.Trim.Length = 0 Then Exit Sub
-                Dim xlApp As Excel.Application = Nothing
-                Dim xlBook As Excel.Workbook = Nothing
-                Dim xlSheets As Excel.Worksheet = Nothing
-                xlApp = CreateObject("Excel.Application")
-                xlBook = xlApp.Workbooks.Open(fFile1)
-                Dim xlsheet As Excel.Worksheet
-                xlsheet = xlBook.Worksheets.Item(1) 'делаем ссылку на этот лист
-                Dim ArrayData As String(,) = Nothing
-                Dim CountArrayData As Integer = 0
-                Dim ErrCount As Integer = 0
-                'запрос на обработку всей выбранной полилинии или только ее части
-                Dim pIntOpts As PromptKeywordOptions = New PromptKeywordOptions("")
-                pIntOpts.Message = vbCrLf & "Поменять местами X,Y? "
-                pIntOpts.Keywords.Add("Да")
-                pIntOpts.Keywords.Add("Нет")
-                pIntOpts.Keywords.Default = "Нет"
-                pIntOpts.AllowNone = True
-                Dim pIntRes As PromptResult = acDoc.Editor.GetKeywords(pIntOpts)
-
-                Dim boolInsBlk As Boolean = False
-                If acBlkTbl.Has("PROJECT_POINT") = True Then
-                    boolInsBlk = True
-                End If
-                For indRows As Integer = 1 To xlsheet.Rows.Count - 1
-                    Dim flag As Boolean = False
-                    Dim NumPoint As String = xlsheet.Cells(indRows, 1).value
-                    If IsNothing(NumPoint) = True Then
-                        NumPoint = ""
-                    End If
-                    Dim x1 As String = xlsheet.Cells(indRows, 2).value
-                    If IsNothing(x1) = True Then
-                        x1 = ""
-                    End If
-                    x1 = x1.Replace(",", ".")
-                    Dim y1 As String = xlsheet.Cells(indRows, 3).value
-                    If IsNothing(y1) = True Then
-                        y1 = ""
-                    End If
-                    y1 = y1.Replace(",", ".")
-                    Dim desk As String = xlsheet.Cells(indRows, 4).value
-                    If IsNothing(desk) = True Then
-                        desk = ""
-                    End If
-                    If x1.Trim.Length > 0 And y1.Trim.Length > 0 Then
-                        ReDim Preserve ArrayData(3, CountArrayData)
-                        ArrayData(0, CountArrayData) = NumPoint
-                        If pIntRes.StringResult Like "Нет" Then
-                            ArrayData(1, CountArrayData) = x1
-                            ArrayData(2, CountArrayData) = y1
-                        Else
-                            ArrayData(1, CountArrayData) = y1
-                            ArrayData(2, CountArrayData) = x1
-                        End If
-                        ArrayData(3, CountArrayData) = desk
-                        CountArrayData += 1
-                        ErrCount = 0
-                    Else
-                        If ErrCount > 20 Then
-                            Exit For
-                        Else
-                            If IsArray(ArrayData) = True Then
-                                If ArrayData.GetUpperBound(1) > 0 Then
-                                    Dim acPoly As Polyline = New Polyline()
-                                    acPoly.SetDatabaseDefaults()
-                                    For i As Integer = 0 To ArrayData.GetUpperBound(1)
-                                        Try
-                                            Dim x As Double = Val(ArrayData(2, i))
-                                            Dim y As Double = Val(ArrayData(1, i))
-                                            acPoly.AddVertexAt(i, New Point2d(x, y), 0, 0, 0)
-                                            Dim NamePoint As String = ArrayData(0, i)
-                                            If boolInsBlk = True Then
-                                                If NamePoint.Trim.Length > 0 Then
-                                                    Dim blk As BlockReference = AcadFunction.FuncInsertDrawingBlk(New Point3d(x, y, 0), "PROJECT_POINT")
-                                                    Dim ArrayAttrib As String(,) = Nothing
-                                                    ReDim ArrayAttrib(1, 0)
-                                                    ArrayAttrib(0, 0) = "NUM_GEOPOINT"
-                                                    ArrayAttrib(1, 0) = NamePoint
-                                                    Dim boolInsAttarib As Boolean = AcadFunction.FuncWriteAllBlockAttr(blk, ArrayAttrib)
-                                                End If
-                                            End If
-                                        Catch ex As System.Exception
-                                        End Try
-                                    Next i
-                                    acBlkTblRec.AppendEntity(acPoly)
-                                    tr.AddNewlyCreatedDBObject(acPoly, True)
-                                    Erase ArrayData
-                                    CountArrayData = 0
-                                End If
-                            End If
-                            ErrCount += 1
-                        End If
-                    End If
-                Next indRows
-                tr.Commit()
-                xlBook.Close()
-                xlsheet = Nothing
-                xlBook = Nothing
-                xlApp.Quit()
-                xlApp = Nothing
-            End Using
-        Catch ex As Exception
-        End Try
+    ' Пишем поля по фактическим именам и типам в DWG, сохраняя значения шаблона для пропущенных столбцов.
+    Private Shared Sub WritePointData(tr As Transaction, reference As BlockReference, block As ImportPointBlock, psId As ObjectId, point As ImportedPoint)
+        Dim values As New Dictionary(Of String, String)(block.Defaults, StringComparer.OrdinalIgnoreCase)
+        For Each key In block.Defaults.Keys
+            Dim value As String = Nothing
+            If ImportPointBlock.TryValue(point, key, value) Then values(key) = value
+        Next
+        Dim parent As String = Nothing
+        values.TryGetValue("IDRNG", parent)
+        Dim item = CadastralTools.CadastralPoint.createDataPoint(block.Category, block.Table, block.Description,
+            block.PropertyTable, If(parent, ""), values, reference.Handle.ToString())
+        If values.ContainsKey("LOCALID") Then
+            If String.IsNullOrWhiteSpace(values("LOCALID")) Then values("LOCALID") = item.IdElement
+            item.IdElement = values("LOCALID")
+            item.KeyParameter = JsonValidator.convertDictionaryToJson(values)
+        End If
+        If Not psId.IsNull Then
+            If Not FuncPropertySet.FuncAddDataSetProperties(reference, psId, tr) Then Throw New InvalidOperationException("Не удалось присоединить " & block.PropertyTable)
+            Dim id = PsData.PropertyDataServices.GetPropertySet(reference, psId)
+            Dim ps = DirectCast(tr.GetObject(id, OpenMode.ForWrite), PsData.PropertySet)
+            Dim written As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            For Each field As PsData.PropertySetData In ps.PropertySetData
+                Dim key = ps.PropertyIdToName(field.Id)
+                Dim value As String = Nothing
+                If Not values.TryGetValue(key, value) Then Continue For
+                Select Case field.DataType
+                    Case Autodesk.Aec.PropertyData.DataType.Real
+                        Dim real As Double = 0
+                        If value <> "" AndAlso Not ImportPointFile.TryNumber(value, real) Then Throw New FormatException($"Поле «{key}» должно содержать число.")
+                        field.SetData(real)
+                    Case Autodesk.Aec.PropertyData.DataType.Integer
+                        Dim number As Integer = 0
+                        If value <> "" AndAlso Not Integer.TryParse(value, number) Then Throw New FormatException($"Поле «{key}» должно содержать целое число.")
+                        field.SetData(number)
+                    Case Else
+                        field.SetData(value)
+                End Select
+                written.Add(key)
+            Next
+            For Each key In point.Values.Keys
+                If values.ContainsKey(key) AndAlso Not written.Contains(key) Then Throw New InvalidOperationException($"В таблице {block.PropertyTable} чертежа отсутствует поле «{key}».")
+            Next
+        End If
+        If Not FuncXRecords.setXRecords(DirectCast(reference, Entity), item, tr) Then Throw New InvalidOperationException("Не удалось записать StructureElement точки.")
     End Sub
 End Class

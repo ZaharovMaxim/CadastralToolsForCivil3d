@@ -56,7 +56,7 @@ Public Class LoadsImageLinkedGPS
                     NameBlk = ArrayPropBlk(1, i)
                     If IsNothing(NameBlk) = False Then
                         If NameBlk.Trim.Length > 0 Then
-                            Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PutchFileTemplate, NameBlk)
+                            Dim boolInsRefBlk As Boolean = StyleCadastralBlock.CopyBlockReferenceByDestDraw(PutchFileTemplate, NameBlk)
                             Exit For
                         Else
                             MsgBox("Определение блока в чертеж не загружено. Макро прервано!!!")

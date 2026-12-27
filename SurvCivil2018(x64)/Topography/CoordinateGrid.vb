@@ -86,7 +86,7 @@ Public Class CoordinateGrid
                     NameBlk = ArrayPropBlk(1, i)
                     If IsNothing(NameBlk) = False Then
                         If NameBlk.Trim.Length > 0 Then
-                            Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PutchTemplateFile, NameBlk)
+                            Dim boolInsRefBlk As Boolean = StyleCadastralBlock.CopyBlockReferenceByDestDraw(PutchTemplateFile, NameBlk)
                         End If
                     End If
                 ElseIf NameField.Trim Like "Color" Then

@@ -1040,7 +1040,7 @@ Public Class AutomaticCreateParcels
             Dim ArrayDataObj As String(,) = Nothing
             Dim boolFindFieldsArray As Boolean = FuncPropertySet.FuncReadAllValueFieldSetTables(NameTableLinePS, ArrayDataObj)
 
-            Dim netTopo As FuncNetTopologySuite = New FuncNetTopologySuite
+            Dim netTopo As AcadNetTopologySuite = New AcadNetTopologySuite
             Dim netBuffer As BufferZoneCreator = New BufferZoneCreator
             Dim zonesPolygon As List(Of Polygon) = New List(Of Polygon)
             Dim zoneLayer As String = ""

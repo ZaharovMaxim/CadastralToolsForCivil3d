@@ -516,7 +516,6 @@ Public Class LandReclamation
             Exit Sub
         End If
 
-        Dim processor As New PolygonIntersectionInnerProcessor()
         'свойства линии
         Dim arrayParcelProperties As String(,) = Nothing
         Dim typeGeom As CadastralTools.StructureElement.typeGeometryObject = CadastralTools.StructureElement.typeGeometryObject.polygon
@@ -534,7 +533,7 @@ Public Class LandReclamation
                 nameTablePSReclamationParcels = CadastralTools.MathFunction.findValueToArray2d(arrayParcelProperties, "PS")
                 dictPSReclamationParcels = CadastralTools.TemplateXML.FuncReadTablePSToDictionary(putchTemplateXML, nameTablePSReclamationParcels)
                 idTablePSReclamationParcels = FuncPropertySet.FuncCreateTablePSByXML(putchTemplateXML, nameTablePSReclamationParcels)
-                Dim styleLineReclamationParcel As CadastralPolylineStyle = New CadastralPolylineStyle
+                Dim styleLineReclamationParcel As StyleCadastralPolyline = New StyleCadastralPolyline
                 styleLineReclamationParcel.DBDrawing = db
                 styleLineReclamationParcel.TemplateXML = putchTemplateXML
                 styleLineReclamationParcel.createLayerRyArrayProperties(arrayParcelProperties)
@@ -549,8 +548,6 @@ Public Class LandReclamation
                 Dim NameCadastralTableParcels As String = "LAND_CADASTRAL_PARCEL"
                 Dim NameCadastralTableKvartals As String = "LAND_CADASTRAL_DIVISION"
                 Dim putchNameKPT As String = ""
-                Dim cadastralTopologySuite As CadastralTools.FuncNetTopologySuite = New CadastralTools.FuncNetTopologySuite
-                Dim acadTopologySuite As FuncNetTopologySuite = New FuncNetTopologySuite
                 Dim rs As PromptNestedEntityResult = ed.GetNestedEntity(vbLf & "Выберите кадастровый план (внешнюю ссвлку): ")
                 If Not (rs.Status = PromptStatus.OK) Then
                     Exit Sub
@@ -3436,7 +3433,7 @@ line1:
             Dim poly = TryCast(tr.GetObject(axisId, OpenMode.ForRead), Polyline)
             If poly Is Nothing OrElse poly.Closed Then Throw New ArgumentException("Выберите разомкнутую полилинию.")
             ' Заменяем дуги хордами с отклонением до 1 см. Исходная полилиния остаётся в чертеже.
-            Dim axis = New FuncNetTopologySuite().CreateLineString(poly, chordHeight:=0.01)
+            Dim axis = New AcadNetTopologySuite().CreateLineString(poly, chordHeight:=0.01)
             If axis Is Nothing OrElse axis.IsClosed OrElse Not axis.IsSimple Then
                 Throw New ArgumentException("Нужна разомкнутая полилиния ненулевой длины без самопересечений.")
             End If
@@ -3445,7 +3442,7 @@ line1:
     End Function
 
     Private Shared Sub DrawPrsStockpile(db As Database, result As CadastralTools.PrsStockpile)
-        Dim drawing As New CreateDWGObject(db)
+        Dim drawing As New AcadNetTopologySuite(db)
         If drawing.createPolylineByPolygon(result.Footprint) Is Nothing Then
             Throw New InvalidOperationException("Не удалось построить основание бурта.")
         End If

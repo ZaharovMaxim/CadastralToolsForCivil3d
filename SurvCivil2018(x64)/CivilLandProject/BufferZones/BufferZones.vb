@@ -9,6 +9,9 @@ Imports NetTopologySuite.Geometries
 Imports CadastralTools
 
 Public Class CadastralBufferZones
+    Private ReadOnly converter As New AcadNetTopologySuite()
+    Private ReadOnly planFactory As New GeometryFactory()
+
     ' Считываем исходные линии в системе координат активного чертежа. Записываем только итоговые контуры.
     <CommandMethod("CreateBufferZones")>
     Public Sub CreateBufferZones()
@@ -20,48 +23,60 @@ Public Class CadastralBufferZones
             Dim picked = ed.GetNestedEntity(vbLf & "Выберите полилинию для построения зоны: ")
             If picked.Status <> PromptStatus.OK Then Return
             Dim sourceDb = picked.ObjectId.Database
-            Dim lines As List(Of LineString)
+            Dim containers = picked.GetContainers()
+            Dim nested = containers IsNot Nothing AndAlso containers.Length > 0
+            Dim transform = If(nested, picked.Transform, Matrix3d.Identity)
+            Dim lineIds As List(Of ObjectId)
+            Dim pickedLine As LineString
+            Dim closedCount As Integer
             Dim source As ZoneSource
+            Dim sourceLocalId As String
             Using sourceTr = sourceDb.TransactionManager.StartTransaction()
                 Dim poly = TryCast(sourceTr.GetObject(picked.ObjectId, OpenMode.ForRead), Polyline)
                 If poly Is Nothing Then Throw New ArgumentException("Выбранный объект не является полилинией.")
-                Dim containers = picked.GetContainers()
-                Dim nested = containers IsNot Nothing AndAlso containers.Length > 0
-                Dim transform = If(nested, picked.Transform, Matrix3d.Identity)
-                lines = ReadZoneLines(sourceTr, poly, transform, nested)
+                ' Для связи нужна именно выбранная часть, даже если зона строится по всей составной линии.
+                Dim selected = ReadContourData(sourceTr, poly, New List(Of ContourTable), keysOnly:=True)
+                sourceLocalId = selected.LocalId
+                pickedLine = ReadZoneLine(poly, transform, nested)
+                lineIds = GetZoneLineIds(poly, selected)
+                closedCount = lineIds.Where(Function(id) DirectCast(sourceTr.GetObject(id, OpenMode.ForRead), Polyline).Closed).Count()
                 source = New ZoneSource(poly)
                 sourceTr.Commit()
             End Using
 
+            If sourceLocalId.Length = 0 Then
+                ed.WriteMessage(vbLf & "У выбранной полилинии нет LOCALID. Поле IDRNG зоны останется пустым.")
+            End If
             Dim root = FuncFiles.getSupportFolderPath("Civil3DToolsUtility")
-            Using settings As New CadastralTools.FormBufferZone(root, lines.All(Function(item) item.IsClosed))
-                settings.ConfigureMultipleLines(lines.Count, lines.Any(Function(item) item.IsClosed))
+            Using settings As New CadastralTools.FormBufferZone(root, closedCount = lineIds.Count) With {
+                .SourceLocalId = sourceLocalId}
+                settings.ConfigureMultipleLines(lineIds.Count, closedCount > 0, pickedLine.IsClosed)
                 Application.ShowModalDialog(settings)
                 If Not settings.boolShow Then Return
-                Dim first As Coordinate = Nothing
-                Dim last As Coordinate = Nothing
-                Dim via As Coordinate = Nothing
-                If lines.Count = 1 AndAlso settings.boolSection Then
-                    first = PickZonePoint(ed, "Укажите начало участка: ")
-                    If first Is Nothing Then Return
-                    last = PickZonePoint(ed, "Укажите конец участка: ")
-                    If last Is Nothing Then Return
-                    If lines(0).IsClosed Then
-                        via = PickZonePoint(ed, "Укажите точку на нужной части контура между границами участка: ")
-                        If via Is Nothing Then Return
-                    End If
+                source.Data = New BufferZoneData(settings.zoneData, settings.zoneProperties)
+                If settings.singleSide Then
+                    CreateOneSide(ed, db, source, pickedLine, settings)
+                    Return
                 End If
 
-                Dim buffers As New List(Of Polygon)
-                For Each sourceLine As LineString In lines
-                    buffers.Add(CadastralTools.FuncNetTopologySuite.CreateOffsetBufferZone(
-                        sourceLine, settings.zoneWidth, settings.axisOffset, settings.endCapSegments,
-                        first, last, via, settings.cornerSegments))
-                Next
-                Dim zones = New CadastralTools.FuncNetTopologySuite().CombineBufferZones(buffers)
-                source.Data = New BufferZoneData(settings.zoneData, settings.zoneProperties)
+                ' Остальные части нужны только для построения полной зоны.
+                Dim lines As New List(Of LineString)(lineIds.Count)
+                Using sourceTr = sourceDb.TransactionManager.StartTransaction()
+                    For Each id In lineIds
+                        If id = picked.ObjectId Then
+                            lines.Add(pickedLine)
+                        Else
+                            Dim part = DirectCast(sourceTr.GetObject(id, OpenMode.ForRead), Polyline)
+                            lines.Add(ReadZoneLine(part, transform, nested))
+                        End If
+                    Next
+                    sourceTr.Commit()
+                End Using
+                Dim zones = BufferZones.CreateZones(lines, settings.zoneWidth, settings.axisOffset,
+                                                     settings.endCapSegments, cornerSegments:=settings.cornerSegments)
                 Using tr = db.TransactionManager.StartTransaction()
-                    DrawParts(db, tr, source, zones, settings.templatePath)
+                    Dim style = CreateZoneStyle(db, settings)
+                    DrawParts(db, tr, source, zones, settings.templatePath, style)
                     tr.Commit()
                 End Using
                 ed.WriteMessage(vbLf & "Полилиний: " & lines.Count & ". Контуров зоны: " & zones.Count &
@@ -72,20 +87,71 @@ Public Class CadastralBufferZones
         End Try
     End Sub
 
-    Private Function ReadZoneLines(sourceTr As Transaction, poly As Polyline, transform As Matrix3d,
-                                   nested As Boolean) As List(Of LineString)
-        Dim dataStructures As StructureElement = Nothing
+    ''' <summary>Один раз создаёт слой и тип линии выбранного стиля в активном чертеже для всех частей зоны.</summary>
+    Private Shared Function CreateZoneStyle(db As Database, settings As FormBufferZone) As StyleCadastralPolyline
+        Dim properties = settings.ReadLineStyleProperties()
+        Dim style As New StyleCadastralPolyline With {
+            .DBDrawing = db, .TemplateXML = settings.templatePath,
+            .TemplateDWG = IO.Path.ChangeExtension(settings.templatePath, ".dwg")}
+        If Not style.createLineStyle(properties) Then Throw New InvalidOperationException("Не удалось создать стиль границы зоны.")
+        ' Значения веса в шаблоне задаются в сотых долях мм. AutoCAD принимает только стандартные веса.
+        Dim weight = style.WeightLine
+        If weight >= 0 Then
+            style.WeightLine = [Enum].GetValues(GetType(LineWeight)).Cast(Of LineWeight)().
+                Where(Function(item) CInt(item) >= 0).
+                OrderBy(Function(item) Math.Abs(CInt(item) - weight)).Select(Function(item) CInt(item)).First()
+        End If
+        Return style
+    End Function
+
+    ''' <summary>Запрашивает сторону один раз для всей выбранной полилинии, в том числе из Xref.</summary>
+    Private Sub CreateOneSide(ed As Editor, db As Database, source As ZoneSource, line As LineString, settings As FormBufferZone)
+        Dim distance As Double
+        Do
+            Dim point = PickZonePoint(ed, If(line.IsClosed, "Укажите точку снаружи или внутри контура: ",
+                                                            "Укажите точку со стороны смещения полилинии: "))
+            If point Is Nothing Then Return
+            distance = BufferZones.GetOffsetDistance(line, point, settings.zoneWidth, settings.axisOffset)
+            If distance <> 0 Then Exit Do
+            ed.WriteMessage(vbLf & "Сторона не определена. Укажите точку рядом с нужным отрезком, вне линии.")
+        Loop
+        Dim offsetLine = BufferZones.CreateOffsetLine(line, distance, settings.cornerSegments)
+        Using tr = db.TransactionManager.StartTransaction()
+            Dim style = CreateZoneStyle(db, settings)
+            DrawOffsetLine(db, tr, source, offsetLine, settings.templatePath, style)
+            tr.Commit()
+        End Using
+        ed.WriteMessage(vbLf & "Построена полилиния. Смещение: " & Math.Abs(distance).ToString("0.####") & " м.")
+    End Sub
+
+    ''' <summary>Создаёт одну полилинию в активном DWG и записывает стиль, PROJECT_ZONA и StructureElement.</summary>
+    Private Sub DrawOffsetLine(db As Database, tr As Transaction, source As ZoneSource, line As LineString,
+                               templatePath As String, style As StyleCadastralPolyline)
+        Dim blocks = DirectCast(tr.GetObject(db.BlockTableId, OpenMode.ForRead), BlockTable)
+        Dim model = DirectCast(tr.GetObject(blocks(BlockTableRecord.ModelSpace), OpenMode.ForWrite), BlockTableRecord)
+        Using outline As New Polyline()
+            outline.SetDatabaseDefaults(db)
+            model.AppendEntity(outline)
+            tr.AddNewlyCreatedDBObject(outline, True)
+            WriteLineVertices(tr, outline, line)
+            ApplyZoneStyle(tr, outline, style)
+            WriteContourProperties(db, tr, outline, source, source.Data, templatePath, False)
+        End Using
+    End Sub
+
+    Private Function GetZoneLineIds(poly As Polyline, selected As BufferZoneData) As List(Of ObjectId)
         Dim dictMObject As New Dictionary(Of Integer, StructureElement)
-        If FuncXRecords.getXRecords(poly, dataStructures) AndAlso dataStructures IsNot Nothing AndAlso
-            Not String.IsNullOrWhiteSpace(dataStructures.IdStructure) Then
-            Dim globalID = dataStructures.IdStructure
+        ' IdStructure у новой зоны указывает на родителя, а не на группу исходных линий.
+        Dim globalID = selected.Element.IdStructure
+        If selected.HasRecord AndAlso selected.GroupField <> "IDRNG" AndAlso
+            Not String.IsNullOrWhiteSpace(globalID) AndAlso globalID <> "-" Then
             Dim listCadastralObject = SelectCadastralObject.getCadastralObject(poly.Database)
             dictMObject = CadastralTools.SelectCadastralObject.getCadastralObjectByGlobalID(globalID, listCadastralObject)
         End If
 
         ' Handle уникален только внутри исходной базы. Для всех линий берём ту же вставку Xref.
         Dim ids As New HashSet(Of ObjectId)
-        Dim lines As New List(Of LineString)
+        Dim lines As New List(Of ObjectId)
         For Each tempDataStructure As StructureElement In dictMObject.Values
             Dim hgObject = tempDataStructure.IdObject
             Dim number As Long
@@ -95,15 +161,13 @@ Public Class CadastralBufferZones
                 idPline.IsNull OrElse idPline.IsErased Then
                 Throw New InvalidOperationException("Не найдена исходная полилиния с Handle " & hgObject & ".")
             End If
-            If Not ids.Add(idPline) Then Continue For
-            Dim sourcePoly = TryCast(sourceTr.GetObject(idPline, OpenMode.ForRead), Polyline)
-            If sourcePoly Is Nothing Then Continue For
-            lines.Add(ReadZoneLine(sourcePoly, transform, nested))
+            If idPline.ObjectClass.DxfName = "LWPOLYLINE" AndAlso ids.Add(idPline) Then lines.Add(idPline)
         Next
-        If lines.Count = 0 Then lines.Add(ReadZoneLine(poly, transform, nested))
+        If lines.Count = 0 Then lines.Add(poly.ObjectId)
         Return lines
     End Function
 
+    ''' <summary>Читает прямолинейную ось или границу, переводит её в координаты чертежа и проецирует на XY.</summary>
     Private Function ReadZoneLine(poly As Polyline, transform As Matrix3d, nested As Boolean) As LineString
         Dim count = If(poly.Closed, poly.NumberOfVertices, poly.NumberOfVertices - 1)
         For index As Integer = 0 To count - 1
@@ -111,8 +175,22 @@ Public Class CadastralBufferZones
                 Throw New ArgumentException("Полилиния " & poly.Handle.ToString() & " содержит дуговые сегменты.")
             End If
         Next
-        Dim result = CreateLineStringFromPolyline(poly, transform, nested, includeClosingSegment:=True)
-        If result Is Nothing OrElse result.Length <= 0 Then
+        Dim path = converter.CreateLineString(poly)
+        If path Is Nothing Then Throw New ArgumentException("У полилинии " & poly.Handle.ToString() & " нет длины.")
+
+        ' Для наклонной вставки Xref высоту учитываем до проекции. Для буфера сохраняем исходную точность XY.
+        Dim points(path.NumPoints - 1) As Coordinate
+        For index As Integer = 0 To points.Length - 1
+            Dim vertex = path.GetCoordinateN(index)
+            If nested Then
+                Dim point = New Point3d(vertex.X, vertex.Y, vertex.Z).TransformBy(transform)
+                points(index) = New Coordinate(point.X, point.Y)
+            Else
+                points(index) = New Coordinate(vertex.X, vertex.Y)
+            End If
+        Next
+        Dim result = planFactory.CreateLineString(points)
+        If result.Length <= 0 Then
             Throw New ArgumentException("У полилинии " & poly.Handle.ToString() & " нет длины.")
         End If
         Return result
@@ -122,25 +200,6 @@ Public Class CadastralBufferZones
         Dim picked = ed.GetPoint(vbLf & prompt)
         If picked.Status <> PromptStatus.OK Then Return Nothing
         Return New Coordinate(picked.Value.X, picked.Value.Y)
-    End Function
-    Private Function CreateLineStringFromPolyline(ByVal pl As Polyline, ByVal xform As Matrix3d, ByVal boolTransform As Boolean,
-                                                  Optional includeClosingSegment As Boolean = False) As LineString
-        If pl.NumberOfVertices < 2 Then
-            Return Nothing
-        End If
-        Dim listCoord As New List(Of Coordinate)
-        For i As Integer = 0 To pl.NumberOfVertices - 1
-            Dim pt As Point3d = pl.GetPoint3dAt(i)
-            If boolTransform = True Then
-                pt = pt.TransformBy(xform)
-            End If
-            listCoord.Add(New Coordinate(pt.X, pt.Y))
-        Next
-        If includeClosingSegment AndAlso pl.Closed AndAlso Not listCoord(0).Equals2D(listCoord(listCoord.Count - 1)) Then
-            listCoord.Add(New Coordinate(listCoord(0)))
-        End If
-        Dim gf As New GeometryFactory()
-        Return gf.CreateLineString(listCoord.ToArray())
     End Function
 
     ' Снимок исходного объекта. Для вложенных полилиний хранится только геометрия в координатах активного DWG.
@@ -175,12 +234,12 @@ Public Class CadastralBufferZones
     ' Снимок ручных полей не хранит открытые объекты AEC после завершения транзакции Xref.
     ' Числа и логические значения копируются в исходном типе. Автополя вычисляет сам AEC.
     Private Class ContourTable
-        Public ReadOnly Name As String
+        Inherits BufferZones.PropertyTable
+
         Public ReadOnly Definition As ObjectId
-        Public ReadOnly Fields As New Dictionary(Of String, Object)(StringComparer.OrdinalIgnoreCase)
 
         Public Sub New(tr As Transaction, ps As AecPS.PropertySet, keysOnly As Boolean)
-            Name = ps.PropertySetDefinitionName
+            MyBase.New(ps.PropertySetDefinitionName)
             Definition = ps.PropertySetDefinition
             Dim schema = DirectCast(tr.GetObject(Definition, OpenMode.ForRead), AecPS.PropertySetDefinition)
             For Each prop As AecPS.PropertyDefinition In schema.Definitions
@@ -191,23 +250,6 @@ Public Class CadastralBufferZones
                 Fields(prop.Name) = If(field.IsUnspecified, Nothing, field.GetData())
             Next
         End Sub
-
-        Private Shared Function IsIdentifier(key As String) As Boolean
-            Select Case key.ToUpperInvariant()
-                Case "LOCALID", "GLOBALID", "IDRNG", "CONDITIONALNUMBER", "IDKOUNTER"
-                    Return True
-            End Select
-            Return False
-        End Function
-
-        Public Function TextFields() As Dictionary(Of String, String)
-            Dim result As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
-            For Each pair In Fields
-                If IsIdentifier(pair.Key) AndAlso Not TypeOf pair.Value Is String Then Continue For
-                result(pair.Key) = Convert.ToString(pair.Value)
-            Next
-            Return result
-        End Function
     End Class
 
     ' При нескольких наборах StructureElement указывает основной. Остальные переносятся отдельно.
@@ -219,26 +261,7 @@ Public Class CadastralBufferZones
             Dim ps = DirectCast(tr.GetObject(id, OpenMode.ForRead), AecPS.PropertySet)
             tables.Add(New ContourTable(tr, ps, keysOnly))
         Next
-        Dim name = If(record Is Nothing, "", If(record.TablePS, ""))
-        Dim main = tables.FirstOrDefault(Function(item) String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase))
-        If main Is Nothing AndAlso record IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(record.IdElement) Then
-            main = tables.FirstOrDefault(Function(item) item.Fields.ContainsKey("LOCALID") AndAlso
-                                             String.Equals(TryCast(item.Fields("LOCALID"), String), record.IdElement, StringComparison.OrdinalIgnoreCase))
-        End If
-        If main Is Nothing Then main = tables.FirstOrDefault(Function(item) item.Name = BufferZoneData.TableName)
-        If main Is Nothing Then main = tables.FirstOrDefault(Function(item) item.Fields.ContainsKey("LOCALID"))
-        If main Is Nothing Then main = tables.FirstOrDefault()
-        Dim values As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
-        If main IsNot Nothing Then
-            name = main.Name
-            values = main.TextFields()
-        ElseIf record IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(name) Then
-            ' В старом DWG таблица могла остаться только в StructureElement.
-            For Each pair In JsonValidator.DeserializeJsonToDictionary(record.KeyParameter)
-                If TypeOf pair.Value Is String Then values(pair.Key) = CStr(pair.Value)
-            Next
-        End If
-        Return New BufferZoneData(record, values, name)
+        Return BufferZones.ResolveContourData(record, tables)
     End Function
 
     ' Индекс строится один раз на пространство чертежа, в том числе при групповой обрезке.
@@ -263,7 +286,7 @@ Public Class CadastralBufferZones
                 End If
                 Dim data = ReadContourData(tr, poly, New List(Of ContourTable), True)
                 Dim localId = data.LocalId
-                Dim groupId = data.GroupId
+                Dim groupId = data.NumberGroupKey
                 Dim number = data.Number
                 If Not String.IsNullOrWhiteSpace(localId) Then
                     Parents(localId) = If(Parents.ContainsKey(localId), ObjectId.Null, id)
@@ -288,7 +311,7 @@ Public Class CadastralBufferZones
         Dim shell = ReadZoneLine(poly, transform, nested)
         Dim holes As New List(Of LineString)
         Dim localId = source.Data.LocalId
-        Dim groupId = source.Data.GroupId
+        Dim groupId = source.Data.NumberGroupKey
         If Not nested Then source.Original = poly.ObjectId
         If Not String.IsNullOrWhiteSpace(localId) OrElse Not String.IsNullOrWhiteSpace(groupId) Then
             Dim owner = poly.OwnerId
@@ -378,13 +401,12 @@ Public Class CadastralBufferZones
             Dim schema = DirectCast(tr.GetObject(definition, OpenMode.ForRead), AecPS.PropertySetDefinition)
             Dim fields As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
             For Each prop As AecPS.PropertyDefinition In schema.Definitions
-                If prop.Automatic Then Continue For
-                If prop.Name = "IDRNG" AndAlso Not part.Values.ContainsKey(prop.Name) Then
-                    fields(prop.Name) = part.GroupId
-                ElseIf part.Values.ContainsKey(prop.Name) Then
-                    fields(prop.Name) = part.Values(prop.Name)
-                End If
+                If prop.Automatic OrElse TypeOf prop Is AecPS.PropertyDefinitionFormula Then Continue For
+                If part.Values.ContainsKey(prop.Name) Then fields(prop.Name) = part.Values(prop.Name)
             Next
+            If part.GroupField = "IDRNG" AndAlso (Not fields.ContainsKey("IDRNG") OrElse Not fields.ContainsKey("LOCALID")) Then
+                Throw New InvalidOperationException("Обновите таблицу PROJECT_ZONA в чертеже. Нужны поля IDRNG и LOCALID.")
+            End If
             ApplyZoneProperties(tr, outline, part.PropertyTable, definition, fields)
         End If
 
@@ -401,14 +423,7 @@ Public Class CadastralBufferZones
             End If
             If ps Is Nothing Then Throw New InvalidOperationException("Не найден PropertySet " & table.Name)
             For Each pair In table.Fields
-                Dim value As Object = pair.Value
-                If TypeOf value Is String AndAlso pair.Key = "LOCALID" Then
-                    value = part.LocalId
-                ElseIf main AndAlso TypeOf value Is String AndAlso pair.Key = part.GroupField Then
-                    value = part.GroupId
-                ElseIf main AndAlso TypeOf value Is String AndAlso pair.Key = "ConditionalNumber" Then
-                    value = part.Number
-                End If
+                Dim value = table.PartValue(pair, part)
                 If original AndAlso Object.Equals(value, pair.Value) Then Continue For
                 If Not ps.IsWriteEnabled Then tr.GetObject(ps.ObjectId, OpenMode.ForWrite)
                 Try
@@ -443,16 +458,27 @@ Public Class CadastralBufferZones
         If Not keepShell Then tr.GetObject(source.Original, OpenMode.ForWrite).Erase()
     End Sub
 
+    Private Shared Sub ApplyZoneStyle(tr As Transaction, boundary As Polyline, style As StyleCadastralPolyline)
+        Dim entity As Entity = boundary
+        If Not style.setStyle(entity, tr) OrElse boundary.Layer <> style.NameLayer OrElse
+            boundary.Linetype <> style.TypeLine OrElse boundary.ColorIndex <> style.Color OrElse
+            CInt(boundary.LineWeight) <> style.WeightLine OrElse
+            (style.ScaleTypeLine > 0 AndAlso boundary.LinetypeScale <> style.ScaleTypeLine) OrElse
+            (style.LineGWidth > 0 AndAlso boundary.ConstantWidth <> style.LineGWidth) Then
+            Throw New InvalidOperationException("Не удалось применить стиль границы на слое «" & style.NameLayer & "».")
+        End If
+    End Sub
+
     ' Общая запись для создания и редактирования. Первая часть сохраняет Handle исходной местной границы.
     Private Sub DrawParts(db As Database, tr As Transaction, source As ZoneSource, parts As List(Of Polygon),
-                          Optional templatePath As String = Nothing)
+                          Optional templatePath As String = Nothing, Optional style As StyleCadastralPolyline = Nothing)
         source.ReleaseNumber()
         EraseSource(tr, source, parts.Count > 0)
         If parts.Count = 0 Then Return
         Dim islandDefinition = ObjectId.Null
         If parts.Any(Function(part) part.NumInteriorRings > 0) Then islandDefinition = ZoneDefinition(BufferZoneData.IslandTable, templatePath)
         Dim lineTypes = DirectCast(tr.GetObject(db.LinetypeTableId, OpenMode.ForRead), LinetypeTable)
-        Dim builder As New CreateDWGObject(db)
+        Dim builder As New AcadNetTopologySuite(db)
         Dim records = source.Data.MakeParts(parts.Count, Not source.Original.IsNull, source.Occupied)
         For index As Integer = 0 To parts.Count - 1
             Dim outline As Polyline = Nothing
@@ -465,7 +491,9 @@ Public Class CadastralBufferZones
                 Throw New InvalidOperationException("Не удалось построить все контуры зоны.")
             End If
             outline = DirectCast(tr.GetObject(drawn.ObjectId, OpenMode.ForWrite), Polyline)
-            If outline.ObjectId <> source.Original Then
+            If style IsNot Nothing Then
+                ApplyZoneStyle(tr, outline, style)
+            ElseIf outline.ObjectId <> source.Original Then
                 outline.ColorIndex = source.Color
                 If lineTypes.Has(source.LineType) Then outline.Linetype = source.LineType
                 outline.LinetypeScale = source.Scale
@@ -479,13 +507,19 @@ Public Class CadastralBufferZones
             WriteContourProperties(db, tr, outline, source, partData, templatePath, islandIds.Count > 0)
             For i As Integer = 0 To islandIds.Count - 1
                 Dim island = DirectCast(tr.GetObject(islandIds(i), OpenMode.ForWrite), Polyline)
-                island.Layer = outline.Layer
                 island.Elevation = outline.Elevation
-                island.ColorIndex = outline.ColorIndex
-                island.Linetype = outline.Linetype
-                island.LinetypeScale = outline.LinetypeScale
-                island.LineWeight = outline.LineWeight
-                ApplyZoneProperties(tr, island, BufferZoneData.IslandTable, islandDefinition, partData.IslandProperties(i + 1))
+                If style IsNot Nothing Then
+                    ApplyZoneStyle(tr, island, style)
+                Else
+                    island.Layer = outline.Layer
+                    island.ColorIndex = outline.ColorIndex
+                    island.Linetype = outline.Linetype
+                    island.LinetypeScale = outline.LinetypeScale
+                    island.LineWeight = outline.LineWeight
+                End If
+                Dim fields = partData.IslandProperties(i + 1)
+                fields("ParentDesk") = partData.Element.Description
+                CreateCadastralObject.WriteManualProperties(tr, island, BufferZoneData.IslandTable, islandDefinition, fields)
             Next
         Next
     End Sub
@@ -541,19 +575,10 @@ Public Class CadastralBufferZones
         Dim first = sources(0)
         Dim names As New HashSet(Of String)(first.Tables.Select(Function(table) table.Name), StringComparer.OrdinalIgnoreCase)
         Dim matching = sources.Where(Function(source) names.SetEquals(source.Tables.Select(Function(table) table.Name))).ToList()
-        Dim parts = New CadastralTools.FuncNetTopologySuite().CombineBufferZones(sources.Select(Function(item) item.Shape).ToList())
-        If matching.Count <> sources.Count Then
-            ' Не создаём копии раздельных полигонов, состоящих только из сохраняемых контуров.
-            ' Внутренняя точка лежит в своём полигоне даже для вогнутых границ с островками.
-            Dim anchors = matching.Select(Function(source) source.Shape.InteriorPoint).ToList()
-            parts = parts.Where(Function(part) anchors.Any(Function(pt) part.Covers(pt))).
-                OrderByDescending(Function(part) part.Covers(anchors(0))).ToList()
-            If anchors.Any(Function(pt) Not parts.Any(Function(part) part.Covers(pt))) Then
-                Throw New InvalidOperationException("В результате объединения отсутствует один из выбранных контуров.")
-            End If
-            If matching.Count = 1 AndAlso Not first.Original.IsNull AndAlso parts(0).EqualsTopologically(first.Shape) Then
-                Return "Граница первого контура не изменилась. Остальные контуры сохранены."
-            End If
+        Dim parts = BufferZones.MergeZones(sources.Select(Function(item) item.Shape).ToList(),
+                                           matching.Select(Function(item) item.Shape).ToList())
+        If matching.Count = 1 AndAlso Not first.Original.IsNull AndAlso parts(0).EqualsTopologically(first.Shape) Then
+            Return "Граница первого контура не изменилась. Остальные контуры сохранены."
         End If
         If Not first.Original.IsNull Then
             For Each source In matching.Skip(1)
@@ -673,17 +698,18 @@ Public Class CadastralBufferZones
         If last Is Nothing Then Return Nothing
         Dim result = CadastralTools.FuncNetTopologySuite.DeleteZoneVertices(source.Shape, first, last, ringIndex)
         Dim ring = If(ringIndex < 0, result.ExteriorRing, result.GetInteriorRingN(ringIndex))
-        WriteEditedRing(tr, target, ring)
+        WriteLineVertices(tr, target, ring)
         Return "Участок границы заменён отрезком."
     End Function
 
-    Private Sub WriteEditedRing(tr As Transaction, target As Polyline, ring As LineString)
-        Dim coords = ring.Coordinates
-        tr.GetObject(target.ObjectId, OpenMode.ForWrite)
-        While target.NumberOfVertices > coords.Length - 1
+    Private Sub WriteLineVertices(tr As Transaction, target As Polyline, line As LineString)
+        Dim coords = line.Coordinates
+        Dim count = If(line.IsClosed, coords.Length - 1, coords.Length)
+        If Not target.IsWriteEnabled Then tr.GetObject(target.ObjectId, OpenMode.ForWrite)
+        While target.NumberOfVertices > count
             target.RemoveVertexAt(target.NumberOfVertices - 1)
         End While
-        For i As Integer = 0 To coords.Length - 2
+        For i As Integer = 0 To count - 1
             Dim point As New Point2d(coords(i).X, coords(i).Y)
             If i < target.NumberOfVertices Then
                 target.SetPointAt(i, point)
@@ -691,6 +717,7 @@ Public Class CadastralBufferZones
                 target.AddVertexAt(i, point, 0, 0, 0)
             End If
         Next
+        target.Closed = line.IsClosed
     End Sub
 
     <CommandMethod("SplitBufferZones")>

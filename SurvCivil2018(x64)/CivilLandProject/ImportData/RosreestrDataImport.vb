@@ -803,7 +803,7 @@ Public Class RosreestrDataImport
                 End If
                 Dim cadastralNetSuit As CadastralTools.FuncNetTopologySuite = New CadastralTools.FuncNetTopologySuite
                 'библиотека стилей отображения
-                Dim dictonaryStyle As Dictionary(Of String, CadastralPolylineStyle) = New Dictionary(Of String, CadastralPolylineStyle)
+                Dim dictonaryStyle As Dictionary(Of String, StyleCadastralPolyline) = New Dictionary(Of String, StyleCadastralPolyline)
                 'кэш свойств классификатора по Label: при попадании в кэш стиля arrayProperties/tableZn/typeGeometryObject
                 'остались бы пустыми (TablePS="", TypeGeometry=none) — поэтому кэшируем и их
                 Dim dictonaryArrayProperties As Dictionary(Of String, String(,)) = New Dictionary(Of String, String(,))
@@ -834,7 +834,7 @@ Public Class RosreestrDataImport
                     Dim IDPSTableOstrov As ObjectId = FuncPropertySet.FuncReturnIDDictSetProperties("CADASTRAL_OSTROV")
                     '===============================================================================================================================================================
                     'выбираем внешнюю границу для отсечки лишних объектов
-                    Dim classTopo As FuncNetTopologySuite = New FuncNetTopologySuite
+                    Dim classTopo As AcadNetTopologySuite = New AcadNetTopologySuite
                     Dim boundPolygon As NetTopologySuite.Geometries.Polygon = Nothing
                     If FormKPTImport.boolSelectBound = True Then
                         Dim ptResult As PromptEntityResult = ed.GetEntity("Выберите внешнюю границу:")
@@ -958,10 +958,10 @@ Public Class RosreestrDataImport
                                 '=========================================================================================================================
                                 'назначаем стиль
                                 PerfReport.Restart() 'замер: стиль + семантика + таблица PropertySet
-                                Dim newStyle As CadastralPolylineStyle = Nothing
+                                Dim newStyle As StyleCadastralPolyline = Nothing
                                 Dim arrayProperties As String(,) = {}
                                 If dictonaryStyle.ContainsKey(Label) = False Then
-                                    newStyle = New CadastralPolylineStyle
+                                    newStyle = New StyleCadastralPolyline
                                     newStyle.TemplateXML = templateXML
                                     newStyle.DBDrawing = Db
                                     Dim boolFindPropertyObject As Boolean = CadastralTools.TemplateXML.FuncReadPropertiesFirstObjectToXML(templateXML, categoryZn, Label, arrayProperties, tableZn, typeGeometryObject)

@@ -200,7 +200,7 @@ Public Class ListUPLinesAndCurves
                                     Dim NameMleaderStyleCoord As String = ArrayPropertiesMleaderCoord(1, i)
                                     If IsNothing(NameMleaderStyleCoord) = False Then
                                         If NameMleaderStyleCoord.Trim.Length > 0 Then
-                                            Dim boolCopyMleaderStyle As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(PatchTemplateDWG, NameMleaderStyleCoord)
+                                            Dim boolCopyMleaderStyle As Boolean = StyleCadastralMLeader.copyStyleMLeaderDestDraw(PatchTemplateDWG, NameMleaderStyleCoord)
                                             For Each item As DBDictionaryEntry In mlstyles
                                                 If NameMleaderStyleCoord Like item.Key Then
                                                     IDMLeaderStyleCoord = item.Value
@@ -232,7 +232,7 @@ Public Class ListUPLinesAndCurves
                                     Dim NameMleaderStyleVU As String = ArrayPropertiesMleaderVU(1, i)
                                     If IsNothing(NameMleaderStyleVU) = False Then
                                         If NameMleaderStyleVU.Trim.Length > 0 Then
-                                            Dim boolCopyMleaderStyle As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(PatchTemplateDWG, NameMleaderStyleVU)
+                                            Dim boolCopyMleaderStyle As Boolean = StyleCadastralMLeader.copyStyleMLeaderDestDraw(PatchTemplateDWG, NameMleaderStyleVU)
                                             For Each item As DBDictionaryEntry In mlstyles
                                                 If NameMleaderStyleVU Like item.Key Then
                                                     IDMLeaderStyleVU = item.Value
@@ -265,7 +265,7 @@ Public Class ListUPLinesAndCurves
                                     Dim NameMleaderStyleCurve As String = ArrayPropertiesMleaderCurve(1, i)
                                     If IsNothing(NameMleaderStyleCurve) = False Then
                                         If NameMleaderStyleCurve.Trim.Length > 0 Then
-                                            Dim boolCopyMleaderStyle As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(PatchTemplateDWG, NameMleaderStyleCurve)
+                                            Dim boolCopyMleaderStyle As Boolean = StyleCadastralMLeader.copyStyleMLeaderDestDraw(PatchTemplateDWG, NameMleaderStyleCurve)
                                             For Each item As DBDictionaryEntry In mlstyles
                                                 If NameMleaderStyleCurve Like item.Key Then
                                                     IDMLeaderStyleCurve = item.Value
@@ -337,7 +337,7 @@ Public Class ListUPLinesAndCurves
                                             Dim NameBlk As String = ArrayPropBlkUPK(1, i)
                                             If IsNothing(NameBlk) = False Then
                                                 If NameBlk.Trim.Length > 0 Then
-                                                    Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PatchTemplateDWG, NameBlk)
+                                                    Dim boolInsRefBlk As Boolean = StyleCadastralBlock.CopyBlockReferenceByDestDraw(PatchTemplateDWG, NameBlk)
                                                     NameBlkVUP = NameBlk
                                                     Exit For
                                                 End If
@@ -354,7 +354,7 @@ Public Class ListUPLinesAndCurves
                                             Dim NameBlk As String = ArrayPropBlkPK(1, i)
                                             If IsNothing(NameBlk) = False Then
                                                 If NameBlk.Trim.Length > 0 Then
-                                                    Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PatchTemplateDWG, NameBlk)
+                                                    Dim boolInsRefBlk As Boolean = StyleCadastralBlock.CopyBlockReferenceByDestDraw(PatchTemplateDWG, NameBlk)
                                                     NameBlkPK = NameBlk
                                                     Exit For
                                                 End If
@@ -371,7 +371,7 @@ Public Class ListUPLinesAndCurves
                                             Dim NameBlk As String = ArrayPropBlkKM(1, i)
                                             If IsNothing(NameBlk) = False Then
                                                 If NameBlk.Trim.Length > 0 Then
-                                                    Dim boolInsRefBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PatchTemplateDWG, NameBlk)
+                                                    Dim boolInsRefBlk As Boolean = StyleCadastralBlock.CopyBlockReferenceByDestDraw(PatchTemplateDWG, NameBlk)
                                                     NameBlkKM = NameBlk
                                                     Exit For
                                                 End If
@@ -389,7 +389,7 @@ Public Class ListUPLinesAndCurves
                                                 Dim NameBlk As String = ArrayPropBlkRPK(1, i)
                                                 If IsNothing(NameBlk) = False Then
                                                     If NameBlk.Trim.Length > 0 Then
-                                                        Dim boolInsRefBlkPK As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PatchTemplateDWG, NameBlk)
+                                                        Dim boolInsRefBlkPK As Boolean = StyleCadastralBlock.CopyBlockReferenceByDestDraw(PatchTemplateDWG, NameBlk)
                                                         NameBlkRubPK = NameBlk
                                                         Exit For
                                                     End If

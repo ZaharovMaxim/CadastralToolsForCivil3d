@@ -77,7 +77,7 @@ Public Class MapPlanDataImport
                 '================================================================================
                 'рисуем границу в чертеже
                 Dim PutchTemplateDwg As String = templateXML.Replace(".xml", ".dwg")
-                Dim dictonaryStyle As Dictionary(Of String, CadastralPolylineStyle) = New Dictionary(Of String, CadastralPolylineStyle)
+                Dim dictonaryStyle As Dictionary(Of String, StyleCadastralPolyline) = New Dictionary(Of String, StyleCadastralPolyline)
                 Using tr As Transaction = Db.TransactionManager.StartTransaction()
                     Dim bt As BlockTable = tr.GetObject(Db.BlockTableId, OpenMode.ForRead)
                     Dim btr As BlockTableRecord = tr.GetObject(bt(BlockTableRecord.ModelSpace), OpenMode.ForWrite)
@@ -182,7 +182,7 @@ Public Class MapPlanDataImport
                             End If
                             '=========================================================================================================================
                             'назначаем стиль
-                            Dim newStyle As CadastralPolylineStyle = New CadastralPolylineStyle
+                            Dim newStyle As StyleCadastralPolyline = New StyleCadastralPolyline
                             newStyle.TemplateXML = templateXML
                             newStyle.DBDrawing = Db
                             If dictonaryStyle.ContainsKey(dataCadastralObject.Description) = False Then

@@ -111,7 +111,7 @@ Public Class Vertical_planing
                         If ArrayPropertiesBLK(0, i) Like "Name" Then
                             NameBlk = ArrayPropertiesBLK(1, i)
                             If IsNothing(NameBlk) = False Then
-                                Dim boolCopyBLK As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(NameFileTemplate, NameBlk)
+                                Dim boolCopyBLK As Boolean = StyleCadastralBlock.CopyBlockReferenceByDestDraw(NameFileTemplate, NameBlk)
                             End If
                         ElseIf ArrayPropertiesBLK(0, i) Like "Layer" Then
                             Dim NameLayerTemp As String = ArrayPropertiesBLK(1, i)
@@ -585,7 +585,7 @@ Public Class Vertical_planing
                         If ArrayPropertiesBLK(0, i) Like "Name" Then
                             Dim TempNameBlk As String = ArrayPropertiesBLK(1, i)
                             If IsNothing(TempNameBlk) = False Then
-                                Dim boolCopyBLK As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(PutchTemplate & NameFileTemplate, TempNameBlk)
+                                Dim boolCopyBLK As Boolean = StyleCadastralBlock.CopyBlockReferenceByDestDraw(PutchTemplate & NameFileTemplate, TempNameBlk)
                                 If acBlkTbl.Has("Уклон-Расстояние") = False Then
                                     NameBlk = TempNameBlk
                                 End If
@@ -593,7 +593,7 @@ Public Class Vertical_planing
                         ElseIf ArrayPropertiesBLK(0, i) Like "Layer" Then
                             Dim NameLayerTemp As String = ArrayPropertiesBLK(1, i)
                             If IsNothing(NameLayerTemp) = False Then
-                                Dim boolCopyLayer As Boolean = CadastralLeaderStyle.copyLayerDestDraw(PutchTemplate & NameFileTemplate, NameLayerTemp)
+                                Dim boolCopyLayer As Boolean = StyleCadastralMLeader.copyLayerDestDraw(PutchTemplate & NameFileTemplate, NameLayerTemp)
                                 If acLyrTbl.Has(NameLayerTemp) = True Then
                                     LayerName = NameLayerTemp
                                 End If
@@ -624,7 +624,7 @@ Public Class Vertical_planing
                         If ArrayPropertiesMleader(0, i) Like "Name" Then
                             Dim NameMleaderStyleCurve As String = ArrayPropertiesMleader(1, i)
                             If IsNothing(NameMleaderStyleCurve) = False Then
-                                Dim boolCopyMleaderStyle As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(PutchTemplate & NameFileTemplate, NameMleaderStyleCurve)
+                                Dim boolCopyMleaderStyle As Boolean = StyleCadastralMLeader.copyStyleMLeaderDestDraw(PutchTemplate & NameFileTemplate, NameMleaderStyleCurve)
                                 For Each item As DBDictionaryEntry In mlstyles
                                     If NameMleaderStyleCurve Like item.Key Then
                                         IDMLeaderStyle = item.Value

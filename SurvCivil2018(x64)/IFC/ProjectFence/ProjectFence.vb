@@ -636,7 +636,7 @@ Public Class ProjectFence
         End If
         Dim axis As New Point3d(reference.Position.X, reference.Position.Y, 0)
         Dim post As New FencePost With {.Axis = axis, .Angle = reference.Rotation,
-            .Number = AttributeCadastralBlock.readTextStringByAttribute(db, reference, "NUMBER"), .Rng = ""}
+            .Number = StyleCadastralAttributeBlock.readTextStringByAttribute(db, reference, "NUMBER"), .Rng = ""}
         If String.IsNullOrWhiteSpace(post.Number) Then post.Number = reference.Handle.ToString()
         Dim record As CadastralTools.StructureElement = Nothing
         If FuncXRecords.getXRecords(reference, record) AndAlso record IsNot Nothing Then post.Rng = record.IdStructure
@@ -664,7 +664,7 @@ Public Class ProjectFence
         End If
         Dim anchor As New FencePost With {
             .Axis = New Point3d(reference.Position.X, reference.Position.Y, 0),
-            .Number = AttributeCadastralBlock.readTextStringByAttribute(db, reference, "NUMBER"), .Rng = ""}
+            .Number = StyleCadastralAttributeBlock.readTextStringByAttribute(db, reference, "NUMBER"), .Rng = ""}
         If String.IsNullOrWhiteSpace(anchor.Number) Then anchor.Number = reference.Handle.ToString()
         Dim record As CadastralTools.StructureElement = Nothing
         If FuncXRecords.getXRecords(reference, record) AndAlso record IsNot Nothing Then anchor.Rng = record.IdStructure
@@ -899,7 +899,7 @@ Public Class ProjectFence
     Private Shared Function ReadFenceFitting(tr As Transaction, db As Database, templateXML As String, templateDWG As String, description As String, typeGeometry As StructureElement.typeGeometryObject) As FenceFitting
         Dim row = ReadFenceBlockRow(templateXML, description, typeGeometry)
         Dim name = CadastralTools.MathFunction.findValueToArray2d(row, "Name")
-        Dim style As New CadastralBlockStyle With {.DBDrawing = db, .TemplateDWG = templateDWG, .TemplateXML = templateXML}
+        Dim style As New StyleCadastralBlock With {.DBDrawing = db, .TemplateDWG = templateDWG, .TemplateXML = templateXML}
         If Not style.createBlockStyle(row) Then Throw New InvalidOperationException("Не удалось применить стиль блока «" & name & "».")
         Dim fitting As New FenceFitting With {.BlockId = FenceBlock(tr, db, name, templateDWG), .LayerName = style.NameLayer, .Description = description}
         Dim ps = CadastralTools.MathFunction.findValueToArray2d(row, "PS")
@@ -1003,7 +1003,7 @@ Public Class ProjectFence
             Dim nearest = route.GetClosestPointTo(xy, Vector3d.ZAxis, False)
             If xy.DistanceTo(New Point3d(nearest.X, nearest.Y, 0)) > tolerance Then Continue For
             Dim post As New FencePost With {.Axis = xy, .BlockId = ref.ObjectId, .Station = route.GetDistAtPoint(nearest),
-                .Number = AttributeCadastralBlock.readTextStringByAttribute(db, ref, "NUMBER"), .Rng = ""}
+                .Number = StyleCadastralAttributeBlock.readTextStringByAttribute(db, ref, "NUMBER"), .Rng = ""}
             If String.IsNullOrWhiteSpace(post.Number) Then post.Number = ref.Handle.ToString()
             Dim record As CadastralTools.StructureElement = Nothing
             If FuncXRecords.getXRecords(ref, record) AndAlso record IsNot Nothing Then post.Rng = record.IdStructure

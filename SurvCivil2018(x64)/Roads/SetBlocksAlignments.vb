@@ -849,7 +849,7 @@ Public Class SetBlocksAlignments
                             If IsNothing(NameInsObject) = False Then
                                 Dim mlStyles As DBDictionary = tr0.GetObject(db.MLeaderStyleDictionaryId, OpenMode.ForRead)
                                 If mlStyles.Contains(NameInsObject) = False Then
-                                    Dim boolCopyBlk As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(PutchTemplateDwg, NameInsObject)
+                                    Dim boolCopyBlk As Boolean = StyleCadastralMLeader.copyStyleMLeaderDestDraw(PutchTemplateDwg, NameInsObject)
                                     If boolCopyBlk = True Then
                                         idStyleMleader = mlStyles.GetAt(NameInsObject)
                                     End If
@@ -1079,7 +1079,7 @@ Public Class SetBlocksAlignments
                             If IsNothing(NameInsObject) = False Then
                                 Dim mlStyles As DBDictionary = tr0.GetObject(db.MLeaderStyleDictionaryId, OpenMode.ForRead)
                                 If mlStyles.Contains(NameInsObject) = False Then
-                                    Dim boolCopyBlk As Boolean = CadastralLeaderStyle.copyStyleMLeaderDestDraw(PutchTemplateDwg, NameInsObject)
+                                    Dim boolCopyBlk As Boolean = StyleCadastralMLeader.copyStyleMLeaderDestDraw(PutchTemplateDwg, NameInsObject)
                                     If boolCopyBlk = True Then
                                         idStyleMleader = mlStyles.GetAt(NameInsObject)
                                     End If
@@ -1290,7 +1290,7 @@ Public Class SetBlocksAlignments
         Dim nameLayer As String = "0"
         If arrayPropertiesBLK.Length > 0 Then
             nameblk = MathFunction.FuncFindValueToArray2d(arrayPropertiesBLK, "Name")
-            Dim boolReadBlk As Boolean = CadastralBlockStyle.CopyBlockReferenceByDestDraw(templateDwg, nameblk)
+            Dim boolReadBlk As Boolean = StyleCadastralBlock.CopyBlockReferenceByDestDraw(templateDwg, nameblk)
             Dim tempNameLayer As String = MathFunction.FuncFindValueToArray2d(arrayPropertiesBLK, "Layer")
             Dim Idlayer As ObjectId = AcadFunction.FuncAddLayer(tempNameLayer, 7,, 20)
             If IsNothing(Idlayer) = False Then

@@ -23,7 +23,7 @@ Public Class UpdateCadastralObject
             End If
         Catch ex As Autodesk.AutoCAD.Runtime.Exception
         End Try
-        Dim stylePolyline As CadastralPolylineStyle = Nothing
+        Dim stylePolyline As StyleCadastralPolyline = Nothing
         Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
             Dim acBlkTbl As BlockTable = acTrans.GetObject(acCurDb.BlockTableId, OpenMode.ForWrite)
             Dim acBlkTblRec As BlockTableRecord = acTrans.GetObject(acBlkTbl(BlockTableRecord.ModelSpace), OpenMode.ForWrite)

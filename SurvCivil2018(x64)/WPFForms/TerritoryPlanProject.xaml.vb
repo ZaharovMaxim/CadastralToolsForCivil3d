@@ -1202,7 +1202,7 @@ Public Class TerritoryPlanProject
     '             If doc Is Nothing Then Return
     '             Dim ed As Editor = doc.Editor
     '             Dim db As Database = doc.Database
-    '             Dim netTopo As FuncNetTopologySuite = New FuncNetTopologySuite
+    '             Dim netTopo As AcadNetTopologySuite = New AcadNetTopologySuite
     '             Dim idsEnt As List(Of ObjectId) = New List(Of ObjectId)
     '             Do
     '                 Dim rs As PromptNestedEntityResult = ed.GetNestedEntity(vbLf & "Выберите полилинию: ")

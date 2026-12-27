@@ -2488,22 +2488,6 @@ Line1:
     '===============================================================================================
     'функция рисует полилинию на основе Polygon
     '===============================================================================================
-    'функция рисует полилинию
-    Public Shared Function FuncDrawPolylineByPolygon(ByVal userGeometry As NetTopologySuite.Geometries.Geometry) As Polyline()
-        'обёртка для совместимости: реализация перенесена в CreateDWGObject.createPolylineByPolygon(Geometry)
-        Dim result As Polyline() = {}
-        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-        If IsNothing(acDoc) Then Return result
-        If IsNothing(userGeometry) Then Return result
-        Dim acCurDb As Database = acDoc.Database
-        Try
-            Dim classDraw As New CreateDWGObject(acCurDb)
-            result = classDraw.createPolylineByPolygon(userGeometry)
-        Catch ex As System.Exception
-        End Try
-        Return result
-    End Function
-
     '===============================================================================================
     'функция рисует мультилинию
     Public Shared Function FuncDrawMLine(ByVal ArrayVertex As Double(,), Optional ByVal nameLayer As String = "0", Optional ByVal indColor As String = "7", Optional ByVal LW As LineWeight = LineWeight.LineWeight020, Optional ByVal ScaleMl As Double = 1, Optional ByVal TypeMLine As String = "", Optional ByVal Jusific As Integer = 1) As ObjectId
@@ -2722,6 +2706,7 @@ Line1:
                                 myAttRef.TextString = myAttDef.TextString
                                 myAttRef.Tag = myAttDef.Tag
                                 myAttColl.AppendAttribute(myAttRef)
+                                tr.AddNewlyCreatedDBObject(myAttRef, True)
                                 'проверяем атрибут на наличие поля
                                 If myAttDef.HasFields = True Then
                                     Dim id As ObjectId = myAttDef.GetField() 'смотрим старый атрибут
