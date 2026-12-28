@@ -157,7 +157,7 @@ Public Class SelectCadastralObject
         Return result
     End Function
     ''' <summary>
-    ''' Функция получает все объекты чертежа которые попадают внутрь другого контура с xDtata=StructureElement
+    ''' Функция получает все объекты чертежа которые попадают внутрь другого контура с xData=StructureElement
     ''' </summary>
     ''' <param name="polyline">Внешний контур в котором планируется вести поиск.</param>
     ''' <returns>Возвращает словарь Key=SeructureElement.Description, Value=список объектов чертела в виде List=StructureElement.</returns>

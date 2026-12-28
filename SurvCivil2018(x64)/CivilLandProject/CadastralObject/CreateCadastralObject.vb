@@ -631,7 +631,7 @@ Public Class CreateCadastralObject
                 item.TableObject = parent.TableObject AndAlso item.IdObject <> parent.IdObject AndAlso
                 If(noGroup, String.IsNullOrWhiteSpace(item.IdStructure) OrElse item.IdStructure = "-", item.IdStructure = parent.IdStructure)).ToList()
         ' Сначала выбираем участок, затем получаем его контуры по номерам в скобках.
-        Dim groups = CadastralTools.SelectCadastralObject.getCadastralObjectCountersByNumber(parcelNumber, parent.Description, candidates)
+        Dim groups = CadastralTools.SelectCadastralObject.getCadastralObjectCountersByNumber(parcelNumber, candidates, parent.Description)
         Dim counters As List(Of StructureElement) = Nothing
         If Not groups.TryGetValue(parcelNumber, counters) Then Return result
         For Each pair In CadastralTools.SelectCadastralObject.sortingCountersCadastralObject(counters)
@@ -838,7 +838,7 @@ Public Class CreateCadastralObject
         Next
     End Sub
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'рисование объектов по аналогу
+    'замена контура
     <CommandMethod("ReplaceCadastralObject")>
     Public Sub ReplaceCadastralObject()
         Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument

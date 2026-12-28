@@ -1,4 +1,4 @@
-﻿Imports Autodesk.Civil.ApplicationServices
+Imports Autodesk.Civil.ApplicationServices
 Imports Autodesk.Civil.DatabaseServices
 Imports Autodesk.Civil.Runtime
 Imports Autodesk.Civil.Settings
@@ -8,7 +8,58 @@ Imports Autodesk.AutoCAD.ApplicationServices
 Imports Autodesk.AutoCAD.EditorInput
 Imports Autodesk.AutoCAD.Geometry
 Imports Autodesk.AutoCAD.Colors
+Imports Microsoft.Office.Interop.Excel
+Imports Application = Autodesk.AutoCAD.ApplicationServices.Application
+Imports Line = Autodesk.AutoCAD.DatabaseServices.Line
+
 Public Class FuncAlignment
+    '=========================================================================================================================================
+    'общие функции
+
+    ''' <summary>
+    ''' Функция ищет трассу по ее имени
+    ''' </summary>
+    ''' <param name="db">Чертеж dwg.</param>
+    ''' <param name="name">Имя трассы.</param>
+    ''' <returns>Возвращает объект типа Alignment или Nothing.</returns>
+    Public Shared Function getAlignment(ByVal name As String, Optional ByRef db As Database = Nothing) As Alignment
+        Dim result As Alignment = Nothing
+        Dim CivilDoc As CivilDocument = Nothing
+        If IsNothing(db) = True Then
+            Dim acDoc As Document = Application.DocumentManager.MdiActiveDocument
+            If IsNothing(acDoc) = False Then
+                db = acDoc.Database
+                CivilDoc = Autodesk.Civil.ApplicationServices.CivilApplication.ActiveDocument()
+            End If
+        Else
+            CivilDoc = CivilDocument.GetCivilDocument(db)
+        End If
+        If IsNothing(CivilDoc) = False And IsNothing(db) = False Then
+            Using acTrans As Transaction = db.TransactionManager.StartTransaction()
+                'получаем все трассы чертежа
+                Dim collAlign As ObjectIdCollection = CivilDoc.GetAlignmentIds
+                If IsNothing(collAlign) = False Then
+                    If collAlign.Count > 0 Then
+                        For Each idAlign As ObjectId In collAlign
+                            Dim acAlignTemp As Alignment = TryCast(acTrans.GetObject(idAlign, OpenMode.ForRead), Alignment)
+                            If IsNothing(acAlignTemp) = False Then
+                                'точное сравнение без учета регистра (name может содержать символы шаблона Like)
+                                If String.Equals(acAlignTemp.Name, name, StringComparison.OrdinalIgnoreCase) Then
+                                    result = acAlignTemp
+                                    Exit For
+                                End If
+                            End If
+                        Next
+                    End If
+                End If
+            End Using
+        End If
+        Return result
+    End Function
+
+
+
+
     '==================================================================================================================================================================================================
     '==================================================================================================================================================================================================
     'характеристики элементов трассы
@@ -2535,7 +2586,7 @@ Public Class FuncAlignment
                 ElseIf st <= StartPK And en >= EndPK Then
                     st = StartPK
                     en = EndPK
-                ElseIf st < StartPK And en < endpk And en > startpk Then
+                ElseIf st < StartPK And en < EndPK And en > StartPK Then
                     st = StartPK
                 ElseIf st < EndPK And st > startpk And en > EndPK Then
                     en = EndPK

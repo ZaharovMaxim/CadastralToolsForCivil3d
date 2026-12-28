@@ -1,4 +1,4 @@
-﻿Imports System.Windows
+Imports System.Windows
 Imports System.IO
 Imports Autodesk.AutoCAD.ApplicationServices
 Imports Autodesk.AutoCAD.DatabaseServices
@@ -30,6 +30,7 @@ Imports Arc = Autodesk.AutoCAD.DatabaseServices.Arc
 Imports System.Diagnostics.Eventing
 Imports System.Windows.Forms
 Imports System.Windows.Media.TextFormatting
+Imports System.Data.SqlTypes
 
 Public Class TOPOSymbols
     Public ps As Boolean = False
@@ -894,104 +895,6 @@ Public Class TOPOSymbols
     End Function
 
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'функция читает объекты определенного типа из выбранной таблицы
-    Public Shared Function FuncReadTypeObjectToXML(ByVal putchFileXml As String, ByVal category As String, ByVal table As String, ByVal typeObject As String, ByRef arrayObject As String()) As Boolean
-        Dim count As Integer = 0
-        FuncReadTypeObjectToXML = False
-        Dim CountArrayObject As Integer = 0
-        If IsArray(arrayObject) = True Then
-            CountArrayObject = arrayObject.Length
-        End If
-        'читаем xml и загружаем ветки с категориями
-        Dim xDoc As XmlDocument = New XmlDocument()
-        If IO.File.Exists(putchFileXml) = True Then
-            Dim boolCategory As Boolean = False
-            Dim boolTable As Boolean = False
-            Dim boolType As Boolean = False
-            Using reader As XmlReader = XmlReader.Create(putchFileXml,
-    New XmlReaderSettings() With {
-        .DtdProcessing = DtdProcessing.Ignore,
-        .ValidationType = ValidationType.None
-    })
-                While reader.Read()
-                    'Dim reader As XmlTextReader = New XmlTextReader(putchFileXml)
-                    Select Case reader.NodeType
-                        Case XmlNodeType.Element
-                            Dim NameBlock As String = reader.Name 'читаем ветку
-                            count += 1
-                            If NameBlock Like "Category" Then
-                                If reader.HasAttributes = True Then
-                                    While (reader.MoveToNextAttribute())
-                                        Dim nameN As String = reader.Name
-                                        If category Like reader.Value Then
-                                            boolCategory = True
-                                        Else
-                                            boolCategory = False
-                                        End If
-                                    End While
-                                End If
-                            ElseIf NameBlock Like "Table" And boolCategory = True Then
-                                If reader.HasAttributes = True Then
-                                    While (reader.MoveToNextAttribute())
-                                        Dim nameN As String = reader.Name
-                                        If table Like reader.Value Then
-                                            boolTable = True
-                                        Else
-                                            boolTable = False
-                                        End If
-                                    End While
-                                End If
-                            ElseIf NameBlock Like "TypeObject" And boolTable = True Then
-                                If reader.HasAttributes = True Then
-                                    While (reader.MoveToNextAttribute())
-                                        Dim nameN As String = reader.Name
-                                        If typeObject Like reader.Value Then
-                                            boolType = True
-                                        Else
-                                            boolType = False
-                                        End If
-                                    End While
-                                End If
-                            ElseIf NameBlock Like "Rows" And boolType = True Then
-                                Dim dataProperties As String(,) = Nothing
-                                Dim countDataProperties As Integer = 0
-                                Dim boolDataFind As Boolean = False
-                                If boolTable = True And boolCategory = True And boolType = True Then
-                                    If reader.HasAttributes = True Then
-                                        While (reader.MoveToNextAttribute())
-                                            Dim nameN As String = reader.Name
-                                            If nameN Like "Description" Then
-                                                Dim valName As String = reader.Value
-                                                If IsNothing(valName) = False Then
-                                                    If valName.Trim.Length > 0 Then
-                                                        ReDim Preserve arrayObject(CountArrayObject)
-                                                        arrayObject(CountArrayObject) = valName
-                                                        CountArrayObject += 1
-                                                        Exit While
-                                                    End If
-                                                End If
-                                            End If
-                                        End While
-                                    End If
-                                End If
-                            End If
-                        Case XmlNodeType.EndElement
-                            Dim NameBlock As String = reader.Name 'читаем ветку
-                            If NameBlock Like "LibrarySymbols" Then
-                                Exit Function
-                            ElseIf NameBlock Like "Tables" Then
-                                If IsArray(arrayObject) = True Then
-                                    If arrayObject.Length > 0 Then
-                                        Exit Function
-                                    End If
-                                End If
-                            End If
-                    End Select
-                End While
-            End Using
-        End If
-    End Function
-    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
     'функция читает свойства объекта из файла xml (Имя категории, Имя таблицы, Тип объекта, Описание объекта, результат - массив с Характеристиками)
     Public Shared Function FuncReadPropertiesObjectToXML(ByVal putchFileXml As String, ByVal category As String, ByVal table As String, ByVal typeObject As String, ByVal deskObject As String, ByRef dataObjectProperties As String(,)) As Boolean
         FuncReadPropertiesObjectToXML = False
@@ -1073,190 +976,6 @@ Public Class TOPOSymbols
                         Dim NameBlock As String = reader.Name 'читаем ветку
                         If NameBlock Like "LibrarySymbols" Then
                             Exit Function
-                        End If
-                End Select
-            End While
-        End If
-    End Function
-    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'функция читает информацию о типе линии из xml и создает тип линии
-    Public Shared Function FuncCreateLineTypeToXML(ByVal putchFileXml As String, ByVal nameLineTypeRecords As String) As LinetypeTableRecord
-        FuncCreateLineTypeToXML = Nothing
-        Dim deskTypeLine As String = ""
-        Dim patternTypeLine As String = ""
-        'читаем xml и загружаем ветки с категориями
-        Dim xDoc As XmlDocument = New XmlDocument()
-        If IO.File.Exists(putchFileXml) = True Then
-            Dim boolFindLineType As Boolean = False
-            Dim reader As XmlTextReader = New XmlTextReader(putchFileXml)
-            While reader.Read()
-                Select Case reader.NodeType
-                    Case XmlNodeType.Element
-                        Dim NameBlock As String = reader.Name 'читаем ветку
-                        If NameBlock Like "LinetypeRecord" Then
-                            If reader.HasAttributes = True Then
-                                While (reader.MoveToNextAttribute())
-                                    Dim nameN As String = reader.Name
-                                    If nameN Like "NameLineType" Then
-                                        If nameLineTypeRecords Like reader.Value Then
-                                            boolFindLineType = True
-                                        Else
-                                            boolFindLineType = False
-                                            Exit While
-                                        End If
-                                    ElseIf nameN Like "DeskLineType" Then
-                                        deskTypeLine = reader.Value
-                                    ElseIf nameN Like "CodeLineType" Then
-                                        patternTypeLine = reader.Value
-                                    End If
-                                End While
-                                If boolFindLineType = True Then
-                                    Dim recTypeLine As LinetypeTableRecord = AcadFunction.FuncCreateTypeLineByCode(nameLineTypeRecords, deskTypeLine, patternTypeLine)
-                                    Return recTypeLine
-                                End If
-                            End If
-                        End If
-                    Case XmlNodeType.EndElement
-                        Dim NameBlock As String = reader.Name 'читаем ветку
-                        If NameBlock Like "LinetypeRecords" Then
-                            Exit Function
-                        End If
-                End Select
-            End While
-        End If
-    End Function
-    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'функция читает информацию о характеристиках слоя из xml и создает слой 
-    Public Shared Function FuncCreateLayerToXML(ByVal putchFileXml As String, ByVal nameLayer As String) As ObjectId
-        FuncCreateLayerToXML = Nothing
-        Dim indColor As Integer = 7
-        Dim nameLineType As String = "Continuous"
-        Dim idLineTypeRec As ObjectId = Nothing
-        Dim widthLine As Double = 20
-        'читаем xml и загружаем ветки с категориями
-        Dim xDoc As XmlDocument = New XmlDocument()
-        If IO.File.Exists(putchFileXml) = True Then
-            Dim boolFindLayer As Boolean = False
-            Dim boolFindLayers As Boolean = False
-            Dim reader As XmlTextReader = New XmlTextReader(putchFileXml)
-            While reader.Read()
-                Select Case reader.NodeType
-                    Case XmlNodeType.Element
-                        Dim NameBlock As String = reader.Name 'читаем ветку
-                        If NameBlock Like "Layer" And boolFindLayers = True Then
-                            If reader.HasAttributes = True Then
-                                While (reader.MoveToNextAttribute())
-                                    Dim nameN As String = reader.Name
-                                    If nameN Like "Name" Then
-                                        If nameLayer Like reader.Value Then
-                                            boolFindLayer = True
-                                        Else
-                                            boolFindLayer = False
-                                            Exit While
-                                        End If
-                                    ElseIf nameN Like "Color" Then
-                                        indColor = Val(reader.Value)
-                                        If indColor < 1 Then
-                                            indColor = 7
-                                        ElseIf indColor > 255 Then
-                                            indColor = 7
-                                        End If
-                                    ElseIf nameN Like "LineType" Then
-                                        nameLineType = reader.Value
-                                    ElseIf nameN Like "LineWidth" Then
-                                        Dim tempWidthLine As String = reader.Value
-                                        If tempWidthLine Like "ПоСлою" Then
-                                            widthLine = -1
-                                        ElseIf tempWidthLine Like "ПоБлоку" Then
-                                            widthLine = -2
-                                        ElseIf tempWidthLine Like "ByLineWeightDefault" Then
-                                            widthLine = -3
-                                        Else
-                                            widthLine = Val(tempWidthLine)
-                                        End If
-                                    End If
-                                End While
-                                If boolFindLayer = True Then
-                                    idLineTypeRec = AcadFunction.FuncGetLineTypeId(nameLineType)
-                                    If IsNothing(idLineTypeRec) = True OrElse idLineTypeRec.IsNull = True Then
-                                        Dim recTypeLine As LinetypeTableRecord = FuncCreateLineTypeToXML(putchFileXml, nameLineType)
-                                        idLineTypeRec = recTypeLine.Id
-                                    End If
-                                    Dim idLayer As ObjectId = AcadFunction.FuncAddLayer(nameLayer, indColor, idLineTypeRec, widthLine)
-                                    Return idLayer
-                                End If
-                            End If
-                        ElseIf NameBlock Like "Layers" Then
-                            boolFindLayers = True
-                        End If
-                    Case XmlNodeType.EndElement
-                        Dim NameBlock As String = reader.Name 'читаем ветку
-                        If NameBlock Like "LinetypeRecords" Then
-                            Exit Function
-                        End If
-                End Select
-            End While
-        End If
-    End Function
-
-    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'функция читает стоки таблицы PS из xml (Имя категории, Имя таблицы, Тип объекта, Описание объекта, результат - массив с Характеристиками)
-    Public Shared Function FuncReadDataTablePSToXML(ByVal putchFileXml As String, ByVal namePSTable As String, ByRef arrayDictionaryPS As Dictionary(Of Integer, String(,))) As String
-        FuncReadDataTablePSToXML = False
-        Dim countRec As Integer = 1
-        arrayDictionaryPS.Clear()
-        'читаем xml и загружаем ветки с категориями
-        Dim xDoc As XmlDocument = New XmlDocument()
-        If IO.File.Exists(putchFileXml) = True Then
-            Dim boolTablePS As Boolean = False
-            Dim reader As XmlTextReader = New XmlTextReader(putchFileXml)
-            While reader.Read()
-                Select Case reader.NodeType
-                    Case XmlNodeType.Element
-                        Dim NameBlock As String = reader.Name 'читаем ветку
-                        If NameBlock Like "PropertyTable" Then
-                            If reader.HasAttributes = True Then
-                                While (reader.MoveToNextAttribute())
-                                    Dim nameN As String = reader.Name
-                                    If nameN Like "TableName" Then
-                                        If namePSTable Like reader.Value Then
-                                            boolTablePS = True
-                                        Else
-                                            boolTablePS = False
-                                        End If
-                                    ElseIf nameN Like "TableDescription" Then
-                                        If boolTablePS = True Then
-                                            FuncReadDataTablePSToXML = reader.Value
-                                        End If
-                                    End If
-                                End While
-                            End If
-                        ElseIf NameBlock Like "Field" Then
-                            If boolTablePS = True Then
-                                If reader.HasAttributes = True Then
-                                    Dim arrayFieldsPS As String(,) = Nothing
-                                    Dim countFieldsPS As Integer = 0
-                                    While (reader.MoveToNextAttribute())
-                                        Dim nameN As String = reader.Name
-                                        Dim val As String = reader.Value
-                                        ReDim Preserve arrayFieldsPS(1, countFieldsPS)
-                                        arrayFieldsPS(0, countFieldsPS) = nameN
-                                        arrayFieldsPS(1, countFieldsPS) = val
-                                        countFieldsPS += 1
-                                    End While
-                                    If IsArray(arrayFieldsPS) = True Then
-                                        arrayDictionaryPS.Add(countRec, arrayFieldsPS)
-                                        countRec += 1
-                                    End If
-                                End If
-                            End If
-                        End If
-                    Case XmlNodeType.EndElement
-                        Dim NameBlock As String = reader.Name 'читаем ветку
-                        If NameBlock Like "PropertyTable" Then
-                            If IsArray(arrayDictionaryPS) = True Then
-                                Exit Function
-                            End If
                         End If
                 End Select
             End While
@@ -2765,35 +2484,24 @@ line6:
                                 End If
                                 '=========================================================================================================
                                 'ищем поверхность
-                                Dim collSurf As ObjectIdCollection = CivilDoc.GetSurfaceIds
-                                acSurf = Nothing
-                                If collSurf.Count > 0 Then
-                                    For Each idSurf As ObjectId In collSurf
-                                        Dim acSurfTemp As TinSurface = acTrans.GetObject(idSurf, OpenMode.ForRead)
-                                        If acSurfTemp.Name Like UserProperties.ComboSurface.Text Then
-                                            acSurf = acSurfTemp
-                                            Exit For
-                                        End If
-                                    Next
+                                If IsNothing(UserProperties.ComboSurface.Text) = Nothing Then
+                                    If UserProperties.ComboSurface.Text.Trim.Length > 0 Then
+                                        acSurf = SurfaceFunction.getTinSurface(UserProperties.ComboSurface.Text)
+                                    End If
                                 End If
                                 '============================================================================================================
                                 'ищем трассу
-                                Dim collAlign As ObjectIdCollection = CivilDoc.GetAlignmentIds
-                                acAlign = Nothing
-                                If collAlign.Count > 0 Then
-                                    For Each idAlign As ObjectId In collAlign
-                                        Dim acAlignTemp As Alignment = acTrans.GetObject(idAlign, OpenMode.ForRead)
-                                        If acAlignTemp.Name Like UserProperties.ComboAlign.Text Then
-                                            acAlign = acAlignTemp
-                                            Exit For
-                                        End If
-                                    Next
+                                If IsNothing(UserProperties.ComboAlign.Text) = Nothing Then
+                                    If UserProperties.ComboAlign.Text.Trim.Length > 0 Then
+                                        acAlign = FuncAlignment.getAlignment(UserProperties.ComboAlign.Text)
+                                    End If
                                 End If
                                 acTrans.Commit()
                             End Using
                             '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
                             'начинаем выбирать полилинии
                             '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                            Dim acadTopologySuite As New AcadNetTopologySuite(acCurDb)
                             If typeZn = typeGeometryObject.line Or typeZn = typeGeometryObject.polygon Or typeZn = typeGeometryObject.polyline Then
                                 Do
                                     Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
@@ -2804,11 +2512,14 @@ line6:
                                         If Not (acSSPrompt.Status = PromptStatus.OK) Then
                                             Exit Do
                                         End If
-                                        Dim acObjIdColl As ObjectIdCollection = New ObjectIdCollection()
                                         Try
                                             Dim ent As Autodesk.AutoCAD.DatabaseServices.Entity = acTrans.GetObject(acSSPrompt.ObjectId, OpenMode.ForWrite)
+                                            '=============================================================================================
+                                            'считываем семантику
+                                            '=============================================================================================
+
                                             '=======================================================================================================================================================
-                                            'оставить полилинию
+                                            'преобразовываем полилинию
                                             If UserProperties.CheboxFeatureLine.IsChecked = False Then
                                                 If TypeOf ent Is Line Or TypeOf ent Is Polyline Or TypeOf ent Is Polyline2d Or TypeOf ent Is Spline Or TypeOf ent Is Arc Or TypeOf ent Is Circle Then
                                                     'присваиваем тип линии
@@ -2892,183 +2603,62 @@ line6:
                                                     End If
                                                     acDoc.Editor.Regen()
                                                     'записываем новые  данные
-                                                    If IsNothing(idPsTable) = False Then
-                                                        If idPsTable.IsNull = False Then
-                                                            Dim boolAddTLB As Boolean = FuncPropertySet.FuncAddDataSetProperties(ent, idPsTable)
-                                                            Dim boolWriteData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(ent, ArrayODRec)
-                                                        End If
-                                                    End If
+                                                    createCadastralData(featLine, listPropertiesObject)
                                                 Else
-                                                    'преобразовываем полилинию
-                                                    If TypeOf ent Is Line Or TypeOf ent Is Polyline Or TypeOf ent Is Polyline2d Or TypeOf ent Is Arc Then
-                                                        Dim IDFeatureLine As ObjectId = Nothing
-                                                        Dim FeatObject As FeatureLine = Nothing
+                                                    'преобразовываем полилинию в характерную линию
+                                                    If TypeOf ent Is Line Or TypeOf ent Is Polyline Or TypeOf ent Is Polyline2d Then
+                                                        Dim featLineString As NetTopologySuite.Geometries.LineString = Nothing
                                                         If TypeOf ent Is Polyline2d Then
                                                             Dim Pline2d As Polyline2d = ent
-                                                            Dim PolyTypeUser As Integer = Pline2d.PolyType
-                                                            If PolyTypeUser > 0 Then
-                                                                Pline2d.ConvertToPolyType(Poly2dType.SimplePoly)
-                                                            End If
-                                                        End If
-                                                        Try
-                                                            If IsNothing(IdSite) = False Then
-                                                                If IdSite.IsNull = False Then
-                                                                    IDFeatureLine = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", ent.Id, IdSite)
-                                                                Else
-                                                                    IDFeatureLine = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", ent.Id)
-                                                                End If
-                                                            Else
-                                                                IDFeatureLine = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", ent.Id)
-                                                            End If
-                                                        Catch ex As ArgumentException
-                                                            MsgBox("Невозможно преобразовать объект в Характерную линию!!!")
+                                                            featLineString = acadTopologySuite.CreateLineString(Pline2d)
+                                                        ElseIf TypeOf ent Is Polyline Then
+                                                            Dim Pline As Polyline = ent
+                                                            featLineString = acadTopologySuite.CreateLineString(Pline)
+                                                        ElseIf TypeOf ent Is Line Then
+                                                            Dim acline As Line = ent
+                                                            featLineString = acadTopologySuite.CreateLineString(acline)
+                                                        Else
+                                                            MsgBox("Преобразование этого типа объекта не поддерживается.")
+                                                            acTrans.Abort()
                                                             Continue Do
-                                                        End Try
-                                                        '=================================================================================================
-                                                        'заносим в нужный слой
-                                                        If IsNothing(IDFeatureLine) = False Then
-                                                            If IDFeatureLine.IsNull = False Then
-                                                                FeatObject = acTrans.GetObject(IDFeatureLine, OpenMode.ForWrite)
-                                                                FeatObject.Layer = NameLayer
-                                                                If IsNothing(IDNameObject) = False Then
-                                                                    If IDNameObject.IsNull = False Then
-                                                                        FeatObject.StyleId = IDNameObject
-                                                                    End If
-                                                                End If
-                                                                FeatObject.Description = deskObject
-                                                                '===================================================================================================
-                                                                'делаем интерполяцию высот
-                                                                '============================================================================================================
-                                                                'ищем cogo точки вдоль характерной линии
-                                                                Dim ArrayPoint As Integer() = Nothing
-                                                                'создаем габаритный контейнер полилинии для фильтрации точек
-                                                                Dim MinCoord As Point3d = FeatObject.GeometricExtents.MinPoint
-                                                                Dim MaxCoord As Point3d = FeatObject.GeometricExtents.MaxPoint
-                                                                Dim Count1 As Integer = 0
-                                                                Dim CountPoint As Integer = CivilDoc.CogoPoints.Count
-                                                                If CountPoint > 0 Then
-                                                                    For Each PointId As ObjectId In CivilDoc.CogoPoints
-                                                                        Dim PointCOGO1 As CogoPoint = PointId.GetObject(OpenMode.ForRead)
-                                                                        If PointCOGO1.Northing >= MinCoord.Y - 10 And PointCOGO1.Easting >= MinCoord.X - 10 Then
-                                                                            If PointCOGO1.Northing <= MaxCoord.Y + 10 And PointCOGO1.Easting <= MaxCoord.X + 10 Then
-                                                                                ReDim Preserve ArrayPoint(Count1)
-                                                                                ArrayPoint(Count1) = PointCOGO1.PointNumber
-                                                                                Count1 += 1
-                                                                            End If
-                                                                        End If
-                                                                    Next
-                                                                End If
-                                                                '==========================================================================================================
-                                                                'забираем узлы характерной линии в массив
-                                                                Dim PointColl As Point3dCollection = New Point3dCollection
-                                                                Dim ftype As Autodesk.Civil.FeatureLinePointType = Autodesk.Civil.FeatureLinePointType.PIPoint
-                                                                PointColl = FeatObject.GetPoints(ftype)
-                                                                Dim ArrayPointFeatureLine As Double(,) = Nothing
-                                                                Dim CountArrayPointFeatureLine As Integer = 0
-                                                                Dim boolFindCogo As Boolean = False
-                                                                If PointColl.Count > 1 Then
-                                                                    If IsArray(ArrayPoint) = True Then
-                                                                        For Each pt3d As Point3d In PointColl
-                                                                            Dim PointCogoFind As CogoPoint = FuncSurvey.FuncFindCogoPointByCoordinates(pt3d, ArrayPoint, 0.05)
-                                                                            ReDim Preserve ArrayPointFeatureLine(2, CountArrayPointFeatureLine)
-                                                                            ArrayPointFeatureLine(0, CountArrayPointFeatureLine) = pt3d.X
-                                                                            ArrayPointFeatureLine(1, CountArrayPointFeatureLine) = pt3d.Y
-                                                                            If IsNothing(PointCogoFind) = False Then
-                                                                                If PointCogoFind.Id.IsNull = False Then
-                                                                                    If PointCogoFind.IsPlanar = False Then
-                                                                                        ArrayPointFeatureLine(2, CountArrayPointFeatureLine) = PointCogoFind.Elevation
-                                                                                        boolFindCogo = True
-                                                                                    End If
-                                                                                End If
-                                                                            End If
-                                                                            CountArrayPointFeatureLine += 1
-                                                                        Next
-                                                                    End If
-                                                                End If
-                                                                '================================================================================================
-                                                                'назначаем высоты первой и последней точкам
-                                                                If IsArray(ArrayPointFeatureLine) = True And boolFindCogo = True Then
-                                                                    For i As Integer = 0 To ArrayPointFeatureLine.GetUpperBound(1)
-                                                                        Dim TempH As Double = ArrayPointFeatureLine(2, i)
-                                                                        If TempH <> 0 Then
-                                                                            ArrayPointFeatureLine(2, 0) = TempH
-                                                                            Exit For
-                                                                        End If
-                                                                    Next i
-                                                                    For i As Integer = ArrayPointFeatureLine.GetUpperBound(1) To 0 Step -1
-                                                                        Dim TempH As Double = ArrayPointFeatureLine(2, i)
-                                                                        If TempH <> 0 Then
-                                                                            ArrayPointFeatureLine(2, ArrayPointFeatureLine.GetUpperBound(1)) = TempH
-                                                                            Exit For
-                                                                        End If
-                                                                    Next i
-                                                                    '=====================================================================================
-                                                                    'интерполируем высоты на остальные точки
-                                                                    Dim startElevPoint As Double = 0
-                                                                    Dim endElevPoint As Double = 0
-                                                                    Dim dist As Double = 0
-                                                                    For i As Integer = 1 To ArrayPointFeatureLine.GetUpperBound(1) - 1
-                                                                        Dim fPoint As Double = ArrayPointFeatureLine(2, i)
-                                                                        If fPoint = 0 Then
-                                                                            'смотрим предыдущий пикет
-                                                                            startElevPoint = ArrayPointFeatureLine(2, i - 1)
-                                                                            Dim pt1 As Point2d = New Point2d(ArrayPointFeatureLine(0, i - 1), ArrayPointFeatureLine(1, i - 1))
-                                                                            Dim pt2 As Point2d = New Point2d(ArrayPointFeatureLine(0, i), ArrayPointFeatureLine(1, i))
-                                                                            dist = pt1.GetVectorTo(pt2).Length
-                                                                            For j As Integer = i + 1 To ArrayPointFeatureLine.GetUpperBound(1)
-                                                                                Dim ftempPoint As Double = ArrayPointFeatureLine(2, j)
-                                                                                If ftempPoint = 0 Then
-                                                                                    Dim pt3 As Point2d = New Point2d(ArrayPointFeatureLine(0, j - 1), ArrayPointFeatureLine(1, j - 1))
-                                                                                    Dim pt4 As Point2d = New Point2d(ArrayPointFeatureLine(0, j), ArrayPointFeatureLine(1, j))
-                                                                                    dist = dist + pt3.GetVectorTo(pt4).Length
-                                                                                Else
-                                                                                    endElevPoint = ArrayPointFeatureLine(2, j)
-                                                                                    Dim temppt1 As Point2d = New Point2d(ArrayPointFeatureLine(0, j - 1), ArrayPointFeatureLine(1, j - 1))
-                                                                                    Dim temppt2 As Point2d = New Point2d(ArrayPointFeatureLine(0, j), ArrayPointFeatureLine(1, j))
-                                                                                    dist = dist + temppt1.GetVectorTo(temppt2).Length
-                                                                                    Exit For
-                                                                                End If
-                                                                            Next j
-                                                                            '===========================================
-                                                                            'делаем расчет
-                                                                            Dim deltaH As Double = endElevPoint - startElevPoint
-                                                                            Dim ddist As Double = pt1.GetVectorTo(pt2).Length / dist
-                                                                            Dim rez1 As Double = ddist * deltaH
-                                                                            ArrayPointFeatureLine(2, i) = startElevPoint + rez1
-                                                                        End If
-                                                                    Next i
-                                                                    '==============================================================================================================
-                                                                    'переносим высоты на характерную линию
-                                                                    For i As Integer = 0 To ArrayPointFeatureLine.GetUpperBound(1)
-                                                                        Dim H As Double = ArrayPointFeatureLine(2, i)
-                                                                        Try
-                                                                            FeatObject.SetPointElevation(i, H)
-                                                                        Catch ex As System.ArgumentOutOfRangeException
-                                                                        End Try
-                                                                    Next
-                                                                    If ent.IsWriteEnabled = True Then
-                                                                        ent.Erase()
+                                                        End If
+                                                        If IsNothing(featLineString) = False Then
+                                                            Dim tempPoly As Polyline = acadTopologySuite.createPolylineByLineString(featLineString)
+                                                            Dim IDFeatureLine As ObjectId = Nothing
+                                                            Dim FeatObject As FeatureLine = Nothing
+                                                            Try
+                                                                If IsNothing(IdSite) = False Then
+                                                                    If IdSite.IsNull = False Then
+                                                                        IDFeatureLine = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", tempPoly.Id, IdSite)
+                                                                    Else
+                                                                        IDFeatureLine = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", tempPoly.Id)
                                                                     End If
                                                                 Else
-                                                                    '================================================================================================================
-                                                                    'назначаем высоты из поверхности
-                                                                    If IsNothing(acSurf) = False Then
-                                                                        If acSurf.Id.IsNull = False Then
-                                                                            Try
-                                                                                FeatObject.AssignElevationsFromSurface(acSurf.Id, False)
-                                                                            Catch ex As System.ArgumentException
-                                                                            End Try
+                                                                    IDFeatureLine = Autodesk.Civil.DatabaseServices.FeatureLine.Create("", tempPoly.Id)
+                                                                End If
+                                                            Catch ex As ArgumentException
+                                                                MsgBox("Невозможно преобразовать объект в Характерную линию!!!")
+                                                                Continue Do
+                                                            End Try
+                                                            '=================================================================================================
+                                                            'заносим в нужный слой
+                                                            If IsNothing(IDFeatureLine) = False Then
+                                                                If IDFeatureLine.IsNull = False Then
+                                                                    FeatObject = acTrans.GetObject(IDFeatureLine, OpenMode.ForWrite)
+                                                                    FeatObject.Layer = NameLayer
+                                                                    If IsNothing(IDNameObject) = False Then
+                                                                        If IDNameObject.IsNull = False Then
+                                                                            FeatObject.StyleId = IDNameObject
                                                                         End If
+                                                                    End If
+                                                                    FeatObject.Description = deskObject
+                                                                    If IsNothing(acSurf) = False Then
+                                                                        FeatObject = FuncFeatureLine.assignElevationVertices(FeatObject, acSurf)
                                                                     End If
                                                                 End If
                                                                 '==============================================================================================================
                                                                 'вставляем расширенные данные
-                                                                If IsNothing(idPsTable) = False Then
-                                                                    If idPsTable.IsNull = False Then
-                                                                        Dim boolAddTLB As Boolean = FuncPropertySet.FuncAddDataSetProperties(FeatObject, idPsTable)
-                                                                        Dim boolWriteData As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(FeatObject, ArrayODRec)
-                                                                    End If
-                                                                End If
+                                                                createCadastralData(FeatObject, listPropertiesObject)
                                                                 '====================================================================================================================
                                                                 'добавляем как структурную линию
                                                                 If UserProperties.CheboxAddSurface.IsChecked = True Then
@@ -3092,7 +2682,7 @@ line6:
                                     End Using
                                 Loop
                                 '==============================================================================================================
-                                'выбран тип линии - полилиния
+                                'выбран тип линии - мультилиния
                             ElseIf typeZn = typeGeometryObject.mLine Then
                                 Do
                                     Using acTrans As Transaction = acCurDb.TransactionManager.StartTransaction()
@@ -3890,8 +3480,8 @@ line6:
                 If Not DataGrid.CommitEdit(DataGridEditingUnit.Cell, True) OrElse Not DataGrid.CommitEdit(DataGridEditingUnit.Row, True) Then Return
                 Dim rows = TryCast(DataGrid.ItemsSource, ObservableCollection(Of CadastralTools.WPFDataGrid))
                 If rows Is Nothing Then Return
-                Dim dictCadastralData As New Dictionary(Of String, String)(
-                    CadastralTools.WPFDataGrid.convertCustomerDataToDictonary(rows), StringComparer.OrdinalIgnoreCase)
+                'словарь с данными из таблицы DataGrid
+                Dim dictCadastralData As New Dictionary(Of String, String)(CadastralTools.WPFDataGrid.convertCustomerDataToDictonary(rows), StringComparer.OrdinalIgnoreCase)
                 If IsNothing(dictCadastralData) = False Then
                     If dictCadastralData.Count > 0 Then
                         Dim categoryZn As String = listPropertiesObject.Item(1)
@@ -3903,51 +3493,54 @@ line6:
                         Dim putchFileDWG As String = putchFileXML.Replace(".xml", ".dwg")
                         Dim ArrayParametrZn As String(,) = listPropertiesObject.Item(6)
                         Dim idStructure As String = ""
-                        Dim dictValue As New Dictionary(Of String, Object)
                         Dim numberCounter As Integer = 0
                         Dim numberParcel As Integer = 0
                         '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                        Dim oldDataElement As StructureElement = Nothing
-                        Dim boolReadXdata As Boolean = FuncXRecords.getXRecords(userEntity, oldDataElement)
-                        If IsNothing(oldDataElement) = False Then
-                            Dim keyParam As String = oldDataElement.KeyParameter
-                            dictValue = CadastralTools.JsonValidator.DeserializeJsonToDictionary(keyParam)
-                        End If
-                        'считываем таблицу PS
-                        Dim arrayTablesPS As String() = {}
-                        Dim boolReadTablePS As Boolean = FuncPropertySet.FuncReadAllDataSetTables(userEntity, arrayTablesPS)
-                        'словарь со значениями
-                        If arrayTablesPS.Length > 0 Then
-                            'считываем поля из PS первой Таблицы и заносим данные (все остальные подлежат удалению)
-                            dictValue = FuncPropertySet.FuncReadDataToDictionary(userEntity, arrayTablesPS(0))
-                        End If
-                        If dictValue.Count > 0 Then
-                            Dim boolReplaceZn As Boolean = CadastralTools.DataFormatting.ReplaceDictionaryValues(dictCadastralData, dictValue)
-                        End If
-                        If dictCadastralData.Count > 0 Then
-                            If dictCadastralData.ContainsKey("LOCALID") Then
-                                dictCadastralData.Item("LOCALID") = Guid.NewGuid.ToString
+                        Dim oldCadastralData As StructureElement = Nothing
+                        'считываем старые данные с объекта
+                        Dim boolReadXData As Boolean = FuncXRecords.getXRecords(userEntity, oldCadastralData)
+                        Dim dictOldCadastralData As Dictionary(Of String, String) = Nothing
+                        If IsNothing(oldCadastralData) = False Then
+                            'если старые данные есть, то читаем дополнительно PS
+                            Dim tableOldPS As String = oldCadastralData.TablePS
+                            dictOldCadastralData = FuncPropertySet.FuncReadDataToDictionaryStr(userEntity, tableOldPS)
+                            'если PropertySet не подключен, читаем данные с JSON
+                            If IsNothing(dictOldCadastralData) = True Then
+                                dictOldCadastralData = CadastralTools.JsonValidator.DeserializeJsonToDictionaryStr(oldCadastralData.KeyParameter)
+                            ElseIf dictOldCadastralData.Count = 0 Then
+                                dictOldCadastralData = CadastralTools.JsonValidator.DeserializeJsonToDictionaryStr(oldCadastralData.KeyParameter)
                             End If
+                            'объединяем 2 словаря
+                            If IsNothing(dictOldCadastralData) = False Then
+                                If dictOldCadastralData.Count > 0 Then
+                                    Dim boolUnionDictionary As Boolean = CadastralTools.DataFormatting.ReplaceDictionaryValues(dictCadastralData, dictOldCadastralData)
+                                End If
+                            End If
+                        End If
+                        '======================================================================================================
+                        'заполняем нелостающие данные семантики
+                        Dim guidValue As Guid
+                        If dictCadastralData.Count > 0 Then
+                            'корректируем localID
+                            If dictCadastralData.ContainsKey("LOCALID") Then
+                                Dim dataField As String = dictCadastralData.Item("LOCALID")
+                                If Not Guid.TryParse(dataField, guidValue) Then
+                                    dictCadastralData.Item("LOCALID") = Guid.NewGuid.ToString
+                                End If
+                            End If
+                            'создаем label
                             If dictCadastralData.ContainsKey("LABEL") Then
                                 dictCadastralData.Item("LABEL") = deskObject
                             End If
-                            If dictCadastralData.ContainsKey("NAME") Then
-                                dictCadastralData.Item("NAME") = deskObject
-                            End If
+                            'проверяем на многоконтурность
                             idStructure = PrepareContourValues(dictCadastralData, numberParcel, numberCounter)
                             currentValues = dictCadastralData
                             Dim keyParameters As String = CadastralTools.JsonValidator.convertDictionaryToJson(dictCadastralData)
                             Dim dataStructures As StructureElement = StructureElement.createStructureElement(categoryZn, tableZn, typeZn, deskObject, tablePs, idStructure, keyParameters, "")
                             Dim boolRecData As Boolean = FuncXRecords.setXRecords(userEntity, dataStructures)
-                            If IsArray(arrayTablesPS) = True Then
-                                For i As Integer = 0 To arrayTablesPS.Length - 1
-                                    If arrayTablesPS(i) Like dataStructures.TablePS Then
-                                        Continue For
-                                    Else
-                                        Dim boolDelPS As Boolean = FuncPropertySet.FuncDeleteDataSetTables(userEntity, arrayTablesPS(i))
-                                    End If
-                                Next
-                            End If
+                            'удаляем лишие таблицы PropertySet
+                            Dim boolDelPS As Boolean = FuncPropertySet.FuncDeleteAllPSTables(userEntity, {tablePs})
+                            'обновляем таблицу PropertySet
                             Dim idPsTable As ObjectId = FuncPropertySet.FuncReturnIDDictSetProperties(tablePs)
                             If IsNothing(idPsTable) = False Then
                                 If idPsTable.IsNull = False Then

@@ -275,6 +275,48 @@ Public Class FuncPropertySet
         End Using
         Return result
     End Function
+    'функция читает все данные объекта из определенной таблицы (выходные данные словарь)
+    Public Shared Function FuncReadDataToDictionaryStr(ByVal dbObj As Autodesk.AutoCAD.DatabaseServices.DBObject, ByVal NameTBL As String) As Dictionary(Of String, String)
+        Dim result As New Dictionary(Of String, String)
+        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+        Dim loc As Autodesk.AutoCAD.ApplicationServices.DocumentLock = acDoc.LockDocument
+        Using loc
+            Dim tr As Transaction = HostApplicationServices.WorkingDatabase.TransactionManager.StartTransaction()
+            Using tr
+                Dim setIds As ObjectIdCollection = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(dbObj)
+                If setIds.Count > 0 Then
+                    For Each psId As ObjectId In setIds
+                        Try
+                            Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet = tr.GetObject(psId, OpenMode.ForRead, False, False)
+                            Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
+                            Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData = Nothing
+                            Dim NameTempTBL As String = "NoN"
+                            NameTempTBL = pset.PropertySetDefinitionName
+                            If NameTBL Like NameTempTBL Then
+                                If psetDataColl.Count > 0 Then
+                                    For j As Integer = 0 To psetDataColl.Count - 1
+                                        Try
+                                            pTempData = psetDataColl.Item(j)
+                                            Dim dataField As String = pset.PropertyIdToName(pTempData.Id) 'имя поля
+                                            Dim data As String = pTempData.GetData() 'значение
+                                            If result.ContainsKey(dataField) = False Then
+                                                result.Add(dataField, data)
+                                            End If
+                                        Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                                        Catch ex As System.Exception
+                                        End Try
+                                    Next j
+                                End If
+                            End If
+                        Catch ex1 As System.InvalidCastException
+                        Catch ex As System.Exception
+                        End Try
+                    Next
+                End If
+            End Using
+        End Using
+        Return result
+    End Function
     'функция читает определенное поле объекта (выходные данные - массив - имя словаря, имя поля, значение,дескриптор)
     Public Shared Function FuncReadDataSetProperties(ByVal dbObj As Autodesk.AutoCAD.DatabaseServices.DBObject, ByVal NameFieldStr As String, ByRef ArrayData As String(,)) As Boolean
         FuncReadDataSetProperties = False

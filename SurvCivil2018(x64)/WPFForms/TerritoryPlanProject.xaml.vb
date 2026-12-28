@@ -20,6 +20,8 @@ Imports CadastralTools
 Imports Microsoft.Office.Interop.Word
 Imports Document = Autodesk.AutoCAD.ApplicationServices.Document
 Imports Editor = Autodesk.AutoCAD.EditorInput.Editor
+Imports CadastralTools.StructureElement
+Imports Autodesk.Civil.ApplicationServices
 
 Public Class XRefHighlighter
     Public Shared Sub HighlightXRefEntity(xrefName As String, handleID As String)
@@ -293,7 +295,12 @@ Public Class TerritoryPlanProject
         End Try
     End Function
     '===================================================================================================================
-    'функция читает все подключенные ссылки к файлу dwg (первый элемент в списке - это исходный чертеж к которому подключены ссылки)
+    ''' <summary>
+    ''' Функция читает все подключенные внешние ссылки к файлу dwg
+    ''' </summary>
+    ''' <returns>
+    ''' Массив состоит из 3 элементов. 0-имя чертежа, 1-полный путь, 2-статус (XrefStatus)
+    ''' </returns>
     Public Shared Function getXRefDwg(ByRef arrayXRef As String(,)) As Boolean
         Dim doc As Document = Application.DocumentManager.MdiActiveDocument
         If doc Is Nothing Then
@@ -426,7 +433,7 @@ Public Class TerritoryPlanProject
                     End If
 
                     Dim setIds As ObjectIdCollection =
-                    Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entObject)
+                    Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entObject)
                     If setIds Is Nothing OrElse setIds.Count = 0 Then
                         Continue For
                     End If
@@ -438,9 +445,9 @@ Public Class TerritoryPlanProject
                             Continue For
                         End If
 
-                        Dim pset As Autodesk.Aec.PropertyData.DatabaseServices.PropertySet =
+                        Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet =
                         TryCast(acTrans.GetObject(psId, OpenMode.ForRead, False, False),
-                                Autodesk.Aec.PropertyData.DatabaseServices.PropertySet)
+                                Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
                         If pset Is Nothing Then
                             Continue For
                         End If
@@ -450,7 +457,7 @@ Public Class TerritoryPlanProject
                             Continue For
                         End If
 
-                        Dim psetDataColl As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetDataCollection =
+                        Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection =
                         pset.PropertySetData
                         If psetDataColl Is Nothing OrElse psetDataColl.Count = 0 Then
                             Continue For
@@ -460,7 +467,7 @@ Public Class TerritoryPlanProject
                         Dim countArrayData As Integer = 0
                         For j As Integer = 0 To psetDataColl.Count - 1
                             Try
-                                Dim pTempData As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetData =
+                                Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData =
                                 psetDataColl.Item(j)
                                 If pTempData Is Nothing Then
                                     Continue For
@@ -533,7 +540,7 @@ Public Class TerritoryPlanProject
                             Continue For
                         End If
 
-                        Dim setIds As ObjectIdCollection = Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entObject)
+                        Dim setIds As ObjectIdCollection = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entObject)
                         If setIds Is Nothing OrElse setIds.Count = 0 Then
                             Continue For
                         End If
@@ -545,9 +552,9 @@ Public Class TerritoryPlanProject
                                 Continue For
                             End If
 
-                            Dim pset As Autodesk.Aec.PropertyData.DatabaseServices.PropertySet =
+                            Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet =
                             TryCast(sourceTr.GetObject(psId, OpenMode.ForRead, False, False),
-                                    Autodesk.Aec.PropertyData.DatabaseServices.PropertySet)
+Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
                             If pset Is Nothing Then
                                 Continue For
                             End If
@@ -564,7 +571,7 @@ Public Class TerritoryPlanProject
                                 deskTable = nameTable
                             End If
 
-                            Dim psetDataColl As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
+                            Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
                             If psetDataColl Is Nothing OrElse psetDataColl.Count = 0 Then
                                 Continue For
                             End If
@@ -573,7 +580,7 @@ Public Class TerritoryPlanProject
                             Dim countArrayData As Integer = 0
                             For j As Integer = 0 To psetDataColl.Count - 1
                                 Try
-                                    Dim pTempData As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetData = psetDataColl.Item(j)
+                                    Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData = psetDataColl.Item(j)
                                     If pTempData Is Nothing Then
                                         Continue For
                                     End If
@@ -618,7 +625,9 @@ Public Class TerritoryPlanProject
         Return result
     End Function
     '===================================================================================================================
-    'функция перезаписывает характеристики объекта
+    ''' <summary>
+    ''' Функция перезаписывает характеристики объекта, StructureElement и PropertySet
+    ''' </summary>
     Public Shared Function setPropertySetEntityXRef(ByVal xrefName As String, ByVal handleID As String, ByVal dictionaryPropertyPS As Dictionary(Of String, String(,))) As Boolean
         setPropertySetEntityXRef = False
         If String.IsNullOrEmpty(xrefName) OrElse String.IsNullOrEmpty(handleID) Then
@@ -692,7 +701,7 @@ Public Class TerritoryPlanProject
                         End If
 
                         Dim setIds As ObjectIdCollection =
-                        Autodesk.Aec.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(acEnt)
+                        Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(acEnt)
                         If setIds Is Nothing OrElse setIds.Count = 0 Then
                             tr.Abort()
                             Return False
@@ -703,9 +712,9 @@ Public Class TerritoryPlanProject
                                 Continue For
                             End If
 
-                            Dim pset As Autodesk.Aec.PropertyData.DatabaseServices.PropertySet =
+                            Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet =
                             TryCast(tr.GetObject(psId, OpenMode.ForRead, False, False),
-                                    Autodesk.Aec.PropertyData.DatabaseServices.PropertySet)
+                                    Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
                             If pset Is Nothing Then
                                 Continue For
                             End If
@@ -731,14 +740,14 @@ Public Class TerritoryPlanProject
                             ' Открываем pset на запись (только теперь, когда знаем, что будем писать)
                             pset.UpgradeOpen()
 
-                            Dim psetDataColl As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetDataCollection =
+                            Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection =
                             pset.PropertySetData
                             If psetDataColl Is Nothing OrElse psetDataColl.Count = 0 Then
                                 Continue For
                             End If
 
                             For j As Integer = 0 To psetDataColl.Count - 1
-                                Dim pTempData As Autodesk.Aec.PropertyData.DatabaseServices.PropertySetData =
+                                Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData =
                                 psetDataColl.Item(j)
                                 If pTempData Is Nothing Then
                                     Continue For
@@ -758,14 +767,14 @@ Public Class TerritoryPlanProject
                                     If String.Equals(dataField, nameField, StringComparison.OrdinalIgnoreCase) Then
                                         Try
                                             Select Case pTempData.DataType
-                                                Case Autodesk.Aec.PropertyData.DataType.Real
+                                                Case Autodesk.AEC.PropertyData.DataType.Real
                                                     Dim realData As Double = 0
                                                     If Not String.IsNullOrWhiteSpace(value) Then
                                                         Double.TryParse(value, Globalization.NumberStyles.Any,
                                                                     Globalization.CultureInfo.InvariantCulture, realData)
                                                     End If
                                                     pTempData.SetData(realData)
-                                                Case Autodesk.Aec.PropertyData.DataType.Integer
+                                                Case Autodesk.AEC.PropertyData.DataType.Integer
                                                     Dim intData As Integer = 0
                                                     If Not String.IsNullOrWhiteSpace(value) Then
                                                         Integer.TryParse(value, intData)
@@ -934,7 +943,7 @@ Public Class TerritoryPlanProject
                         Dim nameDrawing As String = arrayTagItemSelect(1)
                         Dim putchDrawing As String = arrayTagItemSelect(2)
                         Dim statusXRef As String = arrayTagItemSelect(3)
-                        Dim dictCadastralObject As New Dictionary(Of String, List(Of StructureElement))
+                        Dim dictCadastralObject As New Dictionary(Of StructureElement.typeGeometryObject, List(Of StructureElement))
                         Dim host = Application.DocumentManager.MdiActiveDocument.Database
                         Dim drawing As Database = host
                         If Not String.IsNullOrEmpty(statusXRef) Then
@@ -948,6 +957,7 @@ Public Class TerritoryPlanProject
                                 End If
                             Next
                         End If
+                        'считываем все объекты чертежа или внешней ссылки
                         If drawing IsNot Nothing Then
                             listCadastralObject = SelectCadastralObject.getCadastralObject(drawing)
                         ElseIf File.Exists(putchDrawing) Then
@@ -959,104 +969,122 @@ Public Class TerritoryPlanProject
                         Else
                             Return
                         End If
+                        'группируем объекты по типу геометрии
                         If listCadastralObject.Count > 0 Then
-                            dictCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectByTablePS(listCadastralObject)
+                            dictCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectByTypeGeometry(listCadastralObject)
                         End If
                         If dictCadastralObject.Count > 0 Then
                             For i As Integer = 0 To dictCadastralObject.Count - 1
                                 'получаем имя таблицы
-                                Dim nameTable As String = dictCadastralObject.ElementAt(i).Key
+                                Dim nameKey As StructureElement.typeGeometryObject = dictCadastralObject.ElementAt(i).Key
                                 'находим по имени таблицы ее описание на сусском
-                                Dim deskTable As String = FuncPropertySet.getDeskriptionPSTable(nameTable)
-                                If deskTable.Trim.Length = 0 Then deskTable = nameTable
+                                Dim deskGeomerty As String = StructureElement.GetEnumDescriptionByName(GetType(typeGeometryObject), nameKey)
+                                If deskGeomerty.Trim.Length = 0 Then deskGeomerty = nameKey
                                 Dim Node0 As TreeViewItem = New TreeViewItem
-                                Node0.Header = deskTable
-                                Node0.Name = "TablePS"
-                                Node0.Tag = New List(Of Object) From {drawing, nameTable, dictCadastralObject}
+                                Node0.Header = deskGeomerty
+                                Node0.Name = "TypeGeometry"
+                                Node0.Tag = New List(Of Object) From {drawing, nameKey, dictCadastralObject.ElementAt(i).Value}
                                 Node0.FontSize = 12
                                 ItemSelect.Items.Add(Node0)
                             Next i
                         End If
                     End If
-                ElseIf typeItem Like "TablePS" Then
+                ElseIf typeItem Like "TypeGeometry" Then
                     Dim listTagSelect As List(Of Object) = ItemSelect.Tag 'считываем скрытые данные
-                    Dim nameTablePS As String = listTagSelect(1)
-                    ShowEmptyPropertySet(nameTablePS, ItemSelect)
-                    If ItemSelect.Items.Count = 0 Then
-                        Dim dictParentCadastralObject As Dictionary(Of String, List(Of StructureElement)) = listTagSelect(2)
-                        Dim dictCadastralObject As New Dictionary(Of String, List(Of StructureElement))
-                        dictCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectByDesk(nameTablePS, dictParentCadastralObject)
-                        If dictCadastralObject.Count > 0 Then
-                            For i As Integer = 0 To dictCadastralObject.Count - 1
-                                'получаем имя таблицы
-                                Dim deskObject As String = dictCadastralObject.ElementAt(i).Key
-                                Dim Node0 As TreeViewItem = New TreeViewItem
-                                Node0.Header = deskObject
-                                Node0.Name = "DeskObject"
-                                Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), deskObject, dictCadastralObject, nameTablePS}
-                                Node0.Tag = listTag
-                                Node0.FontSize = 12
-                                ItemSelect.Items.Add(Node0)
-                            Next i
+                    If listTagSelect.Count > 2 Then
+                        Dim typeGeom As String = listTagSelect(1)
+                        ShowEmptyPropertySet(typeGeom, ItemSelect)
+                        If ItemSelect.Items.Count = 0 Then
+                            Dim dictParentCadastralObject As List(Of StructureElement) = listTagSelect(2)
+                            Dim dictCadastralObject As New Dictionary(Of String, List(Of StructureElement))
+                            dictCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectByDesk(dictParentCadastralObject)
+                            If dictCadastralObject.Count > 0 Then
+                                For i As Integer = 0 To dictCadastralObject.Count - 1
+                                    'получаем имя таблицы
+                                    Dim deskObject As String = dictCadastralObject.ElementAt(i).Key
+                                    Dim Node0 As TreeViewItem = New TreeViewItem
+                                    Node0.Header = deskObject
+                                    Node0.Name = "DeskObject"
+                                    Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), deskObject, dictCadastralObject.ElementAt(i).Value}
+                                    Node0.Tag = listTag
+                                    Node0.FontSize = 12
+                                    ItemSelect.Items.Add(Node0)
+                                Next i
+                            End If
                         End If
                     End If
                 ElseIf typeItem Like "DeskObject" Then
                     Dim listTagSelect As List(Of Object) = ItemSelect.Tag 'считываем скрытые данные
                     Dim deskObject As String = listTagSelect(1)
-                    Dim dictParentCadastralObject As Dictionary(Of String, List(Of StructureElement)) = listTagSelect(2)
-                    Dim nameTablePS As String = listTagSelect(3)
-                    ShowEmptyPropertySet(nameTablePS, ItemSelect)
+                    Dim dictParentCadastralObject As List(Of StructureElement) = listTagSelect(2)
+                    ShowEmptyPropertySet(deskObject, ItemSelect)
                     If ItemSelect.Items.Count = 0 Then
-                        Dim dictCadastralObject As New Dictionary(Of String, List(Of StructureElement))
-                        dictCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectByNumber(deskObject, dictParentCadastralObject)
+                        Dim dictCadastralObject As New Dictionary(Of Integer, List(Of StructureElement))
+                        dictCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectByProjectNumber(deskObject, dictParentCadastralObject)
                         If dictCadastralObject.Count > 0 Then
                             For i As Integer = 0 To dictCadastralObject.Count - 1
                                 'получаем имя таблицы
-                                Dim nameObject As String = dictCadastralObject.ElementAt(i).Key
-                                Dim listElement As List(Of StructureElement) = dictCadastralObject.ElementAt(i).Value
-                                If listElement.Count = 1 Then
-                                    Dim Node0 As TreeViewItem = New TreeViewItem
-                                    Node0.Header = nameObject
-                                    Node0.Name = "Object"
-                                    Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), nameObject, listElement(0)}
-                                    Node0.Tag = listTag
-                                    Node0.FontSize = 12
-                                    ItemSelect.Items.Add(Node0)
-                                ElseIf listElement.Count > 1 Then
-                                    Dim Node0 As TreeViewItem = New TreeViewItem
-                                    Node0.Header = nameObject
-                                    Node0.Name = "NameObject"
-                                    Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), nameObject, listElement, nameTablePS}
-                                    Node0.Tag = listTag
-                                    Node0.FontSize = 12
-                                    ItemSelect.Items.Add(Node0)
-                                End If
-                            Next i
-                        End If
-                    End If
-                ElseIf typeItem Like "NameObject" Then
-                    Dim listTagSelect As List(Of Object) = ItemSelect.Tag 'считываем скрытые данные
-                    ShowEmptyPropertySet(CStr(listTagSelect(3)), ItemSelect)
-                    If ItemSelect.Items.Count = 0 Then
-                        Dim nameObject As String = listTagSelect(1)
-                        Dim listObject As List(Of StructureElement) = listTagSelect(2)
-                        If listObject.Count > 0 Then
-                            For i As Integer = 0 To listObject.Count - 1
-                                'получаем имя таблицы
-                                Dim dataElement As StructureElement = listObject(i)
-                                Dim keyParam As String = dataElement.KeyParameter
-
+                                Dim numberObject As Integer = dictCadastralObject.ElementAt(i).Key
                                 Dim Node0 As TreeViewItem = New TreeViewItem
-                                Node0.Header = nameObject
-                                Node0.Name = "Object"
-                                Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), nameObject, listObject(i)}
+                                Node0.Header = deskObject & " №" & numberObject
+                                Node0.Name = "ProjectNumber"
+                                Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), numberObject, dictCadastralObject.ElementAt(i).Value}
                                 Node0.Tag = listTag
                                 Node0.FontSize = 12
                                 ItemSelect.Items.Add(Node0)
                             Next i
                         End If
                     End If
+                ElseIf typeItem Like "ProjectNumber" Then
+                    Dim listTagSelect As List(Of Object) = ItemSelect.Tag 'считываем скрытые данные
+                    Dim numberObject As Integer = listTagSelect(1)
+                    Dim dictParentCadastralObject As List(Of StructureElement) = listTagSelect(2)
+                    ShowEmptyPropertySet(numberObject, ItemSelect)
+                    If ItemSelect.Items.Count = 0 Then
+                        If dictParentCadastralObject.Count > 0 Then
+                            Dim dictCadastralObject As New Dictionary(Of Integer, List(Of StructureElement))
+                            dictCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectCountersByNumber(numberObject, dictParentCadastralObject)
+                            If dictCadastralObject.Count > 0 Then
+                                'если объект не многоконтурных ставим ему сразу метку Object
+                                'If dictCadastralObject.Count = 1 Then
+                                '    Dim Node0 As TreeViewItem = New TreeViewItem
+                                '    Node0.Header = dictCadastralObject.First.Key
+                                '    Node0.Name = "Object"
+                                '    Dim dataStructureObject As StructureElement =
+                                '    Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), "0", dictCadastralObject.First.Value}
+                                '    Node0.Tag = listTag
+                                '    Node0.FontSize = 12
+                                '    ItemSelect.Items.Add(Node0)
+                                'Else
+                                '    For i As Integer = 0 To dictCadastralObject.Count - 1
+                                '        'получаем имя таблицы
+                                '        Dim numberCounter As Integer = dictCadastralObject.ElementAt(i).Key
+                                '        Dim Node0 As TreeViewItem = New TreeViewItem
+                                '        Node0.Header = "Контур №" & numberCounter
+                                '        Node0.Name = "Object"
+                                '        Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), numberCounter, dictCadastralObject.ElementAt(i).Value}
+                                '        Node0.Tag = listTag
+                                '        Node0.FontSize = 12
+                                '        ItemSelect.Items.Add(Node0)
+                                '    Next i
+                                'End If
+                            End If
+
+                        End If
+                    End If
                 ElseIf typeItem Like "Object" Then
+                    Dim listTagSelect As List(Of Object) = ItemSelect.Tag 'считываем скрытые данные
+                    Dim numberObject As Integer = listTagSelect(1)
+                    Dim dataStructures As StructureElement = listTagSelect(2)
+                    Dim strHandle As String = dataStructures.IdObject
+                    Dim putchDataBase As String = dataStructures.PathDataBase
+                    If putchDataBase.Trim.Length = 0 Then
+                        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
+                        Dim acCurDb As Database = acDoc.Database
+                        Dim idEntity As ObjectId = AcadDataBase.getObjectIDByHandle(strHandle)
+
+                    End If
+                    'достаем внутренние островки и входящие участки
                     ShowTreeObjectProperties(ItemSelect)
                 End If
             End If

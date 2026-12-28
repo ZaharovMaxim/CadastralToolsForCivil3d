@@ -49,7 +49,7 @@
     <DebugSymbols>true</DebugSymbols>
     <DefineDebug>true</DefineDebug>
     <DefineTrace>true</DefineTrace>
-    <OutputPath>bin\x64\Debug\</OutputPath>
+    <OutputPath>K:\Civil3DToolsUtility\NET\</OutputPath>
     <DocumentationFile>SurvCivil2020%28x64%29.xml</DocumentationFile>
     <NoWarn>42016,41999,42017,42018,42019,42032,42036,42020,42021,42022</NoWarn>
     <DebugType>full</DebugType>
@@ -66,39 +66,39 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="accoremgd">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\accoremgd.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\accoremgd.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="acdbmgd">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\acdbmgd.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\acdbmgd.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="acdbmgdbrep">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\acdbmgdbrep.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\acdbmgdbrep.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="acmgd">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\acmgd.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\acmgd.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="AcMPolygonMGD">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\AcMPolygonMGD.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\AcMPolygonMGD.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="AecBaseMgd">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\AecBaseMgd.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\AecBaseMgd.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="AeccDbMgd">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\C3D\AeccDbMgd.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\C3D\AeccDbMgd.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="AecCoreMgd">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\ACA\AecCoreMgd.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\ACA\AecCoreMgd.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="AecPropDataMgd">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\ACA\AecPropDataMgd.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\ACA\AecPropDataMgd.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Alpinechough.Srtm">
@@ -106,15 +106,15 @@
       <Private>False</Private>
     </Reference>
     <Reference Include="Autodesk.AEC.Interop.Base">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\ACA\Autodesk.AEC.Interop.Base.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\ACA\Autodesk.AEC.Interop.Base.dll</HintPath>
       <EmbedInteropTypes>True</EmbedInteropTypes>
     </Reference>
     <Reference Include="Autodesk.AEC.Interop.Details">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\ACA\Autodesk.AEC.Interop.Details.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\ACA\Autodesk.AEC.Interop.Details.dll</HintPath>
       <EmbedInteropTypes>True</EmbedInteropTypes>
     </Reference>
     <Reference Include="Autodesk.AEC.Interop.UIBase">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\ACA\Autodesk.AEC.Interop.UIBase.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\ACA\Autodesk.AEC.Interop.UIBase.dll</HintPath>
       <EmbedInteropTypes>True</EmbedInteropTypes>
     </Reference>
     <Reference Include="Autodesk.AECC.Interop.Land">
@@ -122,11 +122,11 @@
       <EmbedInteropTypes>True</EmbedInteropTypes>
     </Reference>
     <Reference Include="Autodesk.AECC.Interop.Survey">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\C3D\Autodesk.AECC.Interop.Survey.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\C3D\Autodesk.AECC.Interop.Survey.dll</HintPath>
       <EmbedInteropTypes>True</EmbedInteropTypes>
     </Reference>
     <Reference Include="Autodesk.AECC.Interop.UiLand">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\C3D\Autodesk.AECC.Interop.UiLand.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\C3D\Autodesk.AECC.Interop.UiLand.dll</HintPath>
       <EmbedInteropTypes>True</EmbedInteropTypes>
     </Reference>
     <Reference Include="Autodesk.AutoCAD.Interop">
@@ -134,7 +134,7 @@
       <EmbedInteropTypes>True</EmbedInteropTypes>
     </Reference>
     <Reference Include="Autodesk.AutoCAD.Interop.Common">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\Autodesk.AutoCAD.Interop.Common.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\Autodesk.AutoCAD.Interop.Common.dll</HintPath>
       <EmbedInteropTypes>True</EmbedInteropTypes>
     </Reference>
     <Reference Include="CadastralTools">
@@ -142,7 +142,7 @@
       <Private>False</Private>
     </Reference>
     <Reference Include="ManagedMapApi">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\Map\ManagedMapApi.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\Map\ManagedMapApi.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Microsoft.Bcl.AsyncInterfaces, Version=9.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
@@ -159,15 +159,15 @@
       <Private>False</Private>
     </Reference>
     <Reference Include="OSGeo.MapGuide.Foundation">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\Map\bin\GisPlatform\OSGeo.MapGuide.Foundation.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\Map\bin\GisPlatform\OSGeo.MapGuide.Foundation.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="OSGeo.MapGuide.Geometry">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\Map\bin\GisPlatform\OSGeo.MapGuide.Geometry.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\Map\bin\GisPlatform\OSGeo.MapGuide.Geometry.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="OSGeo.MapGuide.PlatformBase">
-      <HintPath>C:\Program Files\Autodesk\AutoCAD 2024\Map\bin\GisPlatform\OSGeo.MapGuide.PlatformBase.dll</HintPath>
+      <HintPath>..\..\..\Autodesk\AutoCAD 2020\Map\bin\GisPlatform\OSGeo.MapGuide.PlatformBase.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="PresentationCore" />
@@ -370,6 +370,7 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Roads\RoadSignEditor.vb" />
+    <Compile Include="SurfaceFunction\SurfaceFunction.vb" />
     <Compile Include="Survey\EditlineVertexToTINSurface.vb" />
     <Compile Include="Survey\FomEditlineVertexToTINSurface.Designer.vb">
       <DependentUpon>FomEditlineVertexToTINSurface.vb</DependentUpon>
@@ -537,33 +538,14 @@
     </Compile>
     <Compile Include="Survey\TransformDwgToMap3d.vb" />
     <Compile Include="Survey\WireSagAirLine.vb" />
-    <Compile Include="Territory_planning_project\CatalogExportCoordinates.vb" />
     <Compile Include="CivilLandProject\CadastralObject\CreateCadastralObject.vb" />
     <Compile Include="Territory_planning_project\CreateProject.vb" />
     <Compile Include="Territory_planning_project\Dismantling_construction.vb" />
     <Compile Include="Territory_planning_project\ExportCadastralObject.vb" />
-    <Compile Include="Territory_planning_project\FormAutomaticCreateParcels.Designer.vb">
-      <DependentUpon>FormAutomaticCreateParcels.vb</DependentUpon>
-    </Compile>
-    <Compile Include="Territory_planning_project\FormAutomaticCreateParcels.vb">
-      <SubType>Form</SubType>
-    </Compile>
     <Compile Include="Territory_planning_project\FormCreateOKS.Designer.vb">
       <DependentUpon>FormCreateOKS.vb</DependentUpon>
     </Compile>
     <Compile Include="Territory_planning_project\FormCreateOKS.vb">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Territory_planning_project\FormCreateParcels.Designer.vb">
-      <DependentUpon>FormCreateParcels.vb</DependentUpon>
-    </Compile>
-    <Compile Include="Territory_planning_project\FormCreateParcels.vb">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Territory_planning_project\FormCreatePoint.Designer.vb">
-      <DependentUpon>FormCreatePoint.vb</DependentUpon>
-    </Compile>
-    <Compile Include="Territory_planning_project\FormCreatePoint.vb">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Territory_planning_project\FormCreateProject.Designer.vb">
@@ -578,40 +560,16 @@
     <Compile Include="Territory_planning_project\FormListProjectParcels.vb">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Include="Territory_planning_project\FormReportCatalogCoordinates.Designer.vb">
-      <DependentUpon>FormReportCatalogCoordinates.vb</DependentUpon>
-    </Compile>
-    <Compile Include="Territory_planning_project\FormReportCatalogCoordinates.vb">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Territory_planning_project\FormRestoreLabel.Designer.vb">
-      <DependentUpon>FormRestoreLabel.vb</DependentUpon>
-    </Compile>
-    <Compile Include="Territory_planning_project\FormRestoreLabel.vb">
-      <SubType>Form</SubType>
-    </Compile>
     <Compile Include="Territory_planning_project\FormSelectPropertyPSTable.Designer.vb">
       <DependentUpon>FormSelectPropertyPSTable.vb</DependentUpon>
     </Compile>
     <Compile Include="Territory_planning_project\FormSelectPropertyPSTable.vb">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Include="Territory_planning_project\FormSemiAutoCreateParcels.Designer.vb">
-      <DependentUpon>FormSemiAutoCreateParcels.vb</DependentUpon>
-    </Compile>
-    <Compile Include="Territory_planning_project\FormSemiAutoCreateParcels.vb">
-      <SubType>Form</SubType>
-    </Compile>
     <Compile Include="Territory_planning_project\FormGeoDat.Designer.vb">
       <DependentUpon>FormGeoDat.vb</DependentUpon>
     </Compile>
     <Compile Include="Territory_planning_project\FormGeoDat.vb">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Territory_planning_project\FormStatusPoint.Designer.vb">
-      <DependentUpon>FormStatusPoint.vb</DependentUpon>
-    </Compile>
-    <Compile Include="Territory_planning_project\FormStatusPoint.vb">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Territory_planning_project\FormUserReports.Designer.vb">
@@ -822,17 +780,8 @@
     <EmbeddedResource Include="Survey\TransformCoordinates.resx">
       <DependentUpon>TransformCoordinates.vb</DependentUpon>
     </EmbeddedResource>
-    <EmbeddedResource Include="Territory_planning_project\FormAutomaticCreateParcels.resx">
-      <DependentUpon>FormAutomaticCreateParcels.vb</DependentUpon>
-    </EmbeddedResource>
     <EmbeddedResource Include="Territory_planning_project\FormCreateOKS.resx">
       <DependentUpon>FormCreateOKS.vb</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Territory_planning_project\FormCreateParcels.resx">
-      <DependentUpon>FormCreateParcels.vb</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Territory_planning_project\FormCreatePoint.resx">
-      <DependentUpon>FormCreatePoint.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Territory_planning_project\FormCreateProject.resx">
       <DependentUpon>FormCreateProject.vb</DependentUpon>
@@ -840,23 +789,11 @@
     <EmbeddedResource Include="Territory_planning_project\FormListProjectParcels.resx">
       <DependentUpon>FormListProjectParcels.vb</DependentUpon>
     </EmbeddedResource>
-    <EmbeddedResource Include="Territory_planning_project\FormReportCatalogCoordinates.resx">
-      <DependentUpon>FormReportCatalogCoordinates.vb</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Territory_planning_project\FormRestoreLabel.resx">
-      <DependentUpon>FormRestoreLabel.vb</DependentUpon>
-    </EmbeddedResource>
     <EmbeddedResource Include="Territory_planning_project\FormSelectPropertyPSTable.resx">
       <DependentUpon>FormSelectPropertyPSTable.vb</DependentUpon>
     </EmbeddedResource>
-    <EmbeddedResource Include="Territory_planning_project\FormSemiAutoCreateParcels.resx">
-      <DependentUpon>FormSemiAutoCreateParcels.vb</DependentUpon>
-    </EmbeddedResource>
     <EmbeddedResource Include="Territory_planning_project\FormGeoDat.resx">
       <DependentUpon>FormGeoDat.vb</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Territory_planning_project\FormStatusPoint.resx">
-      <DependentUpon>FormStatusPoint.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Territory_planning_project\FormUserReports.resx">
       <DependentUpon>FormUserReports.vb</DependentUpon>

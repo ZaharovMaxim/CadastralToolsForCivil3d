@@ -1,4 +1,4 @@
-﻿Imports Autodesk.Civil.ApplicationServices
+Imports Autodesk.Civil.ApplicationServices
 Imports Autodesk.Civil.DatabaseServices
 Imports Autodesk.Civil.Runtime
 Imports Autodesk.Civil.Settings
@@ -10,6 +10,31 @@ Imports Autodesk.AutoCAD.Geometry
 Imports Autodesk.AutoCAD.Colors
 
 Public Class FuncFeatureLine
+    Public Shared Function assignElevationVertices(ByRef featLine As FeatureLine, ByVal tinSurface As TinSurface) As FeatureLine
+        '==========================================================================================================
+        'забираем ВСЕ узлы характерной линии (индексы совпадают с SetPointElevation)
+        Dim pointFeatLineCollection As Point3dCollection =
+            featLine.GetPoints(Autodesk.Civil.FeatureLinePointType.AllPoints)
+        If IsNothing(pointFeatLineCollection) = False Then
+            If pointFeatLineCollection.Count > 1 Then
+                For i As Integer = 0 To pointFeatLineCollection.Count - 1
+                    Try
+                        Dim pt3d As Point3d = pointFeatLineCollection.Item(i)
+                        Dim hVertex As Double = SurfaceFunction.getElevationPoint(New Point2d(pt3d.X, pt3d.Y), tinSurface)
+                        featLine.SetPointElevation(i, hVertex)
+                    Catch ex As Autodesk.AutoCAD.Runtime.Exception
+                    Catch ex As System.Exception
+                    End Try
+                Next
+            End If
+        End If
+        Return featLine
+    End Function
+
+
+
+
+
     '===================================================================================================
     'функция создает стиль характерной линии
     Public Shared Function FuncCreateFeatureLineStyleByArrayProperties(ByVal ArrayProperty As String(,), Optional PutchTemplate As String = "") As FeatureLineStyle

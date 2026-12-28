@@ -1,4 +1,4 @@
-﻿Imports Autodesk.AutoCAD.DatabaseServices
+Imports Autodesk.AutoCAD.DatabaseServices
 Imports Autodesk.AutoCAD.Geometry
 Imports NetTopologySuite.Geometries
 
@@ -49,6 +49,26 @@ Public Class AcadNetTopologySuite
             End If
         Next
         Return CreatePath(vertices, closed)
+    End Function
+
+    ''' <summary>Создаёт линию по отрезку AutoCAD (сохраняет Z концов).</summary>
+    Public Function CreateLineString(ByVal line As Line) As LineString
+        If line Is Nothing Then Return Nothing
+        Return CreatePath(New List(Of Coordinate) From {ToCoordinate(line.StartPoint), ToCoordinate(line.EndPoint)}, False)
+    End Function
+
+    ''' <summary>Преобразует тяжёлую 2D-полилинию в LineString в мировой системе координат с сохранением Z.
+    ''' Дуги заменяет хордами с заданной высотой хорды. Замыкающий сегмент добавляется для замкнутой полилинии.</summary>
+    ''' <param name="chordHeight">Допустимая высота хорды в единицах чертежа (по умолчанию 0,01 м).</param>
+    Public Function CreateLineString(ByVal polyline As Polyline2d,
+                                     Optional chordHeight As Double = DefaultChordHeight) As LineString
+        If polyline Is Nothing OrElse Not ValidChordHeight(chordHeight) Then Return Nothing
+        'через лёгкую полилинию: ConvertFrom корректно переводит дуги и сохраняет замыкание
+        Using converted As New Polyline()
+            'False — исходную Polyline2d не удаляем, ObjectId не переносим
+            converted.ConvertFrom(polyline, False)
+            Return CreateLineString(converted, chordHeight)
+        End Using
     End Function
 
 #End Region
@@ -105,6 +125,32 @@ Public Class AcadNetTopologySuite
         ringPolyline = outline
         If islandIds IsNot Nothing Then islandIds.AddRange(createdIds)
         Return outline
+    End Function
+
+    ''' <summary>Создаёт в пространстве модели полилинию из LineString.
+    ''' Если передан открытый для записи объект, изменяет его с сохранением ObjectId.</summary>
+    ''' <param name="line">Линия NTS в координатах чертежа. Используются X и Y.
+    ''' Совпадение первой и последней точек заменяется признаком Closed.</param>
+    ''' <param name="targetPolyline">Существующая полилиния из целевого DWG. При Nothing создаёт новую по ссылке.</param>
+    ''' <returns>Полилиния или Nothing при отсутствии базы, пустой геометрии
+    ''' либо недоступном для записи объекте.</returns>
+    ''' <remarks>Для последующего редактирования откройте объект по ObjectId в своей транзакции.</remarks>
+    Public Function createPolylineByLineString(ByVal line As LineString,
+                                               Optional ByRef targetPolyline As Polyline = Nothing) As Polyline
+        If _db Is Nothing OrElse _db.IsDisposed OrElse line Is Nothing OrElse line.IsEmpty Then Return Nothing
+        If targetPolyline IsNot Nothing AndAlso (Not targetPolyline.IsWriteEnabled OrElse
+            Not _db.Equals(targetPolyline.Database)) Then Return Nothing
+
+        Using tr As Transaction = _db.TransactionManager.StartTransaction()
+            Dim blocks = DirectCast(tr.GetObject(_db.BlockTableId, OpenMode.ForRead), BlockTable)
+            Dim model = DirectCast(tr.GetObject(blocks(BlockTableRecord.ModelSpace), OpenMode.ForWrite), BlockTableRecord)
+            Dim pl = targetPolyline
+            If pl Is Nothing Then pl = AppendPolyline(tr, model)
+            If Not UpdatePolylineVertices(pl, line.Coordinates, line.IsClosed) Then Return Nothing
+            tr.Commit()
+            targetPolyline = pl
+            Return pl
+        End Using
     End Function
 
     ''' <summary>Обновляет полилинию по Handle из StructureElement в LineString.UserData.

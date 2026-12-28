@@ -528,7 +528,7 @@ Public Class LandReclamation
             Dim acLineTypTbl As LinetypeTable = tr.GetObject(db.LinetypeTableId, OpenMode.ForRead)
             '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
             'загружаем типы линий и таблицу PS
-            Dim boolFindPropertiesObject As Boolean = TOPOSymbols.FuncReadPropertiesObjectToXML(putchTemplateXML, CategoryObject, userCategoryObject, typeGeom, DeskLine, arrayParcelProperties)
+            Dim boolFindPropertiesObject As Boolean = CadastralTools.TemplateXML.FuncReadPropertiesObjectToXML(putchTemplateXML, CategoryObject, userCategoryObject, typeGeom, DeskLine, arrayParcelProperties)
             If IsArray(ArrayParcelProperties) = True Then
                 nameTablePSReclamationParcels = CadastralTools.MathFunction.findValueToArray2d(arrayParcelProperties, "PS")
                 dictPSReclamationParcels = CadastralTools.TemplateXML.FuncReadTablePSToDictionary(putchTemplateXML, nameTablePSReclamationParcels)
