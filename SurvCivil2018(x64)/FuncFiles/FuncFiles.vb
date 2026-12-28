@@ -29,20 +29,25 @@ Public Class FuncFiles
         objShell = Nothing
     End Function
     '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    'вывод всех каталогов для поска файлов поддержки
-    Public Shared Function getSupportFolderPath(ByVal nameDirectoryPrograms As String) As String
-        getSupportFolderPath = ""
-
-        If String.IsNullOrEmpty(nameDirectoryPrograms) Then Return ""
-
+    ''' <summary>
+    ''' Возвращает полный путь к корневому каталогу программы (Civil3DToolsUtility)
+    ''' Поиск идет по файлам поддржки автокад
+    ''' </summary>
+    ''' <param name="nameDirectoryPrograms">Наименование папки для которой идет поиск.</param>
+    ''' <returns>
+    ''' Полный путь к папке с установленной программой
+    ''' </returns>
+    Public Shared Function getSupportFolderPath(Optional nameDirectoryPrograms As String = "Civil3DToolsUtility") As String
+        Dim result As String = ""
+        If String.IsNullOrEmpty(nameDirectoryPrograms) Then Return result
         Try
             Dim AcadApp As Object = Application.AcadApplication
             Dim preferences As Object = AcadApp.GetType().InvokeMember("Preferences", BindingFlags.GetProperty, Nothing, AcadApp, Nothing)
             Dim files As Object = preferences.GetType().InvokeMember("Files", BindingFlags.GetProperty, Nothing, preferences, Nothing)
             Dim supportPath As String = files.GetType().InvokeMember("SupportPath", BindingFlags.GetProperty, Nothing, files, Nothing)
 
-            If supportPath Is Nothing Then Return ""
-            If supportPath.Trim().Length = 0 Then Return ""
+            If supportPath Is Nothing Then Return result
+            If supportPath.Trim().Length = 0 Then Return result
 
             Dim filesSupport As String() = supportPath.Split(";"c)
 
@@ -62,8 +67,7 @@ Public Class FuncFiles
                     If pos > -1 Then
                         ' Обрезаем всё, что идёт ПОСЛЕ вхождения папки,
                         ' чтобы nameDirectoryPrograms был последним сегментом.
-                        Dim result As String = normalized.Substring(0, pos + marker.Length)
-
+                        result = normalized.Substring(0, pos + marker.Length)
                         ' Гарантируем единственное вхождение — заменяем повторные на пусто
                         ' (на практике не нужно, т.к. мы уже обрезали, но на всякий случай)
                         Return result

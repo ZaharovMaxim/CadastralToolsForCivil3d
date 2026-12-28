@@ -1,3 +1,7 @@
+Imports System.IO
+Imports System.Net
+Imports System.Windows.Forms
+Imports System.Xml
 Imports Autodesk.AutoCAD.ApplicationServices
 Imports Autodesk.AutoCAD.DatabaseServices
 Imports Autodesk.AutoCAD.EditorInput
@@ -5,15 +9,13 @@ Imports Autodesk.AutoCAD.Geometry
 Imports Autodesk.AutoCAD.Runtime
 Imports Autodesk.Civil.ApplicationServices
 Imports Autodesk.Civil.DatabaseServices
+Imports CadastralTools
 Imports Microsoft.Office.Interop
-Imports OSGeo.MapGuide
-Imports System.IO
-Imports System.Windows.Forms
-Imports Application = Autodesk.AutoCAD.ApplicationServices.Application
 Imports NetTopologySuite.Geometries
 Imports NetTopologySuite.IO
 Imports NetTopologySuite.Operation.Buffer
-Imports System.Xml
+Imports OSGeo.MapGuide
+Imports Application = Autodesk.AutoCAD.ApplicationServices.Application
 
 Public Class BufferZoneCreator
     Private ReadOnly _geometryFactory As GeometryFactory
@@ -240,6 +242,10 @@ Public Class LandReclamation
             _greenSiderats = value
         End Set
     End Property
+
+    Public tablePropertySet As String = "LAND_RECLAMATION"
+    Public descriptionObject As String = "Участок рекультивации"
+
     'функция читает схемы проведения работ по рекультивации
     Public Function ParseYearReclamationXml(ByVal xmlFilePath As String, ByVal stageName As String, ByVal schemeId As String) As Integer
         Try
@@ -476,487 +482,101 @@ Public Class LandReclamation
         Return result
     End Function
 
-    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-    '1. автоматическое создание участков рекультивации
-    <CommandMethod("CreateReclamationParcels")>
-    Public Sub CreateReclamationParcels()
-        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-        Dim ed As Editor = acDoc.Editor
-        Dim db As Database = acDoc.Database
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        Try
-            Dim strDWGName As String = acDoc.Name
-            Dim objBase As Object = Application.GetSystemVariable("DWGTITLED")
-            If System.Convert.ToInt16(objBase) > 0 Then
-                Dim obj1 As Object = Application.GetSystemVariable("DBMOD")
-                If Not (System.Convert.ToInt16(obj1) = 0) Then
-                    acDoc.Database.SaveAs(strDWGName, True, DwgVersion.Current, acDoc.Database.SecurityParameters)
-                End If
-            End If
-        Catch ex As Autodesk.AutoCAD.Runtime.Exception
-        End Try
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        Dim CategoryObject As String = "Благоустройство и озеленение территории"
-        Dim userCategoryObject As String = "Рекультивация земельных участков"
-        Dim DeskLine As String = "Участок подлежащий рекультивации"
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        '1.\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        Dim generalDir As String = FuncFiles.getSupportFolderPath("Civil3DToolsUtility")
-        Dim dictTemplates As Dictionary(Of String, String) = CadastralTools.TemplateXML.readTemplatesXML(generalDir)
-        Dim putchTemplateXML As String = ""
-        If dictTemplates.Count > 0 Then
-            If dictTemplates.ContainsKey("Стандарт_ADSK") Then
-                putchTemplateXML = dictTemplates.Item("Стандарт_ADSK")
-            Else
-                putchTemplateXML = dictTemplates.ElementAt(0).Value
-            End If
-        End If
-        If File.Exists(putchTemplateXML) = False Then
-            MsgBox("Шаблон xml не найден. Макро прервано")
-            Exit Sub
-        End If
-
-        'свойства линии
-        Dim arrayParcelProperties As String(,) = Nothing
-        Dim typeGeom As CadastralTools.StructureElement.typeGeometryObject = CadastralTools.StructureElement.typeGeometryObject.polygon
-        Dim dictPSReclamationParcels As New Dictionary(Of String, String)
-        Dim nameTablePSReclamationParcels As String = ""
-        Dim idTablePSReclamationParcels As ObjectId = Nothing
-        Dim tr As Transaction = db.TransactionManager.StartTransaction()
-        Using tr
-            Dim acLyrTbl As LayerTable = tr.GetObject(db.LayerTableId, OpenMode.ForRead)
-            Dim acLineTypTbl As LinetypeTable = tr.GetObject(db.LinetypeTableId, OpenMode.ForRead)
-            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-            'загружаем типы линий и таблицу PS
-            Dim boolFindPropertiesObject As Boolean = CadastralTools.TemplateXML.FuncReadPropertiesObjectToXML(putchTemplateXML, CategoryObject, userCategoryObject, typeGeom, DeskLine, arrayParcelProperties)
-            If IsArray(ArrayParcelProperties) = True Then
-                nameTablePSReclamationParcels = CadastralTools.MathFunction.findValueToArray2d(arrayParcelProperties, "PS")
-                dictPSReclamationParcels = CadastralTools.TemplateXML.FuncReadTablePSToDictionary(putchTemplateXML, nameTablePSReclamationParcels)
-                idTablePSReclamationParcels = FuncPropertySet.FuncCreateTablePSByXML(putchTemplateXML, nameTablePSReclamationParcels)
-                Dim styleLineReclamationParcel As StyleCadastralPolyline = New StyleCadastralPolyline
-                styleLineReclamationParcel.DBDrawing = db
-                styleLineReclamationParcel.TemplateXML = putchTemplateXML
-                styleLineReclamationParcel.createLayerRyArrayProperties(arrayParcelProperties)
-                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                'задаем номер участка
-                Dim pStrOptsNumb As PromptIntegerOptions = New PromptIntegerOptions(vbLf & "Введите начальный номер участка: ")
-                Dim pStrResNumb As PromptIntegerResult = acDoc.Editor.GetInteger(pStrOptsNumb)
-                Dim numbParcel As Integer = pStrResNumb.Value
-
-                Dim listCadastralParcels As List(Of LandCadastral) = New List(Of LandCadastral)
-                Dim listCadastralKvartal As List(Of LandCadastral) = New List(Of LandCadastral)
-                Dim NameCadastralTableParcels As String = "LAND_CADASTRAL_PARCEL"
-                Dim NameCadastralTableKvartals As String = "LAND_CADASTRAL_DIVISION"
-                Dim putchNameKPT As String = ""
-                Dim rs As PromptNestedEntityResult = ed.GetNestedEntity(vbLf & "Выберите кадастровый план (внешнюю ссвлку): ")
-                If Not (rs.Status = PromptStatus.OK) Then
-                    Exit Sub
-                End If
-                Dim nameLayer As String = "0"
-                If rs.Status = PromptStatus.OK Then
-                    Dim ids As List(Of ObjectId) = New List(Of ObjectId)(rs.GetContainers())
-                    ids.Reverse()
-                    ids.Add(rs.ObjectId)
-                    For Each id As ObjectId In ids
-                        Dim idStr As String = id.ObjectClass.Name
-                        If idStr Like "AcDbPolyline" Then
-                            Dim nameFileKPT As String = id.Database.Filename
-                            Using selectObject As Autodesk.AutoCAD.DatabaseServices.Entity = TryCast(id.Open(OpenMode.ForRead), Autodesk.AutoCAD.DatabaseServices.Entity)
-                                nameLayer = selectObject.Layer
-                                Dim strLayerArr As String() = nameLayer.Split("|")
-                                If strLayerArr.Length > 1 Then
-                                    nameLayer = strLayerArr(1)
-                                End If
-                                If IO.File.Exists(nameFileKPT) = True Then
-                                    putchNameKPT = nameFileKPT
-                                    Exit For
-                                End If
-                            End Using
-                        End If
-                    Next
-                End If
-                'Dim sourceDb As Database = New Database(False, True)
-                'sourceDb.ReadDwgFile(putchNameKPT, FileShare.Read, True, String.Empty)
-                'Dim sourceTr As Transaction = sourceDb.TransactionManager.StartTransaction()
-                'Using sourceTr
-                '    Dim sourceBtr As BlockTableRecord = sourceTr.GetObject(sourceDb.CurrentSpaceId, OpenMode.ForRead, False)
-                '    For Each idObject As ObjectId In sourceBtr
-                '        If idObject.IsNull = False Then
-                '            Dim idStr As String = idObject.ObjectClass.Name
-                '            If idStr Like "AcDbPolyline" Then
-                '                Dim poly As Polyline = sourceTr.GetObject(idObject, OpenMode.ForRead)
-                '                Dim entObject As Autodesk.AutoCAD.DatabaseServices.Entity = sourceTr.GetObject(idObject, OpenMode.ForRead) 'открываем объект на чтение
-                '                Dim setIds As ObjectIdCollection = Autodesk.AEC.PropertyData.DatabaseServices.PropertyDataServices.GetPropertySets(entObject)
-                '                If setIds.Count > 0 Then
-                '                    For Each psId As ObjectId In setIds
-                '                        Dim pset As Autodesk.AEC.PropertyData.DatabaseServices.PropertySet = sourceTr.GetObject(psId, OpenMode.ForRead, False, False)
-                '                        Dim nameTable As String = pset.PropertySetDefinitionName
-                '                        If nameTable Like "LAND_CADASTRAL_PARCEL" Then
-                '                            Dim secondPolygon As Polygon = acadTopologySuite.CreatePolygon(poly)
-                '                            'перебираем список с полигонами
-                '                            Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
-                '                            Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData = Nothing
-                '                            Dim arrayData As String(,) = {}
-                '                            Dim countArrayData As Integer = 0
-                '                            For j As Integer = 0 To psetDataColl.Count - 1
-                '                                Try
-                '                                    pTempData = psetDataColl.Item(j)
-                '                                    Dim dataField As String = pset.PropertyIdToName(pTempData.Id) 'имя поля
-                '                                    Dim data As String = pTempData.GetData() 'значение
-                '                                    ReDim Preserve arrayData(1, countArrayData)
-                '                                    arrayData(0, countArrayData) = dataField
-                '                                    arrayData(1, countArrayData) = data
-                '                                    countArrayData += 1
-                '                                Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                '                                Catch ex As System.Exception
-                '                                End Try
-                '                            Next j
-                '                            If arrayData.Length > 0 Then
-                '                                Dim userLand As LandCadastral = New LandCadastral(secondPolygon, arrayData)
-                '                                listCadastralParcels.Add(userLand)
-                '                            End If
-                '                        ElseIf nameTable Like "LAND_CADASTRAL_DIVISION" Then
-                '                            Dim secondPolygon As Polygon = netTopo.CreatePolygon(poly)
-                '                            'перебираем список с полигонами
-                '                            Dim psetDataColl As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetDataCollection = pset.PropertySetData
-                '                            Dim pTempData As Autodesk.AEC.PropertyData.DatabaseServices.PropertySetData = Nothing
-                '                            Dim arrayData As String(,) = {}
-                '                            Dim countArrayData As Integer = 0
-                '                            For j As Integer = 0 To psetDataColl.Count - 1
-                '                                Try
-                '                                    pTempData = psetDataColl.Item(j)
-                '                                    Dim dataField As String = pset.PropertyIdToName(pTempData.Id) 'имя поля
-                '                                    Dim data As String = pTempData.GetData() 'значение
-                '                                    ReDim Preserve arrayData(1, countArrayData)
-                '                                    arrayData(0, countArrayData) = dataField
-                '                                    arrayData(1, countArrayData) = data
-                '                                    countArrayData += 1
-                '                                Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                '                                Catch ex As System.Exception
-                '                                End Try
-                '                            Next j
-                '                            If arrayData.Length > 0 Then
-                '                                Dim userLand As LandCadastral = New LandCadastral(secondPolygon, arrayData)
-                '                                listCadastralKvartal.Add(userLand)
-                '                            End If
-                '                        End If
-                '                    Next
-                '                End If
-                '            End If
-                '        End If
-                '    Next
-                'End Using
-
-                'Dim acSSPrompt As PromptSelectionResult = acDoc.Editor.GetSelection()
-                ''выбираем объекты
-                'If acSSPrompt.Status = PromptStatus.OK Then
-                '    Dim acSSet As SelectionSet = acSSPrompt.Value
-                '    For Each acSSObj As SelectedObject In acSSet
-                '        Try
-                '            If Not IsDBNull(acSSObj) Then
-                '                Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(acSSObj.ObjectId, OpenMode.ForRead)
-                '                If Not IsDBNull(acEnt) Then
-                '                    If TypeOf acEnt Is Polyline Then
-                '                        Dim userPoly As Polyline = acEnt
-                '                        If userPoly.Area > 0 Then
-                '                            Dim userPolygon As Polygon = netTopo.CreatePolygon(userPoly)
-                '                            Dim boolFindParcels As Boolean = False
-                '                            If listCadastralParcels.Count > 0 Then
-                '                                For i As Integer = 0 To listCadastralParcels.Count - 1
-                '                                    Dim cadastralPolygon As Polygon = listCadastralParcels.Item(i).netPolygon
-                '                                    Dim boolIntersectPolygon As Boolean = netTopo.DoPolygonsIntersect(userPolygon, cadastralPolygon)
-                '                                    If boolIntersectPolygon = True Then
-                '                                        Dim geom As Geometry = netTopo.GetIntersection(userPolygon, cadastralPolygon)
-                '                                        'если полигон имеет площадь более 1 кв.м, тогда соддаем участок рекультивации
-                '                                        If geom.Area >= 1 Then
-                '                                            Dim arrayData As String(,) = listCadastralParcels.Item(i).arrayData
-                '                                            Dim Category As String = MathFunction.FuncFindValueToArray2d(arrayData, "Category", 0, 1)
-                '                                            Dim cad_number As String = MathFunction.FuncFindValueToArray2d(arrayData, "Cad_number", 0, 1)
-                '                                            Dim Utilization As String = MathFunction.FuncFindValueToArray2d(arrayData, "Utilization", 0, 1)
-                '                                            Dim UtilizationDoc As String = MathFunction.FuncFindValueToArray2d(arrayData, "UtilizationByDoc", 0, 1)
-                '                                            Dim Address As String = MathFunction.FuncFindValueToArray2d(arrayData, "Adress", 0, 1)
-                '                                            Dim Patronymic As String = MathFunction.FuncFindValueToArray2d(arrayData, "Patronymic", 0, 1)
-                '                                            For k2 As Integer = 0 To ArrayDataObj.GetUpperBound(1)
-                '                                                Dim NameField As String = ArrayDataObj(1, k2).Trim
-                '                                                If NameField Like "ConditionalNumber" Then
-                '                                                    ArrayDataObj(2, k2) = ""
-                '                                                ElseIf NameField Like "Patronymic" Then
-                '                                                    ArrayDataObj(2, k2) = Patronymic
-                '                                                ElseIf NameField Like "Cad_number" Then
-                '                                                    ArrayDataObj(2, k2) = cad_number
-                '                                                ElseIf NameField Like "Category" Then
-                '                                                    ArrayDataObj(2, k2) = Category
-                '                                                ElseIf NameField Like "Utilization" Then
-                '                                                    If Utilization.Trim.Length > 0 Then
-                '                                                        ArrayDataObj(2, k2) = Utilization
-                '                                                    Else
-                '                                                        ArrayDataObj(2, k2) = UtilizationDoc
-                '                                                    End If
-                '                                                ElseIf NameField Like "Area" Then
-                '                                                    ArrayDataObj(2, k2) = Math.Round(userPoly.Area)
-                '                                                ElseIf NameField Like "Address" Then
-                '                                                    ArrayDataObj(2, k2) = Address
-                '                                                ElseIf NameField Like "GLOBALID" Then
-                '                                                    ArrayDataObj(2, k2) = ""
-                '                                                ElseIf NameField Like "LOCALID" Then
-                '                                                    ArrayDataObj(2, k2) = rng.Next.ToString
-                '                                                End If
-                '                                            Next k2
-                '                                            Dim drawing As New CreateDWGObject(db)
-                '                                            Dim arrayPoly As Polyline() = drawing.createPolylineByPolygon(geom)
-                '                                            If arrayPoly.Length > 0 Then
-                '                                                For j As Integer = 0 To arrayPoly.Length - 1
-                '                                                    Dim poly As Polyline = arrayPoly(j)
-                '                                                    Dim numberP As String = numbParcel
-                '                                                    If arrayPoly.Length > 1 Then
-                '                                                        numberP = numberP & "(" & j + 1 & ")"
-                '                                                    End If
-                '                                                    For k2 As Integer = 0 To ArrayDataObj.GetUpperBound(1)
-                '                                                        Dim NameField As String = ArrayDataObj(1, k2).Trim
-                '                                                        If NameField Like "ConditionalNumber" Then
-                '                                                            ArrayDataObj(2, k2) = numberP
-                '                                                        End If
-                '                                                    Next k2
-                '                                                    'присваиваем таблицу PS
-                '                                                    If IsNothing(idTablePs) = False Then
-                '                                                        If idTablePs.IsNull = False Then
-                '                                                            Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(poly, idTablePs)
-                '                                                            Dim boolWriteDAta As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(poly, ArrayDataObj)
-                '                                                        End If
-                '                                                    End If
-                '                                                    'присваиваем харакиеричтики линии
-                '                                                    'заносим характеристики
-                '                                                    poly.Layer = LayerLine
-                '                                                    poly.ColorIndex = ColorUserLine
-                '                                                    poly.LineWeight = WidthUserLine
-                '                                                    poly.Linetype = TypeUserLine
-                '                                                    poly.ConstantWidth = CondUserLile
-                '                                                Next j
-                '                                            End If
-                '                                            boolFindParcels = True
-                '                                            numbParcel += 1
-                '                                        End If
-                '                                    End If
-                '                                Next i
-                '                                'If listCadastralKvartal.Count > 0 Then
-                '                                '    For i As Integer = 0 To listCadastralKvartal.Count - 1
-                '                                '        Dim cadastralPolygon As Polygon = listCadastralKvartal.Item(i).netPolygon
-                '                                '        Dim boolIntersectPolygon As Boolean = netTopo.DoPolygonsIntersect(userPolygon, cadastralPolygon)
-                '                                '        If boolIntersectPolygon = True Then
-                '                                '            Dim geom As Geometry = netTopo.GetIntersection(userPolygon, cadastralPolygon)
-                '                                '            'усли полигон большей частью находится в кадастровом участке
-                '                                '            If geom.Area >= userPoly.Area / 2 Then
-                '                                '                Dim arrayData As String(,) = listCadastralKvartal.Item(i).arrayData
-                '                                '                Dim cad_number As String = MathFunction.FuncFindValueToArray2d(arrayData, "Cadastral_number", 0, 1)
-                '                                '                For k2 As Integer = 0 To ArrayDataObj.GetUpperBound(1)
-                '                                '                    Dim NameField As String = ArrayDataObj(1, k2).Trim
-                '                                '                    If NameField Like "ConditionalNumber" Then
-                '                                '                        ArrayDataObj(2, k2) = ""
-                '                                '                    ElseIf NameField Like "Cad_number" Then
-                '                                '                        ArrayDataObj(2, k2) = cad_number
-                '                                '                    ElseIf NameField Like "Area" Then
-                '                                '                        ArrayDataObj(2, k2) = Math.Round(userPoly.Area)
-                '                                '                    ElseIf NameField Like "KeyParameter" Then
-                '                                '                        ArrayDataObj(2, k2) = valTh
-                '                                '                    ElseIf NameField Like "GLOBALID" Then
-                '                                '                        ArrayDataObj(2, k2) = ""
-                '                                '                    ElseIf NameField Like "LOCALID" Then
-                '                                '                        ArrayDataObj(2, k2) = rng.Next.ToString
-                '                                '                    ElseIf NameField Like "Category" Then
-                '                                '                        ArrayDataObj(2, k2) = "Категория не установлена"
-                '                                '                    ElseIf NameField Like "Utilization" Then
-                '                                '                        ArrayDataObj(2, k2) = "-"
-                '                                '                    ElseIf NameField Like "Patronymic" Then
-                '                                '                        ArrayDataObj(2, k2) = "Не разграниченная государственная собственность"
-                '                                '                    End If
-                '                                '                Next k2
-                '                                '                'присваиваем таблицу PS
-                '                                '                If IsNothing(idTablePs) = False Then
-                '                                '                    If idTablePs.IsNull = False Then
-                '                                '                        Dim boolCreateTbl As Boolean = FuncPropertySet.FuncAddDataSetProperties(userPoly, idTablePs)
-                '                                '                        Dim boolWriteDAta As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(userPoly, ArrayDataObj)
-                '                                '                    End If
-                '                                '                End If
-                '                                '                'присваиваем харакиеричтики линии
-                '                                '                'заносим характеристики
-                '                                '                userPoly.Layer = LayerLine
-                '                                '                userPoly.ColorIndex = ColorUserLine
-                '                                '                userPoly.LineWeight = WidthUserLine
-                '                                '                userPoly.Linetype = TypeUserLine
-                '                                '                userPoly.ConstantWidth = CondUserLile
-                '                                '                boolFindParcels = True
-                '                                '                Exit For
-                '                                '            End If
-                '                                '        End If
-                '                                '    Next i
-                '                                'End If
-                '                            End If
-                '                        End If
-                '                    End If
-                '                End If
-                '            End If
-                '        Catch ex As Autodesk.AutoCAD.Runtime.Exception
-                '        End Try
-                '    Next
-                'End If
-            End If
-            tr.Commit()
-        End Using
-    End Sub
-
-    '2. назначить толщину растительного грунта участкам
+    '1. назначить толщину растительного грунта участкам
     <CommandMethod("LandReclamationCreateThLayer")>
     Public Sub LandReclamationCreateThLayer()
         '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        Dim ArrayAllPoligon As String(,) = Nothing 'массив для хранения всех участков, подучастков и островков на всем пространстве чертежа (handle, nameOD)
-        Dim countArrayAllPoligon As Integer = 0
-        Dim ArrayPoligon As String(,) = Nothing 'массив для хранения всех участков, подучастков и островков на всем пространстве чертежа
-        Dim countArrayPoligon As Integer = 0
-        Dim ArrayTablesXML As String(,) = Nothing
-        ReDim ArrayTablesXML(1, 0)
-        ArrayTablesXML(0, 0) = "LAND_RECLAMATION"
-        ArrayTablesXML(1, 0) = "Рекультивация земель"
-
-        Dim IDArrayPLine As String(,) = Nothing 'массив для хранения глобальных ID участков и их Hangle (0-Handle , 1-ID)
-        Dim CountPline As Integer = 0 'счетчик участков
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
         'ссылка на чертеж .dwg
         Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
         Dim ed As Editor = acDoc.Editor
         Dim db As Database = acDoc.Database
-        Dim tr As Transaction = db.TransactionManager.StartTransaction()
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        Try
-            Using tr
-                '=========================================================================================================
-                'выбираем участки
-                Dim acSSPrompt As PromptSelectionResult = acDoc.Editor.GetSelection()
-                If acSSPrompt.Status = PromptStatus.OK Then
-                    Dim acSSet As SelectionSet = acSSPrompt.Value
-                    For Each acSSObj As SelectedObject In acSSet
-                        If Not IsDBNull(acSSObj) Then
-                            Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(acSSObj.ObjectId, OpenMode.ForRead)
-                            If Not IsDBNull(acEnt) Then
-                                '===================================================================================================
-                                'читаем расширенные данные
-                                If TypeOf acEnt Is Autodesk.AutoCAD.DatabaseServices.Polyline Then
-                                    Dim ArrayNameTableOD As String() = Nothing
-                                    Dim boolTbl As Boolean = FuncPropertySet.FuncFindPSetTable(acEnt, ArrayTablesXML(0, 0))
-                                    If boolTbl = True Then
-                                        ReDim Preserve ArrayAllPoligon(1, countArrayAllPoligon)
-                                        ArrayAllPoligon(0, countArrayAllPoligon) = acEnt.Handle.ToString
-                                        ArrayAllPoligon(1, countArrayAllPoligon) = ArrayTablesXML(0, 0)
-                                        countArrayAllPoligon += 1
+        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+        'выбираем участки
+        Dim acSSPrompt As PromptSelectionResult = acDoc.Editor.GetSelection()
+        If acSSPrompt.Status = PromptStatus.OK Then
+            Dim acSSet As SelectionSet = acSSPrompt.Value
+            Dim listAllCadastralObject As List(Of StructureElement) = SelectCadastralObject.getCadastralObject(db, acSSet)
+            If listAllCadastralObject.Count = 0 Then
+                MsgBox("Не удалось выбрать участки рекультивации.")
+                Exit Sub
+            End If
+            Dim listCadastralTablesPS As Dictionary(Of String, List(Of StructureElement)) = CadastralTools.SelectCadastralObject.getCadastralObjectByTablePS(listAllCadastralObject)
+            If listCadastralTablesPS.ContainsKey(tablePropertySet) = True Then
+                Dim listReclamationParcels As List(Of StructureElement) = listCadastralTablesPS.Item(tablePropertySet)
+                If listReclamationParcels.Count > 0 Then
+                    Dim tr As Transaction = db.TransactionManager.StartTransaction()
+                    Using tr
+                        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                        'спрашиваем что назначаем плохой или хороший грунт
+                        Dim valTh As Double = 0
+                        Dim badValTh As Double = 0
+                        Dim pIntOpts As PromptKeywordOptions = New PromptKeywordOptions("")
+                        pIntOpts.Message = vbCrLf & "Грунт пригоден для целей рекультивации?"
+                        pIntOpts.Keywords.Add("Да")
+                        pIntOpts.Keywords.Add("Нет")
+                        pIntOpts.Keywords.Add("Игнорировать")
+                        pIntOpts.Keywords.Default = "Да"
+                        pIntOpts.AllowNone = True
+                        Dim pIntRes As PromptResult = acDoc.Editor.GetKeywords(pIntOpts)
+                        If pIntRes.Status = PromptStatus.Cancel Or pIntRes.Status = PromptStatus.Error Then
+                            Throw New System.Exception("Прервано пользователем")
+                            Exit Sub 'если нажали ESC то выходим из программы
+                        End If
+                        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                        'вводим толщину
+                        Dim pStrOpts As PromptDoubleOptions = New PromptDoubleOptions(vbLf & "Введите толщину горизонта в см: ")
+                        pStrOpts.AllowNegative = False
+                        pStrOpts.AllowZero = True
+                        pStrOpts.DefaultValue = 10
+                        Dim pStrRes As PromptDoubleResult = acDoc.Editor.GetDouble(pStrOpts)
+                        If pIntRes.StringResult Like "Да" Then
+                            valTh = Math.Abs(pStrRes.Value / 100)
+                        ElseIf pIntRes.StringResult Like "Нет" Then
+                            badValTh = Math.Abs(pStrRes.Value / 100)
+                        ElseIf pIntRes.StringResult Like "Игнорировать" Then
+                            valTh = Math.Abs(pStrRes.Value / 100)
+                            badValTh = Math.Abs(pStrRes.Value / 100)
+                        End If
+                        'назначаем слой
+                        For i As Integer = 0 To listReclamationParcels.Count - 1
+                            Dim dataLandReclamation As StructureElement = listReclamationParcels(i)
+                            If IsNothing(dataLandReclamation) = False Then
+                                Dim hgParcel As String = dataLandReclamation.IdObject
+                                Dim idParcel As ObjectId = AcadDataBase.getObjectIDByHandle(hgParcel)
+                                If IsNothing(idParcel) = False Then
+                                    If idParcel.IsNull = False Then
+                                        Dim entity As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(idParcel, OpenMode.ForWrite)
+                                        Dim keyParam As String = dataLandReclamation.KeyParameter
+                                        Dim boolWriteJSON As Boolean = CadastralTools.JsonValidator.SetJsonFieldValue(keyParam, "ThLayer", valTh)
+                                        Dim boolWriteJSON1 As Boolean = CadastralTools.JsonValidator.SetJsonFieldValue(keyParam, "BadThLayer", valTh)
+                                        dataLandReclamation.KeyParameter = keyParam
+                                        Dim boolWriteData As Boolean = FuncXRecords.setXRecords(entity, dataLandReclamation)
+                                        'обновляем PropertySet
+                                        Dim ArrayData As String(,) = Nothing
+                                        ReDim Preserve ArrayData(2, 0)
+                                        ArrayData(0, 0) = tablePropertySet
+                                        ArrayData(1, 0) = "ThLayer"
+                                        ArrayData(2, 0) = valTh
+
+                                        ArrayData(0, 1) = tablePropertySet
+                                        ArrayData(1, 1) = "BadThLayer"
+                                        ArrayData(2, 1) = badValTh
+                                        'записываем в PropertySet
+                                        Dim boolWr2 As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(entity, ArrayData)
                                     End If
                                 End If
                             End If
-                        End If
-                    Next
+                        Next
+                        tr.Commit()
+                    End Using
                 End If
-                If IsArray(ArrayAllPoligon) = False Then
-                    MsgBox("Не удалось найти участки!!!")
-                    Exit Sub
-                End If
-                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                'спрашиваем что назначаем плохой или хороший грунт
-                Dim pIntOpts As PromptKeywordOptions = New PromptKeywordOptions("")
-                pIntOpts.Message = vbCrLf & "Грунт пригоден для целей рекультивации?"
-                pIntOpts.Keywords.Add("Да")
-                pIntOpts.Keywords.Add("Нет")
-                pIntOpts.Keywords.Add("Игнорировать")
-                pIntOpts.Keywords.Default = "Да"
-                pIntOpts.AllowNone = True
-                Dim pIntRes As PromptResult = acDoc.Editor.GetKeywords(pIntOpts)
-                If pIntRes.Status = PromptStatus.Cancel Or pIntRes.Status = PromptStatus.Error Then
-                    Throw New System.Exception("Прервано пользователем")
-                    Exit Sub 'если нажали ESC то выходим из программы
-                End If
-                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                'вводим толщину
-                Dim pStrOpts As PromptDoubleOptions = New PromptDoubleOptions(vbLf & "Введите толщину горизонта в см: ")
-                Dim pStrRes As PromptDoubleResult = acDoc.Editor.GetDouble(pStrOpts)
-                Dim valTh As Double = Math.Abs(pStrRes.Value / 100)
-                Dim ArrayData As String(,) = Nothing
-                If pIntRes.StringResult Like "Да" Then
-                    ReDim Preserve ArrayData(2, 0)
-                    ArrayData(0, 0) = "LAND_RECLAMATION"
-                    ArrayData(1, 0) = "ThLayer"
-                    ArrayData(2, 0) = valTh
-                ElseIf pIntRes.StringResult Like "Нет" Then
-                    ReDim Preserve ArrayData(2, 0)
-                    ArrayData(0, 0) = "LAND_RECLAMATION"
-                    ArrayData(1, 0) = "BadThLayer"
-                    ArrayData(2, 0) = valTh
-                ElseIf pIntRes.StringResult Like "Игнорировать" Then
-                    ReDim Preserve ArrayData(2, 1)
-                    ArrayData(0, 0) = "LAND_RECLAMATION"
-                    ArrayData(1, 0) = "BadThLayer"
-                    ArrayData(2, 0) = valTh
-                    ArrayData(0, 1) = "LAND_RECLAMATION"
-                    ArrayData(1, 1) = "ThLayer"
-                    ArrayData(2, 1) = valTh
-                End If
-                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                'ищем обозначения участков
-                For i As Integer = 0 To ArrayAllPoligon.GetUpperBound(1)
-                    Dim NameOD As String = ArrayAllPoligon(1, i)
-                    Dim PlineHandle As String = ArrayAllPoligon(0, i)
-                    Dim ln As Long = Convert.ToInt64(PlineHandle, 16)
-                    Dim hn As Handle = New Handle(ln)
-                    Dim id As ObjectId = db.GetObjectId(False, hn, 0)
-                    Dim PlineObj As Autodesk.AutoCAD.DatabaseServices.Polyline = tr.GetObject(id, OpenMode.ForWrite)
-                    'записываем данные в полилинию
-                    '=======================================================================================
-                    'записываем в OD
-                    If IsArray(ArrayData) = True Then
-                        'записываем в PropertySet
-                        Dim boolWr2 As Boolean = FuncPropertySet.FuncWriteAllDataSetProperties(PlineObj, ArrayData)
-                    End If
-                Next i
-                tr.Commit()
-            End Using
-        Catch
-        End Try
+            End If
+        End If
     End Sub
 
-    '3. Экспликация земельных участков
-    <CommandMethod("LandReclamationListParcels")>
+    '2. Экспликация земельных участков
+    <CommandMethod("ListReclamationParcels")>
     Public Sub LandReclamationListParcels()
-        '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-        Dim ArrayProjectParcels As String(,) = Nothing 'массив для хранения всех выбранных проектируемых участков (handle, nameOD)
-        Dim countProjectParcels As Integer = 0
-
-        Dim ArrayCadastralParcels As String(,) = Nothing 'массив для хранения всех выбранных существующих кадастровых участков (handle, nameOD)
-        Dim countCadastralParcels As Integer = 0
-
-        Dim ArrayPoligon As String(,) = Nothing 'массив для хранения всех участков, подучастков и островков на всем пространстве чертежа
-        Dim countArrayPoligon As Integer = 0
-        Dim ArrayTablesXML As String(,) = Nothing
-        ReDim ArrayTablesXML(1, 0)
-        'только участки с временным отводом
-        ArrayTablesXML(0, 0) = "LAND_RECLAMATION"
-        ArrayTablesXML(1, 0) = "Рекультивация земель"
-        'находим все директории с файлами
-        Dim myPath As System.Reflection.Assembly = System.Reflection.Assembly.GetExecutingAssembly() 'патч к сборке
-        Dim PathFile As String = myPath.Location 'строка путь к файлу со сборкой
-        'отделяем имя файла от папки
-        Dim parentPatch1 As String = IO.Directory.GetParent(PathFile).FullName
-        'определяем имя родительской папки для папки где находится сборка
-        Dim parentPatch2 As String = IO.Directory.GetParent(parentPatch1).FullName
-        'находим папки для блоков, линий и подписей
-        '1. путь к шаблонам
-        Dim PutchTemplate As String = "k:\Civil3DToolsUtility\TemplateTables\LandReclamation\" 'пути для шаблона к образцам блоков
-        If IO.Directory.Exists(parentPatch2 & "\TemplateTables\LandReclamation\") Then
-            PutchTemplate = parentPatch2 & "\TemplateTables\LandReclamation\"
-        End If
-        If IO.Directory.Exists(PutchTemplate) = False Then
-            MsgBox("Шаблон таблицы не найден!!!")
-            Exit Sub
-        End If
-
-        Dim IDArrayPLine As String(,) = Nothing 'массив для хранения глобальных ID участков и их Hangle (0-Handle , 1-ID)
-        Dim CountPline As Integer = 0 'счетчик участков
-        Dim ArrayOstrov As String() = Nothing ' массив для хранения островков на выбранном контуре
         '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
         'ссылка на чертеж .dwg
         Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
@@ -965,50 +585,19 @@ Public Class LandReclamation
         Dim CivilDoc As CivilDocument = Autodesk.Civil.ApplicationServices.CivilApplication.ActiveDocument()
         Dim Align As Autodesk.Civil.DatabaseServices.Alignment = Nothing
         Dim boolAlign As Boolean = False
+
+        Dim root = FuncFiles.getSupportFolderPath("Civil3DToolsUtility")
+        Dim templateDocument As String = Path.Combine(root, "TemplateTables\LandReclamation")
+
+        If IO.Directory.Exists(templateDocument) = False Then
+            MsgBox("Шаблон таблицы не найден!!!")
+            Exit Sub
+        End If
+        Dim cadastralTopology As CadastralTools.FuncNetTopologySuite = New FuncNetTopologySuite()
         Dim tr As Transaction = db.TransactionManager.StartTransaction()
         '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
         Try
             Using tr
-                Dim pKeyOpts2 As PromptKeywordOptions = New PromptKeywordOptions("")
-                pKeyOpts2.Message = vbLf & "Сделать сортировку участков по номеру или по пикетажу?: "
-                pKeyOpts2.Keywords.Add("Номеру")
-                pKeyOpts2.Keywords.Add("Пикету")
-                pKeyOpts2.Keywords.Default = "Номеру"
-                pKeyOpts2.AllowNone = False
-                Dim pKeyRes2 As PromptResult = acDoc.Editor.GetKeywords(pKeyOpts2)
-                Dim opt As PromptSelectionOptions = New PromptSelectionOptions()
-                opt.MessageForAdding = vbLf & "Выберите проектные участки: "
-                'выбираем участки
-                Dim acSSPrompt As PromptSelectionResult = acDoc.Editor.GetSelection(opt)
-                If acSSPrompt.Status = PromptStatus.OK Then
-                    Dim acSSet As SelectionSet = acSSPrompt.Value
-                    For Each acSSObj As SelectedObject In acSSet
-                        If Not IsDBNull(acSSObj) Then
-                            Dim acEnt As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(acSSObj.ObjectId, OpenMode.ForRead)
-                            If Not IsDBNull(acEnt) Then
-                                '===================================================================================================
-                                'читаем расширенные данные
-                                If TypeOf acEnt Is Autodesk.AutoCAD.DatabaseServices.Polyline Then
-                                    Dim ArrayNameTableOD As String() = Nothing
-                                    Dim boolTbl As Boolean = FuncPropertySet.FuncReadAllDataSetTables(acEnt, ArrayNameTableOD, ArrayTablesXML)
-
-                                    If IsArray(ArrayNameTableOD) = True Then
-                                        For i As Integer = 0 To ArrayNameTableOD.Length - 1
-                                            ReDim Preserve ArrayProjectParcels(1, countProjectParcels)
-                                            ArrayProjectParcels(0, countProjectParcels) = acEnt.Handle.ToString
-                                            ArrayProjectParcels(1, countProjectParcels) = ArrayNameTableOD(i)
-                                            countProjectParcels += 1
-                                        Next i
-                                    End If
-                                End If
-                            End If
-                        End If
-                    Next
-                End If
-                If IsArray(ArrayProjectParcels) = False Then
-                    MsgBox("Не удалось найти участки!!! Макро прервано.")
-                    Exit Sub
-                End If
                 '========================================================================================================
                 'выбираем трассу
                 Dim ColAlign As ObjectIdCollection = CivilDoc.GetAlignmentIds
@@ -1027,382 +616,496 @@ Public Class LandReclamation
                         End If
                     End If
                 End If
-
-                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                'ищем обозначения участков
-                For i As Integer = 0 To ArrayProjectParcels.GetUpperBound(1)
-                    Dim tableProjectPS As String = ArrayProjectParcels(1, i)
-                    Dim PlineHandle As String = ArrayProjectParcels(0, i)
-                    Dim idProjectParcels As ObjectId = AcadFunction.FuncReturnObjectID(PlineHandle)
-                    If IsNothing(idProjectParcels) = True Then Continue For
-                    If idProjectParcels.IsNull = True Then Continue For
-                    Dim projectParcel As Autodesk.AutoCAD.DatabaseServices.Polyline = tr.GetObject(idProjectParcels, OpenMode.ForRead)
-                    'читаем расширенные свойства
-                    Dim arrayData As String(,) = Nothing
-                    Dim NameTBLPS As String = ""
-                    Dim GlobalID As String = ""
-                    Dim LocalID As String = ""
-                    Dim ConditionParcel As String = "1"
-                    Dim CadastrtalNumber As String = "00:00:0000000:0000"
-                    Dim Purpose As String = "Для переустройства инженерных сетей"
-                    Dim Patronymic As String = ""
-                    Dim Adress As String = "-"
-                    Dim Category As String = "Не установлена"
-                    Dim Utilization As String = "-"
-                    Dim note As String = "-"
-                    Dim pkStr As String = "-"
-                    Dim direction As String = ""
-                    Dim AreaParcel As Double = 0
-                    Dim countReadFlag As Integer = 0
-                    Dim countCounters As Integer = 1
-                    'читаем свойства
-                    Dim boolXRecord As Boolean = FuncPropertySet.FuncReadDataSetPropertiesTbl(projectParcel, arrayData, tableProjectPS)
-                    If IsArray(arrayData) = True Then
-                        For j As Integer = 0 To arrayData.GetUpperBound(1)
-                            Dim NField As String = arrayData(1, j)
-                            Dim Zn As String = arrayData(2, j)
-                            If NField Like "GLOBALID" Then
-                                GlobalID = Zn
-                            ElseIf NField Like "LOCALID" Then
-                                LocalID = Zn
-                                NameTBLPS = arrayData(0, j)
-                            ElseIf NField Like "ConditionalNumber" Then
-                                ConditionParcel = Zn
-                            ElseIf NField Like "Cad_number" Then
-                                CadastrtalNumber = Zn
-                            ElseIf NField Like "Purpose" Then
-                                If Zn.Trim.Length > 0 Then
-                                    Purpose = Zn
-                                End If
-                            ElseIf NField Like "Address" Then
-                                If Zn.Trim.Length > 0 Then
-                                    Adress = Zn
-                                End If
-                            ElseIf NField Like "Category" Then
-                                If Zn.Trim.Length > 0 Then
-                                    Category = Zn
-                                End If
-                            ElseIf NField Like "Utilization" Then
-                                If Zn.Trim.Length > 0 Then
-                                    Utilization = Zn
-                                End If
-                            ElseIf NField Like "Patronymic" Then
-                                If Zn.Trim.Length > 0 Then
-                                    Patronymic = Zn
-                                End If
-                            ElseIf NField Like "Direction" Then
-                                If Zn.Trim.Length > 0 Then
-                                    direction = Zn
-                                End If
-                            ElseIf NField Like "NOTE" Then
-                                If Zn.Trim.Length > 0 Then
-                                    note = Zn
-                                End If
-                            End If
-                        Next j
+                'выбираем участки
+                Dim acSSPrompt As PromptSelectionResult = acDoc.Editor.GetSelection()
+                If acSSPrompt.Status = PromptStatus.OK Then
+                    Dim acSSet As SelectionSet = acSSPrompt.Value
+                    'выбираем все объекты
+                    Dim listAllCadastralObject As List(Of StructureElement) = SelectCadastralObject.getCadastralObject(db, acSSet)
+                    If listAllCadastralObject.Count = 0 Then
+                        MsgBox("Не удалось выбрать участки рекультивации.")
+                        Exit Sub
                     End If
-                    '==========================================================================================
-                    'проверяем участок на многоконтурность
-                    If GlobalID.Trim.Length > 1 Then
-                        'ищем глобальный ид в массиве дабы исключить дубли
-                        If IsArray(ArrayPoligon) = True Then
-                            For j As Integer = 0 To ArrayPoligon.GetUpperBound(1)
-                                If ArrayPoligon(16, j) Like GlobalID Then
-                                    GoTo line1
-                                End If
-                            Next j
-                        End If
-                    End If
-                    '========================================================================================================
-                    'определяем внутреннюю точку полигона
-                    Dim posProjectParcel As Point3d = New Point3d(-1, -1, -1)
-                    Dim pkProjectParcel As Double = -1
-                    Dim boolInsPoint As Boolean = False
-                    Dim acMleader As MLeader = FuncCadastr.FuncFindMLeaderByLocalId(LocalID)
-                    If IsNothing(acMleader) = False Then
-                        If acMleader.Id.IsNull = False Then
-                            posProjectParcel = acMleader.GetFirstVertex(0)
-                            boolInsPoint = MathFunction.FuncCrossPointPolyline(projectParcel, posProjectParcel.Convert2d(New Plane))
-                        End If
-                    End If
-                    If boolInsPoint = False Then
-                        posProjectParcel = MathFunction.FuncFindCrossCenterPointPolyline(projectParcel)
-                        boolInsPoint = MathFunction.FuncCrossPointPolyline(projectParcel, posProjectParcel.Convert2d(New Plane))
-                    End If
-                    '==============================================================================================================
-                    'определяем пикет
-                    If IsNothing(Align) = False Then
-                        Dim off As Double = -1
-                        'определяем пикет относительно трассы
-                        If boolInsPoint = True Then
-                            Try
-                                Align.StationOffset(posProjectParcel.X, posProjectParcel.Y, pkProjectParcel, off)
-                            Catch ex As Autodesk.Civil.PointNotOnEntityException
-                            End Try
-                        End If
-                        'если пикет не удалос определить, то делаем более сложный поиск пикетажа о вершинам
-                        If pkProjectParcel = -1 And off = -1 Then
-                            For j As Integer = 0 To projectParcel.NumberOfVertices - 1
-                                Try
-                                    Align.StationOffset(projectParcel.GetPoint2dAt(j).X, projectParcel.GetPoint2dAt(j).Y, pkProjectParcel, off)
-                                    Exit For
-                                Catch ex As Autodesk.Civil.PointNotOnEntityException
-                                End Try
-                            Next j
-                        End If
-                        If pkProjectParcel <> -1 Then
-                            Try
-                                pkStr = Align.GetStationStringWithEquations(pkProjectParcel)
-                            Catch ex As System.ArgumentException
-                            End Try
-                        End If
-                    End If
-                    '=========================================================================================================
-                    'ищем контура проектного участка
-                    If LocalID.Trim.Length > 0 Then
-                        Dim ArrayCounterTemp As String(,) = Nothing
-                        If GlobalID.Trim.Length > 2 Then
-                            Dim boolKounter As Boolean = FuncCadastr.FuncFindCountersParcel(GlobalID, ArrayCounterTemp, NameTBLPS)
-                        End If
-                        If IsArray(ArrayCounterTemp) = True Then
-                            For j As Integer = 0 To ArrayCounterTemp.GetUpperBound(1)
-                                Dim HandlePLine As String = ArrayCounterTemp(0, j) 'нангл контура
-                                Dim idLoc As String = ArrayCounterTemp(1, j) 'локальный ид
-                                'получаем доступ к полилинии для извлечения координат
-                                Dim idCounter As ObjectId = AcadFunction.FuncReturnObjectID(HandlePLine)
-                                If IsNothing(idCounter) = False Then
-                                    If idCounter.IsNull = False Then
-                                        Dim counterProjectParcel As Polyline = tr.GetObject(idCounter, OpenMode.ForRead)
-                                        AreaParcel = AreaParcel + counterProjectParcel.Area
-                                        'ищем островки
-                                        Dim ArrayOstrov1 As String(,) = Nothing
-                                        Dim boolOstrov As Boolean = FuncCadastr.FuncFindOstrov(idLoc, ArrayOstrov1)
-                                        If IsArray(ArrayOstrov1) = True Then
-                                            For k As Integer = 0 To ArrayOstrov1.GetUpperBound(1)
-                                                'получаем доступ к полилинии для извлечения координат
-                                                HandlePLine = ArrayOstrov1(1, k)
-                                                Dim idOstrov As ObjectId = AcadFunction.FuncReturnObjectID(HandlePLine)
-                                                If IsNothing(idOstrov) = False Then
-                                                    If idOstrov.IsNull = False Then
-                                                        Dim ostrovProjectParcel As Polyline = tr.GetObject(idOstrov, OpenMode.ForRead)
-                                                        AreaParcel = AreaParcel - ostrovProjectParcel.Area
+                    'распределяем объекты по названию таблицы PropertySet
+                    Dim listCadastralTablesPS As Dictionary(Of String, List(Of StructureElement)) = CadastralTools.SelectCadastralObject.getCadastralObjectByTablePS(listAllCadastralObject)
+                    'забираем объекты с PropertySet=LAND_RECLAMATION
+                    If listCadastralTablesPS.ContainsKey(tablePropertySet) = True Then
+                        Dim listReclamationParcels As List(Of StructureElement) = listCadastralTablesPS.Item(tablePropertySet)
+                        If listReclamationParcels.Count > 0 Then
+                            'распределяем участки по номерам
+                            Dim dictReclamationParcels As Dictionary(Of Integer, List(Of StructureElement)) = CadastralTools.SelectCadastralObject.getCadastralObjectByProjectNumber(descriptionObject, listReclamationParcels)
+                            If dictReclamationParcels.Count > 0 Then
+                                For i As Integer = 0 To dictReclamationParcels.Count - 1
+                                    Dim numberReclamationParcel As Integer = dictReclamationParcels.ElementAt(i).Key
+                                    Dim listCountersParcel As List(Of StructureElement) = dictReclamationParcels.ElementAt(i).Value
+                                    Dim dictCounters As New Dictionary(Of Integer, StructureElement)
+                                    If listCountersParcel.Count > 1 Then
+                                        dictCounters = CadastralTools.SelectCadastralObject.sortingCountersCadastralObject(listCountersParcel)
+                                    ElseIf listCountersParcel.Count = 1 Then
+                                        dictCounters.Add(0, listCountersParcel.First)
+                                    End If
+                                    If dictCounters.Count > 0 Then
+                                        For j As Integer = 0 To dictCounters.Count - 1
+                                            Dim numberCounter As Integer = dictCounters.ElementAt(j).Key
+                                            Dim dataCounters As StructureElement = dictCounters.ElementAt(j).Value
+                                            'получаем доступ к контуру
+                                            Dim hgPolyline As String = dataCounters.IdObject
+                                            Dim idPolyline As ObjectId = AcadDataBase.getObjectIDByHandle(hgPolyline)
+                                            If IsNothing(idPolyline) Then Continue For
+                                            If idPolyline.IsNull Then Continue For
+                                            Dim entity As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(idPolyline, OpenMode.ForWrite)
+                                            If Not TypeOf entity Is Polyline Then Continue For
+                                            Dim polylineCounter As Polyline = TryCast(entity, Polyline)
+                                            Dim polygonReclamation As Polygon = SelectCadastralObject.getCadastralPolygonWithHoles(polylineCounter, False)
+                                            'считаем площадь контура
+                                            Dim areaParcelReclamation As Double = CadastralTools.MathFunction.getAreaPolygon(polygonReclamation)
+                                            'считываем характеристики
+                                            Dim propertyCounterReclamation As Dictionary(Of String, String) = CadastralTools.JsonValidator.DeserializeJsonToDictionaryStr(dataCounters.KeyParameter)
+                                            Dim ConditionParcel As String = "1"
+                                            If propertyCounterReclamation.ContainsKey("ConditionalNumber") Then
+                                                Dim tempZn As String = propertyCounterReclamation.Item("ConditionalNumber")
+                                                If tempZn.Trim.Length > 0 Then
+                                                    ConditionParcel = tempZn
+                                                End If
+                                            End If
+                                            Dim CadastrtalNumber As String = "00:00:0000000:0000"
+                                            If propertyCounterReclamation.ContainsKey("Cad_number") Then
+                                                Dim tempZn As String = propertyCounterReclamation.Item("Cad_number")
+                                                If tempZn.Trim.Length > 0 Then
+                                                    CadastrtalNumber = tempZn
+                                                End If
+                                            End If
+                                            Dim Purpose As String = "Переустройство инженерных сетей"
+                                            If propertyCounterReclamation.ContainsKey("Purpose") Then
+                                                Dim tempZn As String = propertyCounterReclamation.Item("Purpose")
+                                                If tempZn.Trim.Length > 0 Then
+                                                    Purpose = tempZn
+                                                End If
+                                            End If
+                                            Dim Right As String = ""
+                                            If propertyCounterReclamation.ContainsKey("Right") Then
+                                                Dim tempZn As String = propertyCounterReclamation.Item("Right")
+                                                If tempZn.Trim.Length > 0 Then
+                                                    Right = tempZn
+                                                End If
+                                            End If
+                                            Dim Patronymic As String = ""
+                                            If propertyCounterReclamation.ContainsKey("Patronymic") Then
+                                                Dim tempZn As String = propertyCounterReclamation.Item("Patronymic")
+                                                If tempZn.Trim.Length > 0 Then
+                                                    Patronymic = tempZn
+                                                End If
+                                            End If
+                                            Dim Adress As String = ""
+                                            If propertyCounterReclamation.ContainsKey("Address") Then
+                                                Dim tempZn As String = propertyCounterReclamation.Item("Address")
+                                                If tempZn.Trim.Length > 0 Then
+                                                    Adress = tempZn
+                                                End If
+                                            End If
+                                            Dim Category As String = "Не установлена"
+                                            If propertyCounterReclamation.ContainsKey("Category") Then
+                                                Dim tempZn As String = propertyCounterReclamation.Item("Category")
+                                                If tempZn.Trim.Length > 0 Then
+                                                    Category = tempZn
+                                                End If
+                                            End If
+                                            Dim Utilization As String = "-"
+                                            If propertyCounterReclamation.ContainsKey("Utilization") Then
+                                                Dim tempZn As String = propertyCounterReclamation.Item("Utilization")
+                                                If tempZn.Trim.Length > 0 Then
+                                                    Utilization = tempZn
+                                                End If
+                                            End If
+                                            Dim direction As String = "-"
+                                            If propertyCounterReclamation.ContainsKey("Direction") Then
+                                                Dim tempZn As String = propertyCounterReclamation.Item("Direction")
+                                                If tempZn.Trim.Length > 0 Then
+                                                    Utilization = tempZn
+                                                End If
+                                            End If
+                                            '==============================================================================================================
+                                            Dim pkStr As String = "-"
+                                            'определяем пикет
+                                            If IsNothing(Align) = False Then
+                                                Dim interiorPoint As NetTopologySuite.Geometries.Point = cadastralTopology.GetInteriorPoint(polygonReclamation)
+                                                Dim pk As Double = -1
+                                                Dim off As Double = -1
+                                                'определяем пикет относительно трассы
+                                                Try
+                                                    Align.StationOffset(interiorPoint.X, interiorPoint.Y, pk, off)
+                                                Catch ex As Autodesk.Civil.PointNotOnEntityException
+                                                End Try
+                                                'если пикет не удалос определить, то делаем более сложный поиск пикетажа о вершинам
+                                                If pk = -1 And off = -1 Then
+                                                    For k As Integer = 0 To polylineCounter.NumberOfVertices - 1
+                                                        Try
+                                                            Align.StationOffset(polylineCounter.GetPoint2dAt(j).X, polylineCounter.GetPoint2dAt(j).Y, pk, off)
+                                                            Exit For
+                                                        Catch ex As Autodesk.Civil.PointNotOnEntityException
+                                                        End Try
+                                                    Next k
+                                                End If
+                                                If pk <> -1 Then
+                                                    Try
+                                                        pkStr = Align.GetStationStringWithEquations(pk)
+                                                    Catch ex As System.ArgumentException
+                                                    End Try
+                                                    If off < 0 Then
+                                                        pkStr = pkStr & " влево " & Math.Round(Math.Abs(off), 2)
+                                                    ElseIf off > 0 Then
+                                                        pkStr = pkStr & " вправо " & Math.Round(Math.Abs(off), 2)
                                                     End If
                                                 End If
-                                            Next k
-                                        End If
+                                            End If
+                                        Next j
                                     End If
-                                End If
-                            Next j
-                            If ArrayCounterTemp.GetUpperBound(1) > 0 Then
-                                countCounters = ArrayCounterTemp.GetUpperBound(1) + 1
-                            End If
-                        Else
-                            AreaParcel = projectParcel.Area
-                            'ищем островки
-                            Dim ArrayOstrov1 As String(,) = Nothing
-                            Dim boolOstrov As Boolean = FuncCadastr.FuncFindOstrov(LocalID, ArrayOstrov1)
-                            If IsArray(ArrayOstrov1) = True Then
-                                For k As Integer = 0 To ArrayOstrov1.GetUpperBound(1)
-                                    'получаем доступ к полилинии для извлечения координат
-                                    Dim HandlePLine1 As String = ArrayOstrov1(1, k)
-                                    Dim idOstrov As ObjectId = AcadFunction.FuncReturnObjectID(HandlePLine1)
-                                    If IsNothing(idOstrov) = False Then
-                                        If idOstrov.IsNull = False Then
-                                            Dim ostrovProjectParcel As Polyline = tr.GetObject(idOstrov, OpenMode.ForRead)
-                                            AreaParcel = AreaParcel - ostrovProjectParcel.Area
-                                        End If
-                                    End If
-                                Next k
+                                Next i
                             End If
                         End If
-                        '==============================================================================================
-                        'отделяем номер от обозначения участка
-                        Dim numbParcel As Integer = 1
-                        If pKeyRes2.StringResult Like "Номеру" Then
-                            numbParcel = FuncCadastr.FuncFindShortNumberCadastralObject(ConditionParcel)
-                        End If
-                        'обозначение проектного участка
-                        Dim oboznZU As String = ConditionParcel
-                        If countCounters > 1 Then
-                            oboznZU = FuncCadastr.FuncFindFullConditionalNumberCadastralObject(ConditionParcel) & ", состоящий из " & countCounters & " контуров."
-                        End If
-                        '==============================================================================================
-                        'записываем результат в массив
-                        ReDim Preserve ArrayPoligon(15, countArrayPoligon)
-                        If pKeyRes2.StringResult Like "Номеру" Then
-                            ArrayPoligon(0, countArrayPoligon) = numbParcel  'номер участка (число)
-                        Else
-                            ArrayPoligon(0, countArrayPoligon) = pkProjectParcel  'пикетаж
-                        End If
-                        ArrayPoligon(1, countArrayPoligon) = oboznZU 'полное обозначение участка
-                        ArrayPoligon(2, countArrayPoligon) = pkStr
-                        ArrayPoligon(3, countArrayPoligon) = CadastrtalNumber 'кадастровый номер
-                        ArrayPoligon(4, countArrayPoligon) = Adress 'адрес
-                        ArrayPoligon(5, countArrayPoligon) = Category 'категория земель
-                        ArrayPoligon(6, countArrayPoligon) = Utilization 'существующее разрешенное использование
-                        ArrayPoligon(7, countArrayPoligon) = Purpose 'планируемое разрешенное использование
-                        Dim totalArea As Double = Math.Round(AreaParcel, 0) 'площадь участка
-                        If totalArea = 0 Then
-                            totalArea = Math.Round(projectParcel.Area, 2) 'площадь участка
-                        End If
-                        ArrayPoligon(8, countArrayPoligon) = totalArea
-                        ArrayPoligon(9, countArrayPoligon) = direction
-                        ArrayPoligon(10, countArrayPoligon) = Patronymic 'фамилия правообладателя
-                        ArrayPoligon(12, countArrayPoligon) = note 'примечание
-                        ArrayPoligon(13, countArrayPoligon) = tableProjectPS 'тип участка
-                        ArrayPoligon(14, countArrayPoligon) = GlobalID 'тип участка
-                        countArrayPoligon += 1
                     End If
-line1:
-                Next i
-                '==================================================================================================
-                If IsArray(ArrayPoligon) = False Then
-                    MsgBox("Массив с участками пуст!!!")
-                    Exit Sub
                 End If
-                '===================================================================================================
-                If ArrayPoligon.GetUpperBound(1) > 0 Then
-                    'сортируем участки
-                    Dim boolSort As Boolean = MathFunction.FuncSortStrArray(ArrayPoligon, 0)
-                End If
-                '========================================================================
-                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                'записываем отчет
-                If IsArray(ArrayPoligon) = True Then
-                    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                    'Word документ
-                    Dim WApp As Word.Application = Nothing
-                    Dim WDoc As Word.Document = Nothing
-                    Dim rng As Random = New Random
-                    Dim boolWDVisibl As Boolean = False
-                    Try
-                        WApp = CreateObject("Word.Application")
-                        WDoc = WApp.Documents.Open(PutchTemplate & "Сведения о площади месторасположении и характере нарушения земель.docx")
-                        Dim Numbrng As Integer = rng.Next
-                        Dim TempDir As String = Path.GetTempPath()
-                        WDoc.SaveAs2(TempDir & "Сведения о площади месторасположении и характере нарушения земель_" & Numbrng & ".docx")
-                    Catch ex As Exception
-                        MsgBox("Файл-шаблон не найден.")
-                        WDoc = Nothing
-                        WApp.Quit()
-                        WApp = Nothing
-                        Exit Sub
-                    End Try
-                    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                    'начинаем перебирать участки
-                    WApp.Visible = True
-                    For i As Integer = 0 To ArrayPoligon.GetUpperBound(1)
-                        For Each tabl As Word.Table In WDoc.Tables
-                            Dim countTableword As Integer = tabl.Rows.Count
-                            tabl.Rows.Add()
-                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                            'записываем номер участка
-                            tabl.Cell(countTableword, 1).Range.Text = ArrayPoligon(1, i) 'номер участка
-                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                            'записываем пикет
-                            Dim pk As String = ArrayPoligon(2, i)
-                            If IsNothing(pk) = True Then pk = "-"
-                            If pk.Trim.Length = 0 Then pk = "-"
-                            tabl.Cell(countTableword, 2).Range.Text = pk  'пикет
-                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                            'кадастровый номер
-                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                            Dim KN As String = ArrayPoligon(3, i)
-                            If IsNothing(KN) = True Then KN = "-"
-                            If KN.Trim.Length = 0 Then KN = "-"
-                            tabl.Cell(countTableword, 3).Range.Text = KN 'кадастровый номер
-                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                            'адрес
-                            Dim Adress As String = ArrayPoligon(4, i)
-                            If IsNothing(Adress) = True Then Adress = "-"
-                            If Adress.Trim.Length = 0 Then Adress = "-"
-                            tabl.Cell(countTableword, 4).Range.Text = Adress 'адрес
-                            'площадь
-                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                            Dim AreaP As Double = Val(ArrayPoligon(8, i))
-                            tabl.Cell(countTableword, 5).Range.Text = AreaP 'площадь
-                            'цель предоставления
-                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                            Dim Udp As String = ArrayPoligon(7, i)
-                            If IsNothing(Udp) = True Then Udp = "-"
-                            If Udp.Trim.Length = 0 Then Udp = "-"
-                            tabl.Cell(countTableword, 6).Range.Text = Udp 'цель предоставления
-                            'категория земель
-                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                            Dim Kategory As String = ArrayPoligon(5, i)
-                            If Kategory.Trim.Length > 0 Then
-                                tabl.Cell(countTableword, 7).Range.Text = Kategory 'обозначение
-                            Else
-                                tabl.Cell(countTableword, 7).Range.Text = "-" 'обозначение
-                            End If
-                            'разрешенное использование
-                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                            Dim Utiliza As String = ArrayPoligon(6, i)
-                            If Utiliza.Trim.Length > 0 Then
-                                tabl.Cell(countTableword, 8).Range.Text = Utiliza 'обозначение
-                            Else
-                                tabl.Cell(countTableword, 8).Range.Text = "-" 'обозначение
-                            End If
-                            'примечание
-                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
-                            'направление проведения рекультивации
-                            Dim direction As String = ArrayPoligon(9, i)
-                            If IsNothing(direction) = True Then direction = "-"
-                            If direction.Trim.Length = 0 Then direction = "-"
-                            tabl.Cell(countTableword, 9).Range.Text = direction  'пикет
-                            'Dim Rg As String = ArrayPoligon(10, i)
-                            'Dim Patron As String = ArrayPoligon(10, i)
-                            'Dim enc As String = ArrayPoligon(11, i)
-                            'Dim note As String = ArrayPoligon(12, i)
-                            'If Rg.IndexOf("еразгр") > -1 Then
-                            '    tabl.Cell(countTableword, 9).Range.Text = "Неразграниченная государственная собственность"
-                            'ElseIf Rg.IndexOf("РФ") > -1 Then
-                            '    Dim str As String = "Собственность Российской Федерации"
-                            '    If enc.Trim.Length > 0 Then
-                            '        str = str & vbLf & enc
-                            '    End If
-                            '    If Patron.Trim.Length > 0 Then
-                            '        str = str & vbLf & Patron
-                            '    End If
-                            '    If note.Trim.Length > 0 Then
-                            '        str = str & vbLf & note
-                            '    End If
-                            '    tabl.Cell(countTableword, 9).Range.Text = str
-                            'ElseIf Rg.IndexOf("униципальн") > -1 Then
-                            '    Dim str As String = "Муниципальная собственность"
-                            '    If enc.Trim.Length > 0 Then
-                            '        str = str & vbLf & enc
-                            '    End If
-                            '    If Patron.Trim.Length > 0 Then
-                            '        str = str & vbLf & Patron
-                            '    End If
-                            '    If note.Trim.Length > 0 Then
-                            '        str = str & vbLf & note
-                            '    End If
-                            '    tabl.Cell(countTableword, 9).Range.Text = str
-                            'Else
-                            '    Dim StrGg As String = ""
-                            '    If Rg.Trim.Length > 0 Then
-                            '        StrGg = Rg
-                            '    End If
-                            '    If Patron.Trim.Length > 0 And StrGg.Trim.Length > 0 Then
-                            '        StrGg = StrGg & vbLf & Patron
-                            '    ElseIf Patron.Trim.Length > 0 And StrGg.Trim.Length = 0 Then
-                            '        StrGg = Patron
-                            '    End If
-                            '    If note.Trim.Length > 0 Then
-                            '        StrGg = StrGg & vbLf & note
-                            '    End If
-                            '    tabl.Cell(countTableword, 9).Range.Text = StrGg
-                            'End If
-                            Exit For
-                        Next
-                    Next i
-                    WDoc = Nothing
-                    WApp.Quit()
-                    WApp = Nothing
-                End If
-                tr.Commit()
+
+
+
+                '                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                '                'ищем обозначения участков
+                '                For i As Integer = 0 To ArrayProjectParcels.GetUpperBound(1)
+                '                    Dim tableProjectPS As String = ArrayProjectParcels(1, i)
+                '                    Dim PlineHandle As String = ArrayProjectParcels(0, i)
+                '                    Dim idProjectParcels As ObjectId = AcadFunction.FuncReturnObjectID(PlineHandle)
+                '                    If IsNothing(idProjectParcels) = True Then Continue For
+                '                    If idProjectParcels.IsNull = True Then Continue For
+                '                    Dim projectParcel As Autodesk.AutoCAD.DatabaseServices.Polyline = tr.GetObject(idProjectParcels, OpenMode.ForRead)
+                '                    'читаем расширенные свойства
+                '                    Dim arrayData As String(,) = Nothing
+                '                    Dim NameTBLPS As String = ""
+                '                    Dim GlobalID As String = ""
+                '                    Dim LocalID As String = ""
+
+                '                    Dim countReadFlag As Integer = 0
+                '                    Dim countCounters As Integer = 1
+                '                    'читаем свойства
+                '                    Dim boolXRecord As Boolean = FuncPropertySet.FuncReadDataSetPropertiesTbl(projectParcel, arrayData, tableProjectPS)
+                '                    If IsArray(arrayData) = True Then
+                '                        For j As Integer = 0 To arrayData.GetUpperBound(1)
+                '                            Dim NField As String = arrayData(1, j)
+                '                            Dim Zn As String = arrayData(2, j)
+                '                            If NField Like "GLOBALID" Then
+                '                                GlobalID = Zn
+                '                            ElseIf NField Like "LOCALID" Then
+                '                                LocalID = Zn
+                '                                NameTBLPS = arrayData(0, j)
+                '                            ElseIf NField Like "ConditionalNumber" Then
+                '                                ConditionParcel = Zn
+                '                            ElseIf NField Like "Cad_number" Then
+                '                                CadastrtalNumber = Zn
+                '                            ElseIf NField Like "Purpose" Then
+                '                                If Zn.Trim.Length > 0 Then
+                '                                    Purpose = Zn
+                '                                End If
+                '                            ElseIf NField Like "Address" Then
+                '                                If Zn.Trim.Length > 0 Then
+                '                                    Adress = Zn
+                '                                End If
+                '                            ElseIf NField Like "Category" Then
+                '                                If Zn.Trim.Length > 0 Then
+                '                                    Category = Zn
+                '                                End If
+                '                            ElseIf NField Like "Utilization" Then
+                '                                If Zn.Trim.Length > 0 Then
+                '                                    Utilization = Zn
+                '                                End If
+                '                            ElseIf NField Like "Patronymic" Then
+                '                                If Zn.Trim.Length > 0 Then
+                '                                    Patronymic = Zn
+                '                                End If
+                '                            ElseIf NField Like "Direction" Then
+                '                                If Zn.Trim.Length > 0 Then
+                '                                    direction = Zn
+                '                                End If
+                '                            ElseIf NField Like "NOTE" Then
+                '                                If Zn.Trim.Length > 0 Then
+                '                                    note = Zn
+                '                                End If
+                '                            End If
+                '                        Next j
+                '                    End If
+                '                    '==========================================================================================
+                '                    'проверяем участок на многоконтурность
+                '                    If GlobalID.Trim.Length > 1 Then
+                '                        'ищем глобальный ид в массиве дабы исключить дубли
+                '                        If IsArray(ArrayPoligon) = True Then
+                '                            For j As Integer = 0 To ArrayPoligon.GetUpperBound(1)
+                '                                If ArrayPoligon(16, j) Like GlobalID Then
+                '                                    GoTo line1
+                '                                End If
+                '                            Next j
+                '                        End If
+                '                    End If
+                '                    '========================================================================================================
+                '                    'определяем внутреннюю точку полигона
+                '                    Dim posProjectParcel As Point3d = New Point3d(-1, -1, -1)
+                '                    Dim pkProjectParcel As Double = -1
+                '                    Dim boolInsPoint As Boolean = False
+                '                    Dim acMleader As MLeader = FuncCadastr.FuncFindMLeaderByLocalId(LocalID)
+                '                    If IsNothing(acMleader) = False Then
+                '                        If acMleader.Id.IsNull = False Then
+                '                            posProjectParcel = acMleader.GetFirstVertex(0)
+                '                            boolInsPoint = MathFunction.FuncCrossPointPolyline(projectParcel, posProjectParcel.Convert2d(New Plane))
+                '                        End If
+                '                    End If
+                '                    If boolInsPoint = False Then
+                '                        posProjectParcel = MathFunction.FuncFindCrossCenterPointPolyline(projectParcel)
+                '                        boolInsPoint = MathFunction.FuncCrossPointPolyline(projectParcel, posProjectParcel.Convert2d(New Plane))
+                '                    End If
+
+                '                    '=========================================================================================================
+                '                    'ищем контура проектного участка
+                '                    If LocalID.Trim.Length > 0 Then
+                '                        Dim ArrayCounterTemp As String(,) = Nothing
+                '                        If GlobalID.Trim.Length > 2 Then
+                '                            Dim boolKounter As Boolean = FuncCadastr.FuncFindCountersParcel(GlobalID, ArrayCounterTemp, NameTBLPS)
+                '                        End If
+                '                        If IsArray(ArrayCounterTemp) = True Then
+                '                            For j As Integer = 0 To ArrayCounterTemp.GetUpperBound(1)
+                '                                Dim HandlePLine As String = ArrayCounterTemp(0, j) 'нангл контура
+                '                                Dim idLoc As String = ArrayCounterTemp(1, j) 'локальный ид
+                '                                'получаем доступ к полилинии для извлечения координат
+                '                                Dim idCounter As ObjectId = AcadFunction.FuncReturnObjectID(HandlePLine)
+                '                                If IsNothing(idCounter) = False Then
+                '                                    If idCounter.IsNull = False Then
+                '                                        Dim counterProjectParcel As Polyline = tr.GetObject(idCounter, OpenMode.ForRead)
+                '                                        AreaParcel = AreaParcel + counterProjectParcel.Area
+                '                                        'ищем островки
+                '                                        Dim ArrayOstrov1 As String(,) = Nothing
+                '                                        Dim boolOstrov As Boolean = FuncCadastr.FuncFindOstrov(idLoc, ArrayOstrov1)
+                '                                        If IsArray(ArrayOstrov1) = True Then
+                '                                            For k As Integer = 0 To ArrayOstrov1.GetUpperBound(1)
+                '                                                'получаем доступ к полилинии для извлечения координат
+                '                                                HandlePLine = ArrayOstrov1(1, k)
+                '                                                Dim idOstrov As ObjectId = AcadFunction.FuncReturnObjectID(HandlePLine)
+                '                                                If IsNothing(idOstrov) = False Then
+                '                                                    If idOstrov.IsNull = False Then
+                '                                                        Dim ostrovProjectParcel As Polyline = tr.GetObject(idOstrov, OpenMode.ForRead)
+                '                                                        AreaParcel = AreaParcel - ostrovProjectParcel.Area
+                '                                                    End If
+                '                                                End If
+                '                                            Next k
+                '                                        End If
+                '                                    End If
+                '                                End If
+                '                            Next j
+                '                            If ArrayCounterTemp.GetUpperBound(1) > 0 Then
+                '                                countCounters = ArrayCounterTemp.GetUpperBound(1) + 1
+                '                            End If
+                '                        Else
+                '                            AreaParcel = projectParcel.Area
+                '                            'ищем островки
+                '                            Dim ArrayOstrov1 As String(,) = Nothing
+                '                            Dim boolOstrov As Boolean = FuncCadastr.FuncFindOstrov(LocalID, ArrayOstrov1)
+                '                            If IsArray(ArrayOstrov1) = True Then
+                '                                For k As Integer = 0 To ArrayOstrov1.GetUpperBound(1)
+                '                                    'получаем доступ к полилинии для извлечения координат
+                '                                    Dim HandlePLine1 As String = ArrayOstrov1(1, k)
+                '                                    Dim idOstrov As ObjectId = AcadFunction.FuncReturnObjectID(HandlePLine1)
+                '                                    If IsNothing(idOstrov) = False Then
+                '                                        If idOstrov.IsNull = False Then
+                '                                            Dim ostrovProjectParcel As Polyline = tr.GetObject(idOstrov, OpenMode.ForRead)
+                '                                            AreaParcel = AreaParcel - ostrovProjectParcel.Area
+                '                                        End If
+                '                                    End If
+                '                                Next k
+                '                            End If
+                '                        End If
+                '                        '==============================================================================================
+                '                        'отделяем номер от обозначения участка
+                '                        Dim numbParcel As Integer = 1
+                '                        If pKeyRes2.StringResult Like "Номеру" Then
+                '                            numbParcel = FuncCadastr.FuncFindShortNumberCadastralObject(ConditionParcel)
+                '                        End If
+                '                        'обозначение проектного участка
+                '                        Dim oboznZU As String = ConditionParcel
+                '                        If countCounters > 1 Then
+                '                            oboznZU = FuncCadastr.FuncFindFullConditionalNumberCadastralObject(ConditionParcel) & ", состоящий из " & countCounters & " контуров."
+                '                        End If
+                '                        '==============================================================================================
+                '                        'записываем результат в массив
+                '                        ReDim Preserve ArrayPoligon(15, countArrayPoligon)
+                '                        If pKeyRes2.StringResult Like "Номеру" Then
+                '                            ArrayPoligon(0, countArrayPoligon) = numbParcel  'номер участка (число)
+                '                        Else
+                '                            ArrayPoligon(0, countArrayPoligon) = pkProjectParcel  'пикетаж
+                '                        End If
+                '                        ArrayPoligon(1, countArrayPoligon) = oboznZU 'полное обозначение участка
+                '                        ArrayPoligon(2, countArrayPoligon) = pkStr
+                '                        ArrayPoligon(3, countArrayPoligon) = CadastrtalNumber 'кадастровый номер
+                '                        ArrayPoligon(4, countArrayPoligon) = Adress 'адрес
+                '                        ArrayPoligon(5, countArrayPoligon) = Category 'категория земель
+                '                        ArrayPoligon(6, countArrayPoligon) = Utilization 'существующее разрешенное использование
+                '                        ArrayPoligon(7, countArrayPoligon) = Purpose 'планируемое разрешенное использование
+                '                        Dim totalArea As Double = Math.Round(AreaParcel, 0) 'площадь участка
+                '                        If totalArea = 0 Then
+                '                            totalArea = Math.Round(projectParcel.Area, 2) 'площадь участка
+                '                        End If
+                '                        ArrayPoligon(8, countArrayPoligon) = totalArea
+                '                        ArrayPoligon(9, countArrayPoligon) = direction
+                '                        ArrayPoligon(10, countArrayPoligon) = Patronymic 'фамилия правообладателя
+                '                        ArrayPoligon(12, countArrayPoligon) = note 'примечание
+                '                        ArrayPoligon(13, countArrayPoligon) = tableProjectPS 'тип участка
+                '                        ArrayPoligon(14, countArrayPoligon) = GlobalID 'тип участка
+                '                        countArrayPoligon += 1
+                '                    End If
+                'line1:
+                '                Next i
+                '                '==================================================================================================
+                '                If IsArray(ArrayPoligon) = False Then
+                '                    MsgBox("Массив с участками пуст!!!")
+                '                    Exit Sub
+                '                End If
+                '                '===================================================================================================
+                '                If ArrayPoligon.GetUpperBound(1) > 0 Then
+                '                    'сортируем участки
+                '                    Dim boolSort As Boolean = MathFunction.FuncSortStrArray(ArrayPoligon, 0)
+                '                End If
+                '                '========================================================================
+                '                '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                '                'записываем отчет
+                '                If IsArray(ArrayPoligon) = True Then
+                '                    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                '                    'Word документ
+                '                    Dim WApp As Word.Application = Nothing
+                '                    Dim WDoc As Word.Document = Nothing
+                '                    Dim rng As Random = New Random
+                '                    Dim boolWDVisibl As Boolean = False
+                '                    Try
+                '                        WApp = CreateObject("Word.Application")
+                '                        WDoc = WApp.Documents.Open(PutchTemplate & "Сведения о площади месторасположении и характере нарушения земель.docx")
+                '                        Dim Numbrng As Integer = rng.Next
+                '                        Dim TempDir As String = Path.GetTempPath()
+                '                        WDoc.SaveAs2(TempDir & "Сведения о площади месторасположении и характере нарушения земель_" & Numbrng & ".docx")
+                '                    Catch ex As Exception
+                '                        MsgBox("Файл-шаблон не найден.")
+                '                        WDoc = Nothing
+                '                        WApp.Quit()
+                '                        WApp = Nothing
+                '                        Exit Sub
+                '                    End Try
+                '                    '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                '                    'начинаем перебирать участки
+                '                    WApp.Visible = True
+                '                    For i As Integer = 0 To ArrayPoligon.GetUpperBound(1)
+                '                        For Each tabl As Word.Table In WDoc.Tables
+                '                            Dim countTableword As Integer = tabl.Rows.Count
+                '                            tabl.Rows.Add()
+                '                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                '                            'записываем номер участка
+                '                            tabl.Cell(countTableword, 1).Range.Text = ArrayPoligon(1, i) 'номер участка
+                '                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                '                            'записываем пикет
+                '                            Dim pk As String = ArrayPoligon(2, i)
+                '                            If IsNothing(pk) = True Then pk = "-"
+                '                            If pk.Trim.Length = 0 Then pk = "-"
+                '                            tabl.Cell(countTableword, 2).Range.Text = pk  'пикет
+                '                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                '                            'кадастровый номер
+                '                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                '                            Dim KN As String = ArrayPoligon(3, i)
+                '                            If IsNothing(KN) = True Then KN = "-"
+                '                            If KN.Trim.Length = 0 Then KN = "-"
+                '                            tabl.Cell(countTableword, 3).Range.Text = KN 'кадастровый номер
+                '                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                '                            'адрес
+                '                            Dim Adress As String = ArrayPoligon(4, i)
+                '                            If IsNothing(Adress) = True Then Adress = "-"
+                '                            If Adress.Trim.Length = 0 Then Adress = "-"
+                '                            tabl.Cell(countTableword, 4).Range.Text = Adress 'адрес
+                '                            'площадь
+                '                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                '                            Dim AreaP As Double = Val(ArrayPoligon(8, i))
+                '                            tabl.Cell(countTableword, 5).Range.Text = AreaP 'площадь
+                '                            'цель предоставления
+                '                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                '                            Dim Udp As String = ArrayPoligon(7, i)
+                '                            If IsNothing(Udp) = True Then Udp = "-"
+                '                            If Udp.Trim.Length = 0 Then Udp = "-"
+                '                            tabl.Cell(countTableword, 6).Range.Text = Udp 'цель предоставления
+                '                            'категория земель
+                '                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                '                            Dim Kategory As String = ArrayPoligon(5, i)
+                '                            If Kategory.Trim.Length > 0 Then
+                '                                tabl.Cell(countTableword, 7).Range.Text = Kategory 'обозначение
+                '                            Else
+                '                                tabl.Cell(countTableword, 7).Range.Text = "-" 'обозначение
+                '                            End If
+                '                            'разрешенное использование
+                '                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                '                            Dim Utiliza As String = ArrayPoligon(6, i)
+                '                            If Utiliza.Trim.Length > 0 Then
+                '                                tabl.Cell(countTableword, 8).Range.Text = Utiliza 'обозначение
+                '                            Else
+                '                                tabl.Cell(countTableword, 8).Range.Text = "-" 'обозначение
+                '                            End If
+                '                            'примечание
+                '                            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+                '                            'направление проведения рекультивации
+                '                            Dim direction As String = ArrayPoligon(9, i)
+                '                            If IsNothing(direction) = True Then direction = "-"
+                '                            If direction.Trim.Length = 0 Then direction = "-"
+                '                            tabl.Cell(countTableword, 9).Range.Text = direction  'пикет
+                '                            'Dim Rg As String = ArrayPoligon(10, i)
+                '                            'Dim Patron As String = ArrayPoligon(10, i)
+                '                            'Dim enc As String = ArrayPoligon(11, i)
+                '                            'Dim note As String = ArrayPoligon(12, i)
+                '                            'If Rg.IndexOf("еразгр") > -1 Then
+                '                            '    tabl.Cell(countTableword, 9).Range.Text = "Неразграниченная государственная собственность"
+                '                            'ElseIf Rg.IndexOf("РФ") > -1 Then
+                '                            '    Dim str As String = "Собственность Российской Федерации"
+                '                            '    If enc.Trim.Length > 0 Then
+                '                            '        str = str & vbLf & enc
+                '                            '    End If
+                '                            '    If Patron.Trim.Length > 0 Then
+                '                            '        str = str & vbLf & Patron
+                '                            '    End If
+                '                            '    If note.Trim.Length > 0 Then
+                '                            '        str = str & vbLf & note
+                '                            '    End If
+                '                            '    tabl.Cell(countTableword, 9).Range.Text = str
+                '                            'ElseIf Rg.IndexOf("униципальн") > -1 Then
+                '                            '    Dim str As String = "Муниципальная собственность"
+                '                            '    If enc.Trim.Length > 0 Then
+                '                            '        str = str & vbLf & enc
+                '                            '    End If
+                '                            '    If Patron.Trim.Length > 0 Then
+                '                            '        str = str & vbLf & Patron
+                '                            '    End If
+                '                            '    If note.Trim.Length > 0 Then
+                '                            '        str = str & vbLf & note
+                '                            '    End If
+                '                            '    tabl.Cell(countTableword, 9).Range.Text = str
+                '                            'Else
+                '                            '    Dim StrGg As String = ""
+                '                            '    If Rg.Trim.Length > 0 Then
+                '                            '        StrGg = Rg
+                '                            '    End If
+                '                            '    If Patron.Trim.Length > 0 And StrGg.Trim.Length > 0 Then
+                '                            '        StrGg = StrGg & vbLf & Patron
+                '                            '    ElseIf Patron.Trim.Length > 0 And StrGg.Trim.Length = 0 Then
+                '                            '        StrGg = Patron
+                '                            '    End If
+                '                            '    If note.Trim.Length > 0 Then
+                '                            '        StrGg = StrGg & vbLf & note
+                '                            '    End If
+                '                            '    tabl.Cell(countTableword, 9).Range.Text = StrGg
+                '                            'End If
+                '                            Exit For
+                '                        Next
+                '                    Next i
+                '                    WDoc = Nothing
+                '                    WApp.Quit()
+                '                    WApp = Nothing
+                '                End If
+                '                tr.Commit()
             End Using
         Catch
         End Try

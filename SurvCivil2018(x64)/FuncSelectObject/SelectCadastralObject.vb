@@ -247,91 +247,83 @@ Public Class SelectCadastralObject
         End If
         Return result
     End Function
-    ''' <summary>
-    ''' Функция получает все объекты чертежа которые попадают внутрь другого контура с xDtata=StructureElement
-    ''' </summary>
-    ''' <param name="polyline">Внешний контур в котором планируется вести поиск.</param>
-    ''' <returns>Возвращает два словаря (1-внутренние островки, 2-участки). словарь Key=Номер островка (участка), Value=список объектов чертела в виде List=StructureElement.</returns>
-    Public Shared Function getCadastralPolygonByOutCounter(ByVal polyline As Autodesk.AutoCAD.DatabaseServices.Polyline) As List(Of Dictionary(Of Integer, StructureElement))
-        ' result(0) — островки, result(1) — участки
+    ''' <summary>Возвращает найденные островки в первом словаре и участки во втором.
+    ''' В командах создания участков сохраняется прежняя проверка пересечения контуров.</summary>
+    Public Shared Function getCadastralPolygonByOutCounter(polyline As Polyline) As List(Of Dictionary(Of Integer, StructureElement))
+        Return getCadastralPolygonByOutCounter(polyline, islandsOnly:=False)
+    End Function
+
+    ''' <summary>Для дерева читает островки из пространства исходной полилинии, в том числе во внешней ссылке.
+    ''' Номер берётся из ConditionalNumber. Для пропущенных и повторных номеров выделяется отдельный ключ.</summary>
+    ''' <param name="polyline">Внешний контур, открытый на чтение в исходной базе.</param>
+    ''' <param name="islandsOnly">Проверять только полностью вложенные островки данного контура, независимо от вида на экране.</param>
+    Public Shared Function getCadastralPolygonByOutCounter(polyline As Polyline, islandsOnly As Boolean) As List(Of Dictionary(Of Integer, StructureElement))
         Dim result As New List(Of Dictionary(Of Integer, StructureElement))()
         Dim dictParcels As New Dictionary(Of Integer, StructureElement)()
         Dim dictOstrov As New Dictionary(Of Integer, StructureElement)()
+        If polyline Is Nothing OrElse polyline.Database Is Nothing Then Return result
 
-        If polyline Is Nothing Then Return result
-        If polyline.Area <= 0 Then Return result
-
+        Dim db = polyline.Database
+        Dim parent As StructureElement = Nothing
+        If Not FuncXRecords.getXRecords(polyline, parent, db:=db) OrElse parent Is Nothing Then Return result
         Dim classTopology As New AcadNetTopologySuite()
-        Dim cadastralNetTopology As New CadastralTools.FuncNetTopologySuite   ' оставлен, если методы разные;
-        ' иначе можно использовать один экземпляр
-
-        ' --- Расширенные данные родительского контура ---
-        Dim parentCadastralData As StructureElement = Nothing
-        If Not FuncXRecords.getXRecords(polyline, parentCadastralData) Then Return result
-        If parentCadastralData Is Nothing Then Return result
-
-        Dim tableParentObject As String = parentCadastralData.TableObject
-
-        ' --- Выбор объектов в габаритах контура ---
-        Dim minPt As Point3d = polyline.GeometricExtents.MinPoint
-        Dim maxPt As Point3d = polyline.GeometricExtents.MaxPoint
-        Dim db As Database = polyline.Database
-        Dim acDocEd As Editor = Application.DocumentManager.GetDocument(db).Editor
-        Dim acSSPrompt As PromptSelectionResult = acDocEd.SelectCrossingWindow(minPt, maxPt)
-
-        If acSSPrompt.Status <> PromptStatus.OK Then
-            Application.ShowAlertDialog("Number of objects selected: 0")
-            result.Add(dictOstrov)
-            result.Add(dictParcels)
-            Return result
-        End If
-
-        Dim acSSet As SelectionSet = acSSPrompt.Value
-        If acSSet Is Nothing OrElse acSSet.Count = 0 Then
-            result.Add(dictOstrov)
-            result.Add(dictParcels)
-            Return result
-        End If
-
-        Dim polygon As NetTopologySuite.Geometries.Polygon = classTopology.CreatePolygon(polyline)
-        If polygon Is Nothing Then
-            result.Add(dictOstrov)
-            result.Add(dictParcels)
-            Return result
-        End If
-
-        ' --- Счётчик для «безымянных» ключей ---
+        Dim polygon = classTopology.CreatePolygon(polyline)
+        If polygon Is Nothing Then Return result
+        Dim cadastralNetTopology As New CadastralTools.FuncNetTopologySuite()
+        Dim envelope = polygon.EnvelopeInternal
+        Dim parentArea = If(islandsOnly, polygon.Area, polyline.Area)
         Dim errNumber As Integer = 1000000
 
-        Using acTrans As Transaction = db.TransactionManager.StartTransaction()
-            For Each acSSObj As SelectedObject In acSSet
-                If acSSObj Is Nothing Then Continue For
+        Using acTrans = db.TransactionManager.StartTransaction()
+            Dim candidates As IEnumerable(Of ObjectId)
+            If Not islandsOnly AndAlso Object.Equals(db, Application.DocumentManager.MdiActiveDocument?.Database) Then
+                ' Для команд создания участков оставляем прежнюю выборку в окне редактора.
+                Dim bounds = polyline.GeometricExtents
+                Dim selection = Application.DocumentManager.MdiActiveDocument.Editor.SelectCrossingWindow(bounds.MinPoint, bounds.MaxPoint)
+                candidates = If(selection.Status = PromptStatus.OK, selection.Value.GetObjectIds(), Array.Empty(Of ObjectId)())
+            Else
+                ' У базы XRef и DWG, открытого через ReadDwgFile, нет собственного Editor.
+                Dim space = DirectCast(acTrans.GetObject(polyline.OwnerId, OpenMode.ForRead), BlockTableRecord)
+                candidates = space.Cast(Of ObjectId)()
+            End If
 
-                Dim acEnt As Entity = TryCast(acTrans.GetObject(acSSObj.ObjectId, OpenMode.ForRead), Entity)
-                If acEnt Is Nothing Then Continue For
+            For Each id In candidates
+                If id = polyline.ObjectId OrElse id.IsErased OrElse id.ObjectClass.DxfName <> "LWPOLYLINE" Then Continue For
+                Dim child = TryCast(acTrans.GetObject(id, OpenMode.ForRead), Polyline)
+                If child Is Nothing OrElse child.ExtensionDictionary.IsNull OrElse child.NumberOfVertices < 2 Then Continue For
+                If islandsOnly Then
+                    Dim firstPoint = child.StartPoint
+                    If Not envelope.Contains(firstPoint.X, firstPoint.Y) Then Continue For
+                ElseIf child.Area <= 0 OrElse child.Area >= parentArea Then
+                    Continue For
+                End If
 
-                Dim shildPline As Polyline = TryCast(acEnt, Polyline)
-                If shildPline Is Nothing Then Continue For
-                If shildPline.Area <= 0 Then Continue For
-                If shildPline.Area >= polyline.Area Then Continue For
-
-                ' --- XData дочернего контура ---
                 Dim userCadastralData As StructureElement = Nothing
-                If Not FuncXRecords.getXRecords(shildPline, userCadastralData) Then Continue For
-                If userCadastralData Is Nothing Then Continue For
+                If Not FuncXRecords.getXRecords(child, userCadastralData, db:=db) OrElse userCadastralData Is Nothing Then Continue For
+                Dim isIsland = If(islandsOnly, CadastralTools.CadastralLeader.IsParcelIsland(userCadastralData),
+                                  userCadastralData.Description = "Внутренний островок")
+                If islandsOnly Then
+                    If Not isIsland Then Continue For
+                    ' В старых чертежах без связи с LOCALID проверяем таблицу и вложенность.
+                    Dim ownerId = userCadastralData.IdStructure
+                    If Not String.IsNullOrWhiteSpace(ownerId) AndAlso ownerId <> "-" Then
+                        If Not String.Equals(ownerId, parent.IdElement, StringComparison.OrdinalIgnoreCase) Then Continue For
+                    ElseIf Not String.Equals(userCadastralData.TableObject, parent.TableObject, StringComparison.OrdinalIgnoreCase) Then
+                        Continue For
+                    End If
+                ElseIf Not (userCadastralData.TableObject Like parent.TableObject) Then
+                    Continue For
+                End If
 
-                ' --- Проверка вложенности ---
-                Dim shildPolygon As NetTopologySuite.Geometries.Polygon = classTopology.CreatePolygon(shildPline)
-                If shildPolygon Is Nothing Then Continue For
+                Dim childPolygon = classTopology.CreatePolygon(child)
+                If childPolygon Is Nothing Then Continue For
+                If islandsOnly Then
+                    If childPolygon.Area >= parentArea OrElse Not polygon.Covers(childPolygon) Then Continue For
+                ElseIf Not cadastralNetTopology.CanUnion(polygon, childPolygon) Then
+                    Continue For
+                End If
 
-                If Not cadastralNetTopology.CanUnion(polygon, shildPolygon) Then Continue For
-
-                ' --- Проверка типа таблицы ---
-                Dim tableObject As String = userCadastralData.TableObject
-                If Not (tableObject Like tableParentObject) Then Continue For
-
-                ' --- Распределение: островок или участок ---
-                If userCadastralData.Description Like "Внутренний островок" Then
+                If isIsland Then
 
                     ' Ключ островка — ConditionalNumber из JSON, иначе errNumber
                     Dim keyParam As String = userCadastralData.KeyParameter

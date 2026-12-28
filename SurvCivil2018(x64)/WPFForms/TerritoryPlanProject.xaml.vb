@@ -975,13 +975,10 @@ Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
                         End If
                         If dictCadastralObject.Count > 0 Then
                             For i As Integer = 0 To dictCadastralObject.Count - 1
-                                'получаем имя таблицы
                                 Dim nameKey As StructureElement.typeGeometryObject = dictCadastralObject.ElementAt(i).Key
-                                'находим по имени таблицы ее описание на сусском
-                                Dim deskGeomerty As String = StructureElement.GetEnumDescriptionByName(GetType(typeGeometryObject), nameKey)
-                                If deskGeomerty.Trim.Length = 0 Then deskGeomerty = nameKey
                                 Dim Node0 As TreeViewItem = New TreeViewItem
-                                Node0.Header = deskGeomerty
+                                ' В заголовке показываем Description, в Tag сохраняем сам тип геометрии.
+                                Node0.Header = StructureElement.GetDescriptionFromEnumValue(nameKey)
                                 Node0.Name = "TypeGeometry"
                                 Node0.Tag = New List(Of Object) From {drawing, nameKey, dictCadastralObject.ElementAt(i).Value}
                                 Node0.FontSize = 12
@@ -1025,13 +1022,24 @@ Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
                             For i As Integer = 0 To dictCadastralObject.Count - 1
                                 'получаем имя таблицы
                                 Dim numberObject As Integer = dictCadastralObject.ElementAt(i).Key
-                                Dim Node0 As TreeViewItem = New TreeViewItem
-                                Node0.Header = deskObject & " №" & numberObject
-                                Node0.Name = "ProjectNumber"
-                                Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), numberObject, dictCadastralObject.ElementAt(i).Value}
-                                Node0.Tag = listTag
-                                Node0.FontSize = 12
-                                ItemSelect.Items.Add(Node0)
+                                Dim listCounters As List(Of StructureElement) = dictCadastralObject.Item(numberObject)
+                                If listCounters.Count = 1 Then
+                                    Dim Node0 As TreeViewItem = New TreeViewItem
+                                    Node0.Header = deskObject & " №" & numberObject
+                                    Node0.Name = "Object"
+                                    Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), numberObject, listCounters.First}
+                                    Node0.Tag = listTag
+                                    Node0.FontSize = 12
+                                    ItemSelect.Items.Add(Node0)
+                                ElseIf listCounters.Count > 1 Then
+                                    Dim Node0 As TreeViewItem = New TreeViewItem
+                                    Node0.Header = deskObject & " №" & numberObject
+                                    Node0.Name = "ProjectNumber"
+                                    Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), numberObject, dictCadastralObject.ElementAt(i).Value}
+                                    Node0.Tag = listTag
+                                    Node0.FontSize = 12
+                                    ItemSelect.Items.Add(Node0)
+                                End If
                             Next i
                         End If
                     End If
@@ -1042,54 +1050,129 @@ Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
                     ShowEmptyPropertySet(numberObject, ItemSelect)
                     If ItemSelect.Items.Count = 0 Then
                         If dictParentCadastralObject.Count > 0 Then
-                            Dim dictCadastralObject As New Dictionary(Of Integer, List(Of StructureElement))
-                            dictCadastralObject = CadastralTools.SelectCadastralObject.getCadastralObjectCountersByNumber(numberObject, dictParentCadastralObject)
-                            If dictCadastralObject.Count > 0 Then
-                                'если объект не многоконтурных ставим ему сразу метку Object
-                                'If dictCadastralObject.Count = 1 Then
-                                '    Dim Node0 As TreeViewItem = New TreeViewItem
-                                '    Node0.Header = dictCadastralObject.First.Key
-                                '    Node0.Name = "Object"
-                                '    Dim dataStructureObject As StructureElement =
-                                '    Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), "0", dictCadastralObject.First.Value}
-                                '    Node0.Tag = listTag
-                                '    Node0.FontSize = 12
-                                '    ItemSelect.Items.Add(Node0)
-                                'Else
-                                '    For i As Integer = 0 To dictCadastralObject.Count - 1
-                                '        'получаем имя таблицы
-                                '        Dim numberCounter As Integer = dictCadastralObject.ElementAt(i).Key
-                                '        Dim Node0 As TreeViewItem = New TreeViewItem
-                                '        Node0.Header = "Контур №" & numberCounter
-                                '        Node0.Name = "Object"
-                                '        Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), numberCounter, dictCadastralObject.ElementAt(i).Value}
-                                '        Node0.Tag = listTag
-                                '        Node0.FontSize = 12
-                                '        ItemSelect.Items.Add(Node0)
-                                '    Next i
-                                'End If
+                            'ищем входящие контура
+                            Dim dictCadastralObjectCounters As New Dictionary(Of Integer, List(Of StructureElement))
+                            dictCadastralObjectCounters = CadastralTools.SelectCadastralObject.getCadastralObjectCountersByNumber(numberObject, dictParentCadastralObject)
+                            If dictCadastralObjectCounters.Count > 0 Then
+                                For i As Integer = 0 To dictCadastralObjectCounters.Count - 1
+                                    Dim numberParcels As Integer = dictCadastralObjectCounters.ElementAt(i).Key
+                                    Dim listCounters As List(Of StructureElement) = dictCadastralObjectCounters.ElementAt(i).Value
+                                    Dim dictSortCounters As Dictionary(Of Integer, StructureElement) = CadastralTools.SelectCadastralObject.sortingCountersCadastralObject(listCounters)
+                                    For j As Integer = 0 To dictSortCounters.Count - 1
+                                        'получаем имя таблицы
+                                        Dim Node0 As TreeViewItem = New TreeViewItem
+                                        Node0.Header = "Контур №" & dictSortCounters.ElementAt(j).Key
+                                        Node0.Name = "Object"
+                                        Dim listTag As List(Of Object) = New List(Of Object) From {listTagSelect(0), dictSortCounters.ElementAt(j).Key, dictSortCounters.ElementAt(j).Value}
+                                        Node0.Tag = listTag
+                                        Node0.FontSize = 12
+                                        ItemSelect.Items.Add(Node0)
+                                    Next j
+                                Next i
                             End If
-
                         End If
                     End If
                 ElseIf typeItem Like "Object" Then
-                    Dim listTagSelect As List(Of Object) = ItemSelect.Tag 'считываем скрытые данные
-                    Dim numberObject As Integer = listTagSelect(1)
-                    Dim dataStructures As StructureElement = listTagSelect(2)
-                    Dim strHandle As String = dataStructures.IdObject
-                    Dim putchDataBase As String = dataStructures.PathDataBase
-                    If putchDataBase.Trim.Length = 0 Then
-                        Dim acDoc As Document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument
-                        Dim acCurDb As Database = acDoc.Database
-                        Dim idEntity As ObjectId = AcadDataBase.getObjectIDByHandle(strHandle)
-
-                    End If
-                    'достаем внутренние островки и входящие участки
-                    ShowTreeObjectProperties(ItemSelect)
+                    ShowTreeObject(ItemSelect)
                 End If
             End If
         End If
     End Sub
+
+    ''' <summary>Показывает свойства выбранного объекта. Для внешнего контура при первом выборе
+    ''' добавляет дочерние узлы островков с их собственными Handle и StructureElement.</summary>
+    Private Sub ShowTreeObject(item As TreeViewItem)
+        Dim tag = TryCast(item.Tag, List(Of Object))
+        If tag Is Nothing OrElse tag.Count < 3 Then Return
+        Dim data = TryCast(tag(2), StructureElement)
+        Dim doc = Application.DocumentManager.MdiActiveDocument
+        If data Is Nothing OrElse doc Is Nothing Then Return
+
+        Try
+            Using docLock = doc.LockDocument()
+                Dim source = ResolveTreeDatabase(doc.Database, TryCast(tag(0), Database), data.PathDataBase)
+                tag(0) = source
+                Try
+                    ShowTreeObjectProperties(item)
+                Catch ex As System.Exception
+                    ' Ошибка таблицы свойств не должна скрывать островки или оставлять прежнюю цель записи.
+                    PropertyGridObject.Tag = Nothing
+                    PropertyGridObject.ItemsSource = Nothing
+                    doc.Editor.WriteMessage(vbLf & "Не удалось прочитать свойства " & data.IdObject & ": " & ex.Message)
+                End Try
+                LoadTreeIslands(item, source, data)
+            End Using
+        Catch ex As System.Exception
+            doc.Editor.WriteMessage(vbLf & "Не удалось прочитать объект " & data.IdObject & ": " & ex.Message)
+        End Try
+    End Sub
+
+    ''' <summary>Загружает дочерние узлы один раз. Островок остаётся конечным узлом дерева.</summary>
+    Private Shared Sub LoadTreeIslands(item As TreeViewItem, source As Database, data As StructureElement)
+        If data.TypeGeometry <> typeGeometryObject.polygon OrElse
+            CadastralTools.CadastralLeader.IsParcelIsland(data) OrElse item.HasItems Then Return
+
+        Dim islands As Dictionary(Of Integer, StructureElement)
+        If source IsNot Nothing Then
+            islands = ReadTreeIslands(source, data.IdObject)
+        Else
+            ' Выгруженная ссылка доступна только для чтения. Не сохраняем временную базу в Tag.
+            If Not File.Exists(data.PathDataBase) Then Throw New FileNotFoundException("Недоступен чертёж " & data.PathDataBase)
+            Using sideDb As New Database(False, True)
+                sideDb.ReadDwgFile(data.PathDataBase, FileOpenMode.OpenForReadAndAllShare, False, "")
+                sideDb.CloseInput(True)
+                islands = ReadTreeIslands(sideDb, data.IdObject)
+            End Using
+        End If
+
+        For Each pair In islands.OrderBy(Function(entry) entry.Key)
+            Dim island = pair.Value
+            Dim number = TryCast(JsonValidator.GetValueFromJson(island.KeyParameter, "ConditionalNumber"), String)
+            Dim suffix = If(String.IsNullOrWhiteSpace(number), " (Handle " & island.IdObject & ")", " №" & number)
+            item.Items.Add(New TreeViewItem With {
+                .Name = "Object", .Header = "Внутренний островок" & suffix, .FontSize = 12,
+                .Tag = New List(Of Object) From {source, pair.Key, island}})
+        Next
+        If item.HasItems Then item.IsExpanded = True
+    End Sub
+
+    ''' <summary>Ищет исходную базу в активном DWG и его загруженных ссылках.
+    ''' Если путь ведёт в другой файл, одноимённый Handle активного чертежа не используется.</summary>
+    Private Shared Function ResolveTreeDatabase(host As Database, tagged As Database, sourcePath As String) As Database
+        Dim noPath = String.IsNullOrWhiteSpace(sourcePath)
+        If noPath Then
+            If tagged Is Nothing OrElse Object.Equals(tagged, host) Then Return host
+        ElseIf String.Equals(host.Filename, sourcePath, StringComparison.OrdinalIgnoreCase) Then
+            Return host
+        End If
+
+        Dim graph = host.GetHostDwgXrefGraph(False)
+        For i = 1 To graph.NumNodes - 1
+            Dim node = graph.GetXrefNode(i)
+            If node.XrefStatus <> XrefStatus.Resolved Then Continue For
+            Dim drawing = node.Database
+            If drawing Is Nothing OrElse drawing.IsDisposed Then Continue For
+            If noPath Then
+                If Object.Equals(tagged, drawing) Then Return drawing
+            ElseIf String.Equals(drawing.Filename, sourcePath, StringComparison.OrdinalIgnoreCase) Then
+                Return drawing
+            End If
+        Next
+        Return Nothing
+    End Function
+
+    ''' <summary>Открывает полилинию по Handle в её базе и возвращает только первый словарь — островки.</summary>
+    Private Shared Function ReadTreeIslands(source As Database, handleText As String) As Dictionary(Of Integer, StructureElement)
+        Dim id = AcadDataBase.getObjectIDByHandle(handleText, db:=source)
+        If id.IsNull Then Throw New InvalidOperationException("Контур не найден. Обновите дерево чертежей.")
+        Using tr = source.TransactionManager.StartTransaction()
+            Dim contour = TryCast(tr.GetObject(id, OpenMode.ForRead), Polyline)
+            If contour Is Nothing Then Throw New InvalidOperationException("Объект не является полилинией.")
+            Dim contours = SelectCadastralObject.getCadastralPolygonByOutCounter(contour, islandsOnly:=True)
+            If contours.Count = 0 Then Return New Dictionary(Of Integer, StructureElement)
+            Return contours(0)
+        End Using
+    End Function
 
     Private Sub ShowTreeObjectProperties(item As TreeViewItem)
         Dim tag = DirectCast(item.Tag, List(Of Object))
@@ -1099,10 +1182,8 @@ Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
         TemplateXML.FuncReadTablePSToXML(PutchFileTemplateXml, dataObject.TablePS, arrayFieldPS)
         Dim rows = WPFDataGrid.createDataForCustomerDataGrid(arrayFieldPS, dataObject.KeyParameter)
         Dim objectIdInTree = ObjectId.Null
-        Dim handleValue As Long
-        If dbDrawing IsNot Nothing AndAlso Not dbDrawing.IsDisposed AndAlso
-            Long.TryParse(dataObject.IdObject, Globalization.NumberStyles.HexNumber, Globalization.CultureInfo.InvariantCulture, handleValue) Then
-            dbDrawing.TryGetObjectId(New Handle(handleValue), objectIdInTree)
+        If dbDrawing IsNot Nothing AndAlso Not dbDrawing.IsDisposed Then
+            objectIdInTree = AcadDataBase.getObjectIDByHandle(dataObject.IdObject, db:=dbDrawing)
         End If
         DisplayEditableProperties(rows, objectIdInTree, dataObject)
     End Sub
@@ -1127,7 +1208,8 @@ Autodesk.AEC.PropertyData.DatabaseServices.PropertySet)
             Using docLock = doc.LockDocument()
                 Dim host = doc.Database
                 Dim bounds As Extents3d?
-                If source.Filename Like host.Filename Then
+                If source Is Nothing OrElse source.IsDisposed Then Throw New InvalidOperationException("Внешняя ссылка не загружена.")
+                If Object.Equals(source, host) Then
                     bounds = ReadZoomBounds(host, number)
                 Else
                     ' Проверяем, что база по-прежнему принадлежит загруженной ссылке этого чертежа.
