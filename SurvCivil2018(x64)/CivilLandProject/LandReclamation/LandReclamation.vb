@@ -620,7 +620,10 @@ Public Class LandReclamation
                 Dim acSSPrompt As PromptSelectionResult = acDoc.Editor.GetSelection()
                 If acSSPrompt.Status = PromptStatus.OK Then
                     Dim acSSet As SelectionSet = acSSPrompt.Value
-                    'выбираем все объекты
+
+                    'общий словарь с участками
+                    Dim dictionaryParcels As New Dictionary(Of String, NetTopologySuite.Geometries.Geometry)
+                    'выбираем все кадастровые объекты из чертежа
                     Dim listAllCadastralObject As List(Of StructureElement) = SelectCadastralObject.getCadastralObject(db, acSSet)
                     If listAllCadastralObject.Count = 0 Then
                         MsgBox("Не удалось выбрать участки рекультивации.")

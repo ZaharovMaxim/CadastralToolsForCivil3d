@@ -10,10 +10,109 @@ Imports CadastralTools
 Imports Microsoft.Office.Interop
 Imports Microsoft.Office.Interop.Excel
 Imports NetTopologySuite.Geometries
+Imports NetTopologySuite.Utilities
 Imports OSGeo.MapGuide
 Imports Application = Autodesk.AutoCAD.ApplicationServices.Application
 
 Public Class LandCadastralReport
+    '========================================================================================================
+    Public Shared Function selectionCadastralPolygonForReport(ByRef db As Database, ByVal tablePropertySet As String, ByVal descriptionObject As String, Optional selectionSet As SelectionSet = Nothing, Optional errorString As String = "") As Dictionary(Of String, NetTopologySuite.Geometries.Geometry)
+        'общий словарь с участками
+        Dim dictionaryParcels As New Dictionary(Of String, NetTopologySuite.Geometries.Geometry)
+        'общие проверки
+        If IsNothing(db) Then Return dictionaryParcels
+        If IsNothing(tablePropertySet) Then Return dictionaryParcels
+        If IsNothing(descriptionObject) Then Return dictionaryParcels
+
+        'выбираем все кадастровые объекты из чертежа
+        Dim listAllCadastralObject As List(Of StructureElement) = SelectCadastralObject.getCadastralObject(db, selectionSet)
+        If listAllCadastralObject.Count = 0 Then
+            errorString = "В указанном файле объекта Плагина отсутсвуют."
+            Return dictionaryParcels
+        End If
+        'распределяем объекты по названию таблицы PropertySet
+        Dim listCadastralTablesPS As Dictionary(Of String, List(Of StructureElement)) = CadastralTools.SelectCadastralObject.getCadastralObjectByTablePS(listAllCadastralObject)
+        If IsNothing(listCadastralTablesPS) Then
+            errorString = "Ошибка фильтрации объектов Плагина по наименованию таблицы PropertySet."
+            Return dictionaryParcels
+        End If
+        'забираем объекты с PropertySet=LAND_RECLAMATION
+        Dim listReclamationParcels As New List(Of StructureElement)
+        If listCadastralTablesPS.ContainsKey(tablePropertySet) = True Then
+            listReclamationParcels = listCadastralTablesPS.Item(tablePropertySet)
+        Else
+            errorString = "Объекты с таблицей PropertySet в указанном чертеже отсутствуют."
+            Return dictionaryParcels
+        End If
+
+        Dim dictReclamationParcels As New Dictionary(Of Integer, List(Of StructureElement))
+        If listReclamationParcels.Count > 0 Then
+            'распределяем участки по номерам
+            dictReclamationParcels = CadastralTools.SelectCadastralObject.getCadastralObjectByProjectNumber(descriptionObject, listReclamationParcels)
+        Else
+            errorString = "Объекты с таблицей PropertySet в указанном чертеже отсутствуют."
+            Return dictionaryParcels
+        End If
+
+        If dictReclamationParcels.Count > 0 Then
+            Dim cadastralTopologySuite As CadastralTools.FuncNetTopologySuite = New FuncNetTopologySuite()
+            Dim tr As Transaction = db.TransactionManager.StartTransaction()
+            '\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+            Using tr
+                For i As Integer = 0 To dictReclamationParcels.Count - 1
+                    'номер участка
+                    Dim numberReclamationParcel As Integer = dictReclamationParcels.ElementAt(i).Key
+                    'список контуров
+                    Dim listCountersParcel As List(Of StructureElement) = dictReclamationParcels.ElementAt(i).Value
+                    'словарь с отсортированными контурами
+                    Dim dictCounters As New Dictionary(Of Integer, StructureElement)
+                    'если контур только один, то считаем это простым участком
+                    If listCountersParcel.Count > 1 Then
+                        dictCounters = CadastralTools.SelectCadastralObject.sortingCountersCadastralObject(listCountersParcel)
+                    ElseIf listCountersParcel.Count = 1 Then
+                        dictCounters.Add(0, listCountersParcel.First)
+                    End If
+                    If dictCounters.Count > 0 Then
+                        Dim listCounters As New List(Of Polygon)
+                        For j As Integer = 0 To dictCounters.Count - 1
+                            Dim numberCounter As Integer = dictCounters.ElementAt(j).Key
+                            Dim dataCounters As StructureElement = dictCounters.ElementAt(j).Value
+                            'получаем доступ к контуру
+                            Dim hgPolyline As String = dataCounters.IdObject
+                            Dim idPolyline As ObjectId = AcadDataBase.getObjectIDByHandle(hgPolyline)
+                            If IsNothing(idPolyline) Then Continue For
+                            If idPolyline.IsNull Then Continue For
+                            Dim entity As Autodesk.AutoCAD.DatabaseServices.Entity = tr.GetObject(idPolyline, OpenMode.ForWrite)
+                            If Not TypeOf entity Is Polyline Then Continue For
+                            Dim polylineCounter As Polyline = TryCast(entity, Polyline)
+                            Dim polygonReclamation As Polygon = SelectCadastralObject.getCadastralPolygonWithHoles(polylineCounter, False)
+                            polygonReclamation.UserData = dataCounters
+                            listCounters.Add(polygonReclamation)
+                        Next j
+                        If listCounters.Count > 0 Then
+                            Dim MPolygon As NetTopologySuite.Geometries.MultiPolygon = cadastralTopologySuite.CreateMultiPolygon(listCounters)
+                            dictionaryParcels.Add(numberReclamationParcel, MPolygon)
+                        Else
+                            dictionaryParcels.Add(numberReclamationParcel, listCounters.First)
+                        End If
+                    End If
+                Next i
+            End Using
+        Else
+            errorString = "Объекты с таблицей PropertySet в указанном чертеже отсутствуют."
+            Return dictionaryParcels
+        End If
+        Return dictionaryParcels
+    End Function
+
+
+
+
+
+
+
+
+
     '=========================================================================================================
     '1. таблица с координатами участков постоянного и временного отводов в MS Excel, Word, Autocad
     <CommandMethod("ListCoordinatesCadastralObject")>
